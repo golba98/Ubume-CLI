@@ -452,7 +452,7 @@ test("strips executable/dangerous overrides, blocks symlinked project configs, a
         'approval_policy = "never"',
         "[sandbox_workspace_write]",
         "network_access = true",
-        'writable_roots = ["../outside"]',
+        'writable_roots = ["../../outside"]',
       ].join("\n"),
     );
 

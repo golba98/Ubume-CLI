@@ -168,10 +168,12 @@ test("listCodexSessions falls back to rollout files when the thread index is unu
     [meta("bbb", workspace), message("user", "Rename things")],
     "2026-09-30T11:00:00.000Z",
   );
-  writeRollout(home, "rollout-2026-09-30T12-00-00-exec.jsonl", [
-    meta("exec", workspace, "exec"),
-    message("user", "Ubume run"),
-  ]);
+  writeRollout(
+    home,
+    "rollout-2026-09-30T12-00-00-exec.jsonl",
+    [meta("exec", workspace, "exec"), message("user", "Ubume run")],
+    "2026-09-30T10:30:00.000Z",
+  );
   writeRollout(home, "rollout-2026-09-30T13-00-00-empty.jsonl", [meta("empty", workspace)]);
   writeFileSync(
     join(home, "session_index.jsonl"),
