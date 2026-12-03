@@ -74,12 +74,10 @@ export function promptHasWriteIntent(prompt: string): boolean {
   const normalized = prompt.trim();
   if (!normalized) return false;
 
-  const hits = WRITE_INTENT_PATTERNS.reduce(
-    (count, pattern) => (pattern.test(normalized) ? count + 1 : count),
-    0,
+  return (
+    WRITE_INTENT_PATTERNS[0]!.test(normalized) &&
+    (WRITE_INTENT_PATTERNS[1]!.test(normalized) || WRITE_INTENT_PATTERNS[2]!.test(normalized))
   );
-
-  return hits >= 2;
 }
 
 /**
@@ -106,16 +104,8 @@ export function isClearlySafeGeneratedCleanupRequest(prompt: string): boolean {
  */
 export function resolveExecutionMode(
   requestedMode: AvailableMode,
-  prompt: string,
+  _prompt: string,
 ): ExecutionModeDecision {
-  if (requestedMode !== "suggest") {
-    return { mode: requestedMode, autoUpgraded: false };
-  }
-
-  if (promptHasWriteIntent(prompt)) {
-    return { mode: "auto-edit", autoUpgraded: true };
-  }
-
   return { mode: requestedMode, autoUpgraded: false };
 }
 

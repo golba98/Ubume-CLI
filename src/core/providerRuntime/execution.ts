@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, mkdirSync, statSync, truncateSync } from "node:fs";
 import { join } from "node:path";
 import type {
   CommandResult,
@@ -69,8 +69,16 @@ export function createProviderExecution(
     if (process.env.UBUME_PROVIDER_TRACE === "1") {
       try {
         const dir = join(resolveUbumeDataDir(), "debug");
-        mkdirSync(dir, { recursive: true });
-        appendFileSync(join(dir, "provider-execution.jsonl"), `${JSON.stringify(event)}\n`, {
+        const logPath = join(dir, "provider-execution.jsonl");
+        mkdirSync(dir, { recursive: true, mode: 0o700 });
+        try {
+          if (statSync(logPath).size >= 5 * 1024 * 1024) {
+            truncateSync(logPath, 0);
+          }
+        } catch {
+          /* Log does not exist yet or cannot be stat'd. */
+        }
+        appendFileSync(logPath, `${JSON.stringify(event)}\n`, {
           mode: 0o600,
         });
       } catch {

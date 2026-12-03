@@ -154,6 +154,10 @@ export function usePlanFlow(context: UsePlanFlowContext) {
           runtimeOverride: {
             mode: "suggest",
             planMode: false,
+            policy: {
+              sandboxMode: "read-only",
+              approvalPolicy: "untrusted",
+            },
           },
           disableModeAutoUpgrade: true,
           parseActionRequired: false,

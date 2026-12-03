@@ -8,7 +8,7 @@ import { isAbsolute, resolve } from "path";
 const CONTROL_CHARACTER_PATTERN = /[\u0000-\u001f\u007f]/;
 const BARE_EXECUTABLE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const SHELL_METACHARACTER_PATTERN = /[;&|<>`$]/;
-const WINDOWS_BATCH_METACHARACTER_PATTERN = /[;&|<>`$^%!]/;
+const WINDOWS_BATCH_METACHARACTER_PATTERN = /[\u0000-\u001f\u007f";&|<>`$^%!]/;
 
 interface ExecutableValidationOptions {
   label: string;

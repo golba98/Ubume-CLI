@@ -345,7 +345,7 @@ export function SessionTranscriptViewer({
       </Box>
       <Text color={theme.textDim} wrap="truncate">
         {searching
-          ? `Search: ${query}`
+          ? `Search: ${sanitizeTerminalOutput(query)}`
           : `↑↓ select · Enter expand · e tools · PgUp/PgDn · / search${onOpenNative ? ` · o open in ${label}` : ""}${onContinue ? ` · c ${continueLabel}` : ""} · Esc back`}
       </Text>
     </Box>

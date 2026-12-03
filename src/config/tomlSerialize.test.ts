@@ -93,3 +93,23 @@ test("serializeTomlDocument handles arrays of primitives, empty arrays, and inli
     { name: "item2", score: 20 },
   ]);
 });
+
+test("serializeTomlDocument nests subtables inside array-of-tables and handles Date/NaN/null", () => {
+  const input = {
+    created_at: new Date("2026-01-01T00:00:00.000Z"),
+    ignored_null: null,
+    items: [
+      {
+        name: "first",
+        nested: { key: "value" },
+      },
+    ],
+  };
+
+  const serialized = serializeTomlDocument(input);
+  assert.doesNotMatch(serialized, /^\[nested\]$/m);
+  assert.match(serialized, /\[items\.nested\]/);
+  const parsed = parseTomlDocument(serialized);
+  assert.deepEqual(parsed.items, [{ name: "first", nested: { key: "value" } }]);
+  assert.equal("ignored_null" in parsed, false);
+});

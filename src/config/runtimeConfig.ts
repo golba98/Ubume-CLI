@@ -278,6 +278,9 @@ export function normalizeRuntimeConfig(
     input?.reasoningLevel,
     DEFAULT_RUNTIME_CONFIG.reasoningLevel,
   );
+  const safeReasoning = /^[A-Za-z0-9_-]+$/.test(reasoningInput)
+    ? reasoningInput
+    : DEFAULT_REASONING_LEVEL;
 
   return {
     provider,
@@ -293,7 +296,7 @@ export function normalizeRuntimeConfig(
     ...(typeof input?.codexCommandPath === "string" && input.codexCommandPath.trim()
       ? { codexCommandPath: input.codexCommandPath.trim() }
       : {}),
-    reasoningLevel: reasoningInput || DEFAULT_REASONING_LEVEL,
+    reasoningLevel: safeReasoning,
     policy: normalizeRuntimePolicy(input?.policy),
   };
 }
@@ -601,7 +604,7 @@ export function formatRuntimeStatus(
 
 export function buildCodexConfigOverrides(runtime: ResolvedRuntimeConfig): string[] {
   const overrides = [
-    `model_reasoning_effort=${runtime.reasoningLevel}`,
+    `model_reasoning_effort=${JSON.stringify(runtime.reasoningLevel)}`,
     `approval_policy=${runtime.policy.approvalPolicy}`,
   ];
 

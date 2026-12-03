@@ -8,7 +8,8 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { chmodSync, mkdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -40,20 +41,40 @@ export function resolveInstallBinDir(env = process.env) {
   return join(homedir(), ".local", "bin");
 }
 
+function posixSingleQuote(value) {
+  return `'${value.replace(/'/g, "'\\''")}'`;
+}
+
+function formatWindowsCmdQuoted(value) {
+  if (/[\u0000-\u001f\u007f"&|<>^`!;]/.test(value)) {
+    throw new Error(`Unsafe launcher path for Windows .cmd shim: ${value}`);
+  }
+  return `"${value.replace(/%/g, "%%")}"`;
+}
+
 export function createUbumeDevShim(options = {}) {
   const binDir = options.binDir ?? resolveInstallBinDir(options.env ?? process.env);
-  const quotedLauncher = JSON.stringify(launcherPath);
+  if (/[\u0000-\u001f\u007f]/.test(launcherPath)) {
+    throw new Error(`Unsafe control character in launcher path: ${launcherPath}`);
+  }
   const contents = process.platform === "win32"
-    ? `@echo off\r\nnode ${quotedLauncher} %*\r\n`
-    : `#!/usr/bin/env sh\nexec node ${quotedLauncher} "$@"\n`;
+    ? `@echo off\r\nnode ${formatWindowsCmdQuoted(launcherPath)} %*\r\n`
+    : `#!/usr/bin/env sh\nexec node ${posixSingleQuote(launcherPath)} "$@"\n`;
 
   mkdirSync(binDir, { recursive: true });
 
   const shimPaths = SHIM_NAMES.map((name) => {
     const shimPath = join(binDir, process.platform === "win32" ? `${name}.cmd` : name);
-    writeFileSync(shimPath, contents, "utf8");
-    if (process.platform !== "win32") {
-      chmodSync(shimPath, 0o755);
+    const tmpPath = `${shimPath}.${randomUUID()}.tmp`;
+    const mode = process.platform === "win32" ? 0o600 : 0o755;
+    try {
+      writeFileSync(tmpPath, contents, { encoding: "utf8", flag: "wx", mode });
+      if (process.platform !== "win32") {
+        chmodSync(tmpPath, 0o755);
+      }
+      renameSync(tmpPath, shimPath);
+    } finally {
+      rmSync(tmpPath, { force: true });
     }
     return shimPath;
   });

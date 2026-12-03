@@ -104,15 +104,28 @@ export function useAppInput(context: UseAppInputContext) {
       if (ctx.busy) {
         return;
       }
-      ctx.startPromptRun(
-        value,
-        buildFollowUpPrompt({
-          originalPrompt: originalUserEvent.prompt,
-          assistantQuestion: uiState.question,
-          userAnswer: providerValue,
-        }),
-        { submitTiming, commitPrompt: true, imageAttachments },
-      );
+      const followUpPrompt = buildFollowUpPrompt({
+        originalPrompt: originalUserEvent.prompt,
+        assistantQuestion: uiState.question,
+        userAnswer: providerValue,
+      });
+      if (
+        ctx.activeRouteProvider?.id !== "codexa-native" &&
+        interceptOutsideWorkspacePaths(ctx, value, followUpPrompt)
+      ) {
+        return;
+      }
+      if (ctx.planMode && ctx.activeRouteProvider?.id !== "codexa-native") {
+        const nextPlanState = startPlanGeneration(followUpPrompt, ctx.mode);
+        ctx.setPlanFlow(nextPlanState);
+        ctx.runPlanGeneration(nextPlanState, value, submitTiming, true, imageAttachments);
+        return;
+      }
+      ctx.startPromptRun(value, followUpPrompt, {
+        submitTiming,
+        commitPrompt: true,
+        imageAttachments,
+      });
       return;
     }
 

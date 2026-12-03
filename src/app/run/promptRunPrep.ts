@@ -130,9 +130,20 @@ export function preparePromptRun(
         : resolveExecutionMode(requestedMode, safeProviderPrompt);
   const effectiveMode = executionModeDecision.mode;
 
+  const planReadOnly =
+    Boolean(requestedRuntime.planMode) && lifecycle.runIntent !== "approved-execution";
+
   const runtimeConfigForTurn = {
     ...requestedRuntime,
     mode: effectiveMode,
+    ...(planReadOnly
+      ? {
+          policy: {
+            ...requestedRuntime.policy,
+            sandboxMode: "read-only" as const,
+          },
+        }
+      : {}),
     model: activeProviderRoute.modelId,
     reasoningLevel: activeProviderRoute.reasoning ?? requestedRuntime.reasoningLevel,
     ...(providerWorkspaceConfig.providers?.openai?.codexCommandPath

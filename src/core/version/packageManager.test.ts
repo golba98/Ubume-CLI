@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import test from "node:test";
 import type {
   CommandResult,
@@ -165,6 +166,8 @@ test("runUpdateCommand uses argv spawn on POSIX", async () => {
     "--prefer-online",
     "--legacy-peer-deps",
   ]);
+  assert.notEqual(calls[0]!.cwd, process.cwd());
+  assert.equal(existsSync(calls[0]!.cwd), false);
   assert.equal(calls[0]!.timeoutMs, 300_000);
 });
 

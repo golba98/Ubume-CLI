@@ -5,7 +5,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstat, readdir, readFile, realpath } from "node:fs/promises";
-import { join, relative, resolve, sep } from "node:path";
+import { isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import { promisify } from "node:util";
 import ignore from "ignore";
 import type { FileAttachment } from "../../session/workbench.js";
@@ -30,8 +30,13 @@ function safeProjectPath(path: string): boolean {
     !path.includes("\0") &&
     !path.includes("\\") &&
     !path.startsWith("/") &&
-    path.split("/").every((part) => part !== ".." && part !== "." && !excluded.has(part)) &&
-    !/(^|\/)\.env(?:\.|$)/.test(path)
+    !/^[A-Za-z]:/.test(path) &&
+    !isAbsolute(path) &&
+    !win32.isAbsolute(path) &&
+    path
+      .split("/")
+      .every((part) => part !== ".." && part !== "." && !excluded.has(part.toLowerCase())) &&
+    !/(^|\/)\.env(?:\.|$)/i.test(path)
   );
 }
 /**
@@ -43,7 +48,8 @@ export async function containedFile(root: string, path: string): Promise<string>
   const base = await realpath(root);
   const absolute = resolve(base, path);
   const rel = relative(base, absolute);
-  if (rel.startsWith(`..${sep}`) || rel === "..") throw new Error("Path is outside the workspace.");
+  if (!rel || rel.startsWith(`..${sep}`) || rel === ".." || isAbsolute(rel))
+    throw new Error("Path is outside the workspace.");
   let current = base;
   for (const part of rel.split(sep)) {
     current = join(current, part);
@@ -68,7 +74,7 @@ export function createContainedFileResolver(root: string): (path: string) => Pro
     const resolvedBase = await base;
     const absolute = resolve(resolvedBase, path);
     const rel = relative(resolvedBase, absolute);
-    if (rel.startsWith(`..${sep}`) || rel === "..")
+    if (!rel || rel.startsWith(`..${sep}`) || rel === ".." || isAbsolute(rel))
       throw new Error("Path is outside the workspace.");
     let current = resolvedBase;
     for (const part of rel.split(sep)) {

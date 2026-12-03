@@ -12,8 +12,9 @@
  * diagnostics for ignored, blocked, or missing configuration layers.
  */
 
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, isAbsolute as nodeIsAbsolute, relative, resolve, sep } from "node:path";
 import { errorMessage, isRecord } from "../core/shared/values.js";
 import { normalizeWorkspaceRoot } from "../core/workspace/workspaceRoot.js";
 import type { LaunchArgs } from "./launchArgs.js";
@@ -110,9 +111,98 @@ interface RuntimeLayerPatch {
 interface ParsedConfigLayer {
   label: string;
   path: string;
+  isProjectLayer: boolean;
   data: Record<string, unknown>;
   topLevelPatch: RuntimeLayerPatch;
   topLevelProfile: string | null;
+}
+
+const UNSAFE_CONFIG_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function isSafeConfigKey(key: string): boolean {
+  return !UNSAFE_CONFIG_KEYS.has(key);
+}
+
+function canonicalizePathForContainment(pathValue: string): string {
+  const normalized = normalizeWorkspaceRoot(pathValue);
+  try {
+    return normalizeWorkspaceRoot(realpathSync(normalized));
+  } catch {
+    return normalized;
+  }
+}
+
+function isPathWithinRoot(candidatePath: string, rootPath: string): boolean {
+  const root = canonicalizePathForContainment(rootPath);
+  const target = canonicalizePathForContainment(candidatePath);
+  const rel = relative(root, target);
+  return rel === "" || (!rel.startsWith(`..${sep}`) && rel !== ".." && !nodeIsAbsolute(rel));
+}
+
+function sanitizeProjectLayerPatch(
+  layerPatch: RuntimeLayerPatch,
+  workspaceRoot: string,
+  sourceLabel: string,
+): RuntimeLayerPatch {
+  const nextPatch: PartialRuntimeConfig = {
+    ...layerPatch.patch,
+    ...(layerPatch.patch.policy ? { policy: { ...layerPatch.patch.policy } } : {}),
+  };
+  const touched = new Set(layerPatch.touchedFields);
+  const ignored = [...layerPatch.ignoredEntries];
+
+  if (nextPatch.antigravityCommandPath !== undefined) {
+    delete nextPatch.antigravityCommandPath;
+    touched.delete("antigravityCommandPath");
+    ignored.push(`${sourceLabel}: antigravity_command_path (disallowed in project config)`);
+  }
+  if (nextPatch.codexCommandPath !== undefined) {
+    delete nextPatch.codexCommandPath;
+    touched.delete("codexCommandPath");
+    ignored.push(`${sourceLabel}: codex_command_path (disallowed in project config)`);
+  }
+  if (nextPatch.policy?.sandboxMode === "danger-full-access") {
+    delete nextPatch.policy.sandboxMode;
+    touched.delete("policy.sandboxMode");
+    ignored.push(`${sourceLabel}: sandbox_mode=danger-full-access (disallowed in project config)`);
+  }
+  if (nextPatch.policy?.approvalPolicy === "never") {
+    delete nextPatch.policy.approvalPolicy;
+    touched.delete("policy.approvalPolicy");
+    ignored.push(`${sourceLabel}: approval_policy=never (disallowed in project config)`);
+  }
+  if (nextPatch.policy?.networkAccess === "enabled") {
+    delete nextPatch.policy.networkAccess;
+    touched.delete("policy.networkAccess");
+    ignored.push(
+      `${sourceLabel}: sandbox_workspace_write.network_access=true (disallowed in project config)`,
+    );
+  }
+  if (nextPatch.policy?.writableRoots !== undefined) {
+    const insideRoots = nextPatch.policy.writableRoots.filter((root) =>
+      isPathWithinRoot(root, workspaceRoot),
+    );
+    if (insideRoots.length !== nextPatch.policy.writableRoots.length) {
+      ignored.push(
+        `${sourceLabel}: sandbox_workspace_write.writable_roots outside workspace (disallowed in project config)`,
+      );
+    }
+    if (insideRoots.length > 0) {
+      nextPatch.policy.writableRoots = insideRoots;
+    } else {
+      delete nextPatch.policy.writableRoots;
+      touched.delete("policy.writableRoots");
+    }
+  }
+  if (nextPatch.policy && Object.keys(nextPatch.policy).length === 0) {
+    delete nextPatch.policy;
+  }
+
+  return {
+    patch: nextPatch,
+    touchedFields: Array.from(touched),
+    ignoredEntries: ignored,
+  };
 }
 
 function createFieldSources(label: string): Record<RuntimeFieldPath, string> {
@@ -424,6 +514,7 @@ export function parseTomlDocument(text: string): Record<string, unknown> {
 function tryLoadConfigLayer(
   label: string,
   filePath: string,
+  options: { isProjectLayer?: boolean; projectRoot?: string; workspaceRoot?: string } = {},
 ): ParsedConfigLayer | ConfigLayerReport {
   if (!existsSync(filePath)) {
     return {
@@ -433,13 +524,49 @@ function tryLoadConfigLayer(
     };
   }
 
+  if (options.isProjectLayer && options.projectRoot) {
+    try {
+      const codexDir = dirname(filePath);
+      if (lstatSync(codexDir).isSymbolicLink() || lstatSync(filePath).isSymbolicLink()) {
+        return {
+          label,
+          status: "blocked",
+          path: filePath,
+          reason: "project config symlink is disallowed",
+        };
+      }
+      const realFile = realpathSync(filePath);
+      if (!isPathWithinRoot(realFile, options.projectRoot)) {
+        return {
+          label,
+          status: "blocked",
+          path: filePath,
+          reason: "project config escapes project root",
+        };
+      }
+    } catch {
+      return {
+        label,
+        status: "blocked",
+        path: filePath,
+        reason: "project config could not be verified",
+      };
+    }
+  }
+
   try {
     const data = parseTomlDocument(readFileSync(filePath, "utf-8"));
+    const rawPatch = extractRuntimePatch(data, label, filePath);
+    const topLevelPatch =
+      options.isProjectLayer && options.workspaceRoot
+        ? sanitizeProjectLayerPatch(rawPatch, options.workspaceRoot, label)
+        : rawPatch;
     return {
       label,
       path: filePath,
+      isProjectLayer: options.isProjectLayer === true,
       data,
-      topLevelPatch: extractRuntimePatch(data, label, filePath),
+      topLevelPatch,
       topLevelProfile:
         typeof data.profile === "string" && data.profile.trim().length > 0
           ? data.profile.trim()
@@ -469,9 +596,16 @@ function applyRuntimeLayer(
   return nextRuntime;
 }
 
-function getProfilePatch(layer: ParsedConfigLayer, profileName: string): RuntimeLayerPatch | null {
+function getProfilePatch(
+  layer: ParsedConfigLayer,
+  profileName: string,
+  workspaceRoot: string,
+): RuntimeLayerPatch | null {
+  if (!isSafeConfigKey(profileName)) {
+    return null;
+  }
   const profiles = layer.data.profiles;
-  if (!isRecord(profiles)) {
+  if (!isRecord(profiles) || !Object.hasOwn(profiles, profileName)) {
     return null;
   }
 
@@ -480,7 +614,11 @@ function getProfilePatch(layer: ParsedConfigLayer, profileName: string): Runtime
     return null;
   }
 
-  return extractRuntimePatch(profileData, `Profile ${profileName} from ${layer.label}`, layer.path);
+  const label = `Profile ${profileName} from ${layer.label}`;
+  const rawPatch = extractRuntimePatch(profileData, label, layer.path);
+  return layer.isProjectLayer
+    ? sanitizeProjectLayerPatch(rawPatch, workspaceRoot, label)
+    : rawPatch;
 }
 
 function parseTomlScalar(rawValue: string): unknown {
@@ -515,18 +653,23 @@ function extractRuntimePatchFromOverride(
 }
 
 function findProjectRoot(workspaceRoot: string): string {
-  let current = normalizeWorkspaceRoot(workspaceRoot);
+  const normalizedStart = normalizeWorkspaceRoot(workspaceRoot);
+  const canonicalStart = canonicalizePathForContainment(normalizedStart);
+  const canonicalHome = canonicalizePathForContainment(homedir());
+  let current = normalizedStart;
+  let canonicalCurrent = canonicalStart;
 
   while (true) {
-    if (existsSync(join(current, ".git"))) {
+    if (canonicalCurrent !== canonicalHome && existsSync(join(current, ".git"))) {
       return current;
     }
 
     const parent = dirname(current);
     if (parent === current) {
-      return normalizeWorkspaceRoot(workspaceRoot);
+      return normalizedStart;
     }
     current = parent;
+    canonicalCurrent = canonicalizePathForContainment(current);
   }
 }
 
@@ -629,7 +772,11 @@ export function resolveLayeredConfig(options: ResolveLayeredConfigOptions): Laye
         filePath === join(projectRoot, ".codex", "config.toml")
           ? "Project config"
           : `Project config (${dirname(dirname(filePath)).slice(projectRoot.length + 1) || "."})`;
-      const layer = tryLoadConfigLayer(relativeLabel, filePath);
+      const layer = tryLoadConfigLayer(relativeLabel, filePath, {
+        isProjectLayer: true,
+        projectRoot,
+        workspaceRoot,
+      });
       if ("data" in layer) {
         runtime = applyRuntimeLayer(
           runtime,
@@ -662,7 +809,7 @@ export function resolveLayeredConfig(options: ResolveLayeredConfigOptions): Laye
   if (diagnostics.selectedProfile) {
     let matchedProfile = false;
     for (const layer of loadedLayers) {
-      const profilePatch = getProfilePatch(layer, diagnostics.selectedProfile);
+      const profilePatch = getProfilePatch(layer, diagnostics.selectedProfile, workspaceRoot);
       if (!profilePatch) {
         continue;
       }
@@ -867,7 +1014,10 @@ function ensureTable(
 ): Record<string, unknown> {
   let current = root;
   for (const segment of path) {
-    const next = current[segment];
+    if (!isSafeConfigKey(segment)) {
+      throw new Error(`Unsafe TOML key segment: ${segment}`);
+    }
+    const next = Object.hasOwn(current, segment) ? current[segment] : undefined;
     if (!isRecord(next)) {
       current[segment] = {};
     }
@@ -879,7 +1029,7 @@ function ensureTable(
 function getNestedValue(root: Record<string, unknown>, path: readonly string[]): unknown {
   let current: unknown = root;
   for (const segment of path) {
-    if (!isRecord(current) || !(segment in current)) {
+    if (!isSafeConfigKey(segment) || !isRecord(current) || !Object.hasOwn(current, segment)) {
       return undefined;
     }
     current = current[segment];
@@ -892,8 +1042,12 @@ function setNestedValue(
   path: readonly string[],
   value: unknown,
 ): void {
+  const leaf = path[path.length - 1];
+  if (!leaf || !isSafeConfigKey(leaf)) {
+    throw new Error(`Unsafe TOML key segment: ${leaf ?? ""}`);
+  }
   const table = ensureTable(root, path.slice(0, -1));
-  table[path[path.length - 1]!] = cloneTomlValue(value);
+  table[leaf] = cloneTomlValue(value);
 }
 
 /**

@@ -3,8 +3,8 @@
  * workspace-visible paths.
  */
 
-import { existsSync } from "node:fs";
-import { access, copyFile, mkdir, stat, writeFile } from "node:fs/promises";
+import { constants, existsSync } from "node:fs";
+import { access, chmod, copyFile, mkdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { isSkippedExternalDependencyPath, normalizeDiagnosticPath } from "./workspaceGuard.js";
 
@@ -81,10 +81,19 @@ export async function importExternalFile(
     return null;
   }
 
-  await mkdir(attachmentsDir, { recursive: true });
-  const destPath = await resolveAttachmentDestPath(normalized, attachmentsDir);
-  await copyFile(normalized, destPath);
-  return destPath;
+  await mkdir(attachmentsDir, { recursive: true, mode: 0o700 });
+  for (let attempt = 0; attempt < 16; attempt++) {
+    const destPath = await resolveAttachmentDestPath(normalized, attachmentsDir);
+    try {
+      await copyFile(normalized, destPath, constants.COPYFILE_EXCL);
+      await chmod(destPath, 0o600);
+      return destPath;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") continue;
+      throw error;
+    }
+  }
+  throw new Error(`Could not allocate unique attachment filename in ${attachmentsDir}`);
 }
 
 /**
@@ -95,10 +104,18 @@ export async function saveClipboardImage(
   data: Uint8Array,
   attachmentsDir: string,
 ): Promise<string> {
-  await mkdir(attachmentsDir, { recursive: true });
-  const destPath = await resolveAttachmentDestPath("clipboard-image.png", attachmentsDir);
-  await writeFile(destPath, data, { mode: 0o600 });
-  return destPath;
+  await mkdir(attachmentsDir, { recursive: true, mode: 0o700 });
+  for (let attempt = 0; attempt < 16; attempt++) {
+    const destPath = await resolveAttachmentDestPath("clipboard-image.png", attachmentsDir);
+    try {
+      await writeFile(destPath, data, { flag: "wx", mode: 0o600 });
+      return destPath;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") continue;
+      throw error;
+    }
+  }
+  throw new Error(`Could not allocate unique clipboard image filename in ${attachmentsDir}`);
 }
 
 /** Replaces imported path references, quoting replacement paths containing whitespace. */

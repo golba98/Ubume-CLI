@@ -184,7 +184,10 @@ export function parseHeadlessExecArgs(argv: readonly string[]): HeadlessExecArgs
           profile = value;
           passThrough(value);
         } else if (flag === "--reasoning") {
-          configOverrides.push(`model_reasoning_effort=${value}`);
+          if (!/^[A-Za-z0-9_-]+$/.test(value)) {
+            return fail(`Invalid value for ${flag}: ${value}`);
+          }
+          configOverrides.push(`model_reasoning_effort=${JSON.stringify(value)}`);
           passThrough(value);
         } else {
           // A JSON string literal is also a valid TOML basic string.

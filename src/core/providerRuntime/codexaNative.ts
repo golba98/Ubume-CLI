@@ -8,7 +8,6 @@ import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
 import { getHomeDir } from "../../config/settings.js";
 import { formatConversationHistory } from "../../session/conversation.js";
 import { createRunControl } from "../providers/runControl.js";
@@ -762,25 +761,41 @@ function codexaCupyStartBridge(config: Config, handlers: BackendRunHandlers): Br
     readyReject(new Error("CuPy timed out while loading the checkpoint."));
     codexaCupyStopBridge();
   }, 60_000);
-  createInterface({ input: child.stdout }).on("line", (line) => {
-    let response: Response;
-    try {
-      response = JSON.parse(line) as Response;
-    } catch {
-      return;
-    }
-    if (response.type === "ready") {
+  const MAX_CUPY_LINE_BYTES = 8 * 1024 * 1024;
+  let stdoutBuffer = "";
+  child.stdout.on("data", (chunk: Buffer) => {
+    stdoutBuffer += chunk.toString("utf8");
+    if (Buffer.byteLength(stdoutBuffer, "utf8") > MAX_CUPY_LINE_BYTES) {
       clearTimeout(timeout);
-      readyResolve(response);
+      const overflowError = new Error("CuPy output exceeded maximum line limit.");
+      readyReject(overflowError);
+      codexaCupyStopBridge(overflowError.message);
       return;
     }
-    if (!response.id) return;
-    const request = pending.get(response.id);
-    if (!request) return;
-    pending.delete(response.id);
-    if (response.type === "response" && typeof response.text === "string")
-      request.resolve(response.text);
-    else request.reject(new Error(response.message || "CuPy returned an invalid response."));
+    while (true) {
+      const newline = stdoutBuffer.indexOf("\n");
+      if (newline < 0) break;
+      const line = stdoutBuffer.slice(0, newline);
+      stdoutBuffer = stdoutBuffer.slice(newline + 1);
+      let response: Response;
+      try {
+        response = JSON.parse(line) as Response;
+      } catch {
+        continue;
+      }
+      if (response.type === "ready") {
+        clearTimeout(timeout);
+        readyResolve(response);
+        continue;
+      }
+      if (!response.id) continue;
+      const request = pending.get(response.id);
+      if (!request) continue;
+      pending.delete(response.id);
+      if (response.type === "response" && typeof response.text === "string")
+        request.resolve(response.text);
+      else request.reject(new Error(response.message || "CuPy returned an invalid response."));
+    }
   });
   child.stderr.on("data", (chunk: Buffer) => {
     const text = chunk.toString("utf8").trim();
@@ -813,9 +828,22 @@ async function codexaCupySendPrompt(prompt: string, handlers: BackendRunHandlers
     text: `CuPy loaded on ${ready.device ?? config.device}`,
   });
   const id = `cupy-${Date.now()}-${++sequence}`;
-  const response = new Promise<string>((resolve, reject) =>
-    active.pending.set(id, { resolve, reject }),
-  );
+  const response = new Promise<string>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      active.pending.delete(id);
+      reject(new Error("CuPy generation timed out."));
+    }, TIMEOUT_MS);
+    active.pending.set(id, {
+      resolve: (text) => {
+        clearTimeout(timer);
+        resolve(text);
+      },
+      reject: (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    });
+  });
   active.child.stdin.write(`${JSON.stringify({ type: "chat", id, prompt })}\n`);
   return response;
 }
@@ -844,6 +872,11 @@ export const codexaCupyRuntime: ProviderRuntime = {
   },
   run: (request, handlers) => {
     const control = createRunControl(handlers);
+    if (!isLocalDevChannel()) {
+      control.finish();
+      handlers.onError("Codexa CuPy is only available on ubume-dev.");
+      return () => undefined;
+    }
     let canceled = false;
     handlers.onProgress?.({
       id: "codexa-cupy-route",

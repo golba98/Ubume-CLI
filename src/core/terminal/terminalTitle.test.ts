@@ -312,3 +312,17 @@ test("a title split across chunks is still stripped", () => {
     stripper.process("a\u001b]0;ti") + stripper.process("tle\u0007b") + stripper.flush();
   assert.equal(output, "ab");
 });
+
+test("sanitizeTerminalTitle strips C1 controls and BiDi overrides, and stripper strips OSC 1, C1 OSC, and 1-3 byte split prefixes", () => {
+  assert.equal(sanitizeTerminalTitle("ok\u009b31m\u202Etitle\u007f"), "ok 31mtitle");
+
+  const osc1Stripper = createTerminalTitleSequenceStripper(traceContext);
+  assert.equal(
+    osc1Stripper.process("A\u001b]1") +
+      osc1Stripper.process(";hidden\u009cB\u009d2") +
+      osc1Stripper.process(";more\u0007C") +
+      osc1Stripper.flush(),
+    "ABC",
+  );
+  assert.equal(stripTerminalTitleSequences("x\u009d1;hidden\u009cy"), "xy");
+});

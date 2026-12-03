@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -89,7 +89,7 @@ async function runFixture(provider: string, mode: string, root: string) {
 
 for (const provider of ["openai", "codex", "anthropic", "google", "mistral"]) {
   test(`${provider}: multi-file commands, repeated tools, large fragmented output and delayed final response`, async () => {
-    const root = mkdtempSync(join(tmpdir(), "ubume-execution-"));
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "ubume-execution-")));
     try {
       const { value, workspace, calls } = await runFixture(provider, "stress", root);
       expect(value.response).toBe(`DONE:${provider}:雪`);

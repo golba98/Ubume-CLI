@@ -6,6 +6,7 @@
 import { formatCodexLaunchError, resolveCodexExecutable } from "../executables/codexExecutable.js";
 import { buildSpawnSpec } from "../executables/executableResolver.js";
 import { runCommand } from "../process/commandRunner.js";
+import { sanitizeTerminalOutput } from "../terminal/terminalSanitize.js";
 
 export type CodexAuthState = "checking" | "authenticated" | "unauthenticated" | "unknown";
 
@@ -96,11 +97,12 @@ export function getLogoutGuidance(): string {
 
 /** Formats a completed probe, including recovery guidance for unknown or signed-out states. */
 export function getAuthStatusMessage(result: CodexAuthProbeResult): string {
+  const safeSummary = sanitizeTerminalOutput(result.rawSummary);
   if (result.state === "authenticated") {
     return [
       "Ubume authentication looks healthy.",
       "State: Authenticated",
-      `Summary: ${result.rawSummary}`,
+      `Summary: ${safeSummary}`,
     ].join("\n");
   }
 
@@ -108,7 +110,7 @@ export function getAuthStatusMessage(result: CodexAuthProbeResult): string {
     return [
       "Ubume is currently signed out.",
       "State: Signed out",
-      `Summary: ${result.rawSummary}`,
+      `Summary: ${safeSummary}`,
       "Recovery:",
       "  codex login",
     ].join("\n");
@@ -120,8 +122,8 @@ export function getAuthStatusMessage(result: CodexAuthProbeResult): string {
 
   return [
     "Ubume auth state is unknown. This can happen on unsupported neural versions.",
-    `Summary: ${result.rawSummary}`,
-    `Recommended action: ${result.recommendedAction}`,
+    `Summary: ${safeSummary}`,
+    `Recommended action: ${sanitizeTerminalOutput(result.recommendedAction)}`,
   ].join("\n");
 }
 
@@ -332,7 +334,9 @@ function summarizeAttempt(args: string[], result: CommandResult): string {
   const status =
     result.error?.code ?? (result.timedOut ? "timeout" : `exit:${result.exitCode ?? "null"}`);
 
-  const combined = [result.stdout.trim(), result.stderr.trim()].filter(Boolean).join(" | ");
+  const combined = sanitizeTerminalOutput(
+    [result.stdout.trim(), result.stderr.trim()].filter(Boolean).join(" | "),
+  );
   const output = combined.length > 140 ? `${combined.slice(0, 137)}...` : combined || "no output";
 
   return `[${args.join(" ")}] ${status} - ${output}`;

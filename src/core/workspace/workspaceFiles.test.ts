@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import {
+  containedFile,
   createContainedFileResolver,
   expandFileAttachments,
   FILE_TEXT_LIMIT,
@@ -50,7 +51,7 @@ test("non-Git nested negation follows Git ignore precedence", async () => {
 });
 
 test("checkpoint path resolution rechecks a directory replaced by a symlink", async () => {
-  const root = mkdtempSync(join(tmpdir(), "ubume-path-recheck-"));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "ubume-path-recheck-")));
   try {
     const workspace = join(root, "workspace");
     const directory = join(workspace, "nested");
@@ -62,6 +63,10 @@ test("checkpoint path resolution rechecks a directory replaced by a symlink", as
     rmSync(directory, { recursive: true });
     symlinkSync(outside, directory, "dir");
     await assert.rejects(resolveFile("nested/two.txt"), /Symlink paths are unsupported/);
+    await assert.rejects(containedFile(workspace, "C:foo.txt"), /Unsupported project path/);
+    await assert.rejects(containedFile(workspace, ".ENV.local"), /Unsupported project path/);
+    await assert.rejects(containedFile(workspace, ".GIT/config"), /Unsupported project path/);
+    await assert.rejects(containedFile(workspace, ""), /Unsupported project path/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

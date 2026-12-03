@@ -84,8 +84,8 @@ function hasRustRelativeDiagnosticShape(pathValue: string): boolean {
 }
 
 function normalizedPathSegments(pathValue: string): string[] {
-  return normalizeDiagnosticPath(pathValue)
-    .replace(/\\/g, "/")
+  const normalized = posix.normalize(normalizeDiagnosticPath(pathValue).replace(/\\/g, "/"));
+  return normalized
     .split("/")
     .filter(Boolean)
     .map((segment) => segment.toLowerCase());
@@ -428,13 +428,13 @@ export function findOutsideWorkspacePaths(
   const skippedExternalPaths: string[] = [];
   const seen = new Set<string>();
   const workspaceStyle = detectPathStyle(workspaceRoot) ?? "windows";
-  const context = options.context ?? "shell";
+  const allowSkipDependencyPaths = options.context !== "shell";
 
   // A path counts once; it is incidental only when every one of its occurrences is.
   const references = new Map<string, { path: string; incidental: boolean }>();
   for (const reference of collectPathReferenceMatches(text)) {
     const incidental =
-      context === "prompt" && isIncidentalPromptReference(text, reference, workspaceStyle);
+      options.context === "prompt" && isIncidentalPromptReference(text, reference, workspaceStyle);
     const key = pathReferenceKey(reference.path);
     const existing = references.get(key);
     if (existing) {
@@ -450,7 +450,7 @@ export function findOutsideWorkspacePaths(
     }
 
     const cleanPath = normalizeDiagnosticPath(rawPath);
-    if (isSkippedExternalDependencyPath(cleanPath)) {
+    if (allowSkipDependencyPaths && isSkippedExternalDependencyPath(cleanPath)) {
       skippedExternalPaths.push(cleanPath);
       continue;
     }
@@ -463,7 +463,7 @@ export function findOutsideWorkspacePaths(
     const normalizedPath = detectPathStyle(cleanPath)
       ? normalizeAbsolutePath(cleanPath, explicitStyle)
       : resolveWorkspacePath(cleanPath, workspaceRoot);
-    if (isSkippedExternalDependencyPath(normalizedPath)) {
+    if (allowSkipDependencyPaths && isSkippedExternalDependencyPath(normalizedPath)) {
       skippedExternalPaths.push(normalizedPath);
       continue;
     }
@@ -565,7 +565,9 @@ export function getShellWorkspaceGuardMessage(
     ].join("\n");
   }
 
-  const { violations } = findOutsideWorkspacePaths(command, workspaceRoot, allowedRoots);
+  const { violations } = findOutsideWorkspacePaths(command, workspaceRoot, allowedRoots, {
+    context: "shell",
+  });
   if (violations.length === 0) {
     return null;
   }
@@ -579,7 +581,7 @@ export function getShellWorkspaceGuardMessage(
 }
 
 const DANGEROUS_SHELL_PATTERNS: RegExp[] = [
-  /\brm\s+-[^\n;|&]*r[f]?\b/i,
+  /\brm\s+(?:[^\n;|&]*\s)?(?:-[a-z]*[rR][a-z]*|--recursive)\b/i,
   /\bsudo\b/i,
   /\bdoas\b/i,
   /\bdd\s+.*\bof=/i,

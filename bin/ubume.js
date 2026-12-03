@@ -88,8 +88,8 @@ function resolveLauncherDebugDir() {
  */
 function appendDebugRecord(filePath, record) {
   try {
-    mkdirSync(resolveLauncherDebugDir(), { recursive: true });
-    appendFileSync(filePath, `${JSON.stringify(record)}\n`, "utf8");
+    mkdirSync(resolveLauncherDebugDir(), { recursive: true, mode: 0o700 });
+    appendFileSync(filePath, `${JSON.stringify(record)}\n`, { encoding: "utf8", mode: 0o600 });
   } catch {
     // Debug logging must never disturb launcher startup.
   }
@@ -150,8 +150,9 @@ function writeTerminalTitleDebugRecord(fields) {
 
 function sanitizeTerminalTitle(title) {
   return String(title ?? "")
-    .replace(/[\u0000-\u001f\u007f]/g, " ")
     .replace(/\x1b/g, "")
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, " ")
+    .replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "")
     .trim();
 }
 

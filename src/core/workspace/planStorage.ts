@@ -2,7 +2,7 @@
  * Normalizes, saves, and reads reviewed plans from Ubume workspace data.
  */
 
-import { createHash } from "crypto";
+import { createHash, randomBytes } from "crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { join } from "path";
 import { isNoiseLine } from "../providers/codexTranscript.js";
@@ -110,11 +110,20 @@ function safeTimestamp(): string {
 export function savePlan(content: string, workspaceRoot: string): string | null {
   try {
     const dir = resolvePlanDir();
-    mkdirSync(dir, { recursive: true });
-    const filename = `plan-${safeTimestamp()}-${workspaceHash(workspaceRoot)}.md`;
-    const filePath = join(dir, filename);
-    writeFileSync(filePath, content, "utf-8");
-    return filePath;
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const suffix = randomBytes(4).toString("hex");
+      const filename = `plan-${safeTimestamp()}-${workspaceHash(workspaceRoot)}-${suffix}.md`;
+      const filePath = join(dir, filename);
+      try {
+        writeFileSync(filePath, content, { encoding: "utf-8", flag: "wx", mode: 0o600 });
+        return filePath;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EEXIST") continue;
+        throw error;
+      }
+    }
+    return null;
   } catch {
     return null;
   }

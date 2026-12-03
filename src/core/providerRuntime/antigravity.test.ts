@@ -715,3 +715,57 @@ test("runAntigravityWithRunner retries once without --mode on an older AGY CLI",
     false,
   );
 });
+
+test("runAntigravityWithRunner protects leading-dash prompts and fails closed in plan mode if --mode is rejected", async () => {
+  let capturedDashSpec: CommandSpec | null = null;
+  const dashRunner = mockRunCommand(commandResult({}), (spec) => {
+    capturedDashSpec = spec;
+  });
+  await new Promise<void>((resolve, reject) => {
+    runAntigravityWithRunner(
+      buildRequest({ prompt: "--dangerously-do-something" }),
+      {
+        onResponse: () => resolve(),
+        onError: (message) => reject(new Error(message)),
+      },
+      dashRunner,
+      "agy",
+      "linux",
+      DISCOVERED_AGY_MODELS,
+    );
+  });
+  assert.ok(capturedDashSpec);
+  assert.ok((capturedDashSpec as CommandSpec).args.includes("--print=--dangerously-do-something"));
+  assert.ok(!(capturedDashSpec as CommandSpec).args.includes("-p"));
+
+  const planSpecs: CommandSpec[] = [];
+  const rejectedRunner = mockRunCommand(() =>
+    commandResult({
+      status: "failed",
+      exitCode: 1,
+      stdout: "",
+      stderr: "Error: unknown flag: --mode",
+    }),
+  );
+  const errorMessage = await new Promise<string>((resolve) => {
+    runAntigravityWithRunner(
+      buildRequest({
+        runIntent: "plan",
+        runtime: { ...buildRequest().runtime, mode: "suggest" },
+      }),
+      {
+        onResponse: () => resolve(""),
+        onError: (message) => resolve(message),
+      },
+      ((spec, handlers) => {
+        planSpecs.push(spec);
+        return rejectedRunner(spec, handlers);
+      }) as typeof runCommand,
+      "agy",
+      "linux",
+      DISCOVERED_AGY_MODELS,
+    );
+  });
+  assert.equal(planSpecs.length, 1);
+  assert.match(errorMessage, /read-only|plan/i);
+});

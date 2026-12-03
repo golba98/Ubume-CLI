@@ -8,7 +8,7 @@
  * Supports seamless non-destructive migration from legacy `codexa-trust.json`.
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { normalizeWorkspaceRoot } from "../core/workspace/workspaceRoot.js";
 import { writeJsonFileAtomic, writeTextFileIfAbsent } from "./atomicFile.js";
 import { getLegacyCodexaTrustStoreFile, getUbumeTrustStoreFile } from "./settings.js";
@@ -23,6 +23,19 @@ function getDefaultTrustStore(): TrustStoreData {
   return { trustedProjectRoots: [] };
 }
 
+function canonicalizeTrustedRoot(projectRoot: string): string {
+  const normalized = normalizeWorkspaceRoot(projectRoot);
+  let canonical = normalized;
+  try {
+    canonical = normalizeWorkspaceRoot(realpathSync(normalized));
+  } catch {
+    // Fall back to normalized path when the directory does not exist on disk yet.
+  }
+  return process.platform === "darwin" || process.platform === "win32"
+    ? canonical.toLowerCase()
+    : canonical;
+}
+
 /**
  * Parses and sanitizes trust store data, removing invalid types and duplicates.
  */
@@ -35,7 +48,7 @@ function parseTrustStoreData(data: unknown): TrustStoreData {
   const trustedProjectRoots = Array.isArray(record.trustedProjectRoots)
     ? record.trustedProjectRoots
         .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
-        .map((value) => normalizeWorkspaceRoot(value))
+        .map((value) => canonicalizeTrustedRoot(value))
     : [];
 
   return {
@@ -99,9 +112,9 @@ export function isProjectTrusted(projectRoot: string): boolean {
   if (!projectRoot || !projectRoot.trim()) {
     return false;
   }
-  const normalizedRoot = normalizeWorkspaceRoot(projectRoot);
+  const canonicalRoot = canonicalizeTrustedRoot(projectRoot);
   const store = loadTrustStore();
-  return store.trustedProjectRoots.includes(normalizedRoot);
+  return store.trustedProjectRoots.includes(canonicalRoot);
 }
 
 /**
@@ -114,11 +127,11 @@ export function setProjectTrust(projectRoot: string, trusted: boolean): void {
   if (!projectRoot || !projectRoot.trim()) {
     return;
   }
-  const normalizedRoot = normalizeWorkspaceRoot(projectRoot);
+  const canonicalRoot = canonicalizeTrustedRoot(projectRoot);
   const store = loadTrustStore();
   const nextRoots = trusted
-    ? Array.from(new Set([...store.trustedProjectRoots, normalizedRoot]))
-    : store.trustedProjectRoots.filter((value) => value !== normalizedRoot);
+    ? Array.from(new Set([...store.trustedProjectRoots, canonicalRoot]))
+    : store.trustedProjectRoots.filter((value) => value !== canonicalRoot);
 
   saveTrustStore({ trustedProjectRoots: nextRoots });
 }

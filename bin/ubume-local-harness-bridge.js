@@ -22,6 +22,7 @@
  *     every cordis listener before returning. Nothing is left registered.
  */
 
+import { createHash } from "node:crypto";
 import { JsonRpcLineTransport } from "@deepseek-ai/dsh-sdk-protocol";
 import { createUserMessage } from "@deepseek-ai/dsh-llm";
 import { SessionId } from "@deepseek-ai/dsh-session";
@@ -86,19 +87,49 @@ function toolDisplayArguments(raw, tool) {
   }
 }
 
+const POLICY_ARGUMENT_KEYS = [
+  "command",
+  "path",
+  "file_path",
+  "old_path",
+  "new_path",
+  "cwd",
+  "workdir",
+  "directory",
+  "target",
+  "dest",
+  "destination",
+  "src",
+  "source",
+];
+
+function canonicalJsonValue(value) {
+  if (Array.isArray(value)) return `[${value.map(canonicalJsonValue).join(",")}]`;
+  if (value && typeof value === "object") {
+    return `{${Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonicalJsonValue(value[key])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
 /**
  * Arguments forwarded to Ubume's tool-policy decision. Browser tools need their
  * full arguments for a meaningful decision (they travel only on this private
- * RPC); other tools forward the whitelisted path-like keys only.
+ * RPC); other tools forward whitelisted path/command keys plus a SHA-256 digest
+ * of the full arguments so allow-for-run grants cannot match altered content.
  */
 export function policyArguments(args, tool) {
   if (!args || typeof args !== "object") return {};
   if (isBrowserTool(tool)) return args;
-  return Object.fromEntries(
-    ["command", "path", "file_path", "old_path", "new_path"]
+  const forwarded = Object.fromEntries(
+    POLICY_ARGUMENT_KEYS
       .filter((key) => typeof args[key] === "string")
       .map((key) => [key, args[key]]),
   );
+  forwarded._argsDigest = createHash("sha256").update(canonicalJsonValue(args)).digest("hex");
+  return forwarded;
 }
 
 /** Collects only textual output blocks from (possibly nested) message content. */
@@ -204,11 +235,18 @@ export class UbumeHarnessServer {
     this.model = "";
     this.maxTokens = undefined;
     this.sessions = new Map();
+    this.descendantSessions = new Map();
     this.creations = new Map();
     this.disposers = [];
     this.shuttingDown = false;
 
     this.wireHarnessEvents();
+  }
+
+  resolveOwnedSessionId(agentId) {
+    if (!agentId) return undefined;
+    if (this.sessions.has(agentId)) return agentId;
+    return this.descendantSessions.get(agentId);
   }
 
   /**
@@ -218,51 +256,65 @@ export class UbumeHarnessServer {
    * Listener semantics:
    *   - session/event / agent/status: only for sessions this bridge owns;
    *     everything else belongs to another consumer and is left alone.
-   *   - tools/pre-execute: converts Ubume's tool/policy decision
-   *     (allow/ask/deny) into the Harness's middleware result.
+   *   - tools/pre-execute: enforces Ubume's tool/policy decision across root
+   *     and descendant subagent sessions, failing closed for unknown agents.
    *   - approval/request: maps Ubume's outcome onto the Harness's approval
-   *     vocabulary; unknown responses degrade to "rejected" (fail closed).
+   *     vocabulary; unknown sessions/responses degrade to "rejected" (fail closed).
    */
   wireHarnessEvents() {
     const ctx = this.ctx;
 
     this.disposers.push(ctx.on("session/event", (session, event) => {
-      if (!this.sessions.has(String(session.id))) return;
+      const rootSessionId = this.resolveOwnedSessionId(String(session.id));
+      if (!rootSessionId) return;
       const projected = projectHarnessEvent(event);
-      if (projected) notifyBounded(this.transport, "session.event", { sessionId: String(session.id), event: projected });
+      if (projected) notifyBounded(this.transport, "session.event", { sessionId: rootSessionId, event: projected });
     }));
 
     this.disposers.push(ctx.on("agent/status", ({ agent, status }) => {
+      if (!this.sessions.has(String(agent.id))) return;
       notifyBounded(this.transport, "session.status", { sessionId: String(agent.id), status });
     }));
 
     this.disposers.push(ctx.on("session/created", (session) => {
       if (session.header.parentSession === undefined) return;
+      const parentId = String(session.header.parentSession);
+      const rootSessionId = this.resolveOwnedSessionId(parentId);
+      if (!rootSessionId) return;
+      this.descendantSessions.set(String(session.id), rootSessionId);
       notifyBounded(this.transport, "subagent.started", {
-        parentSessionId: String(session.header.parentSession),
+        parentSessionId: rootSessionId,
         childSessionId: String(session.id),
       });
     }));
 
     // `subagent/end` handlers are invoked with the carrier as `this`, so this
     // listener cannot be an arrow function.
-    const notificationTransport = this.transport;
+    const self = this;
     this.disposers.push(ctx.on("subagent/end", function(info) {
       if (!info.local) return;
+      const childId = String(info.id);
+      const trackedRoot = self.descendantSessions.get(childId);
+      self.descendantSessions.delete(childId);
       const parent = carrierKeyOf(this);
-      notifyBounded(notificationTransport, "subagent.finished", {
-        parentSessionId: String(parent.session.id),
-        childSessionId: String(info.id),
+      const parentSessionId = trackedRoot ?? self.resolveOwnedSessionId(String(parent?.session?.id ?? ""));
+      if (!parentSessionId) return;
+      notifyBounded(self.transport, "subagent.finished", {
+        parentSessionId,
+        childSessionId: childId,
         status: info.stopReason === "completed" ? "ok" : "error",
         stopReason: info.stopReason,
       });
     }));
 
-    this.disposers.push(ctx.on("tools/pre-execute", async (execution, next) => {
+    this.disposers.push(ctx.on("tools/pre-execute", async (execution) => {
       const agent = execution.agent;
-      if (!agent || !this.sessions.has(String(agent.id))) return next();
+      const rootSessionId = agent ? this.resolveOwnedSessionId(String(agent.id)) : undefined;
+      if (!rootSessionId) {
+        return { kind: "deny", reason: "Unrecognized Local Harness agent session." };
+      }
       const result = await this.transport.request("tool/policy", {
-        sessionId: String(agent.id),
+        sessionId: rootSessionId,
         callId: execution.callId === undefined ? undefined : String(execution.callId),
         tool: execution.name,
         arguments: policyArguments(execution.arguments, execution.name),
@@ -280,10 +332,11 @@ export class UbumeHarnessServer {
       };
     }));
 
-    this.disposers.push(ctx.on("approval/request", async (request, next) => {
-      if (!this.sessions.has(String(request.agent.id))) return next();
+    this.disposers.push(ctx.on("approval/request", async (request) => {
+      const rootSessionId = request.agent ? this.resolveOwnedSessionId(String(request.agent.id)) : undefined;
+      if (!rootSessionId) return "rejected";
       const result = await this.transport.request("approval/request", {
-        sessionId: String(request.agent.id),
+        sessionId: rootSessionId,
         tool: request.toolName,
         callId: request.callId === undefined ? undefined : String(request.callId),
         reason: request.reason,
@@ -361,6 +414,9 @@ export class UbumeHarnessServer {
     const record = this.sessions.get(sessionId);
     if (!record) return {};
     this.sessions.delete(sessionId);
+    for (const [childId, rootId] of this.descendantSessions) {
+      if (rootId === sessionId) this.descendantSessions.delete(childId);
+    }
     await record.handle.dispose();
     return {};
   }
@@ -430,6 +486,7 @@ export class UbumeHarnessServer {
     this.creations.clear();
     const records = [...this.sessions.values()];
     this.sessions.clear();
+    this.descendantSessions.clear();
     while (this.disposers.length > 0) this.disposers.pop()?.();
     await Promise.allSettled(records.map((record) => record.handle.dispose()));
     return {};

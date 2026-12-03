@@ -33,6 +33,13 @@ function databaseConstructor(): DatabaseConstructor | null {
   }
 }
 
+function toSqliteFileUri(filePath: string): string {
+  const normalized = filePath.replace(/\\/g, "/");
+  // Encode `%` first, then `?` and `#` so filenames cannot inject SQLite URI query/fragment params.
+  const encoded = encodeURI(normalized).replace(/\?/g, "%3F").replace(/#/g, "%23");
+  return `file:${encoded}?immutable=1`;
+}
+
 /**
  * Opens another tool's SQLite store without ever writing to it. WAL databases
  * can refuse a plain read-only open (the reader needs the -shm file), so fall
@@ -45,7 +52,7 @@ export function openReadonlyDatabase(path: string): ReadonlyDatabase | null {
     return new Database(path, { readonly: true });
   } catch {
     try {
-      return new Database(`file:${encodeURI(path)}?immutable=1`, { readonly: true });
+      return new Database(toSqliteFileUri(path), { readonly: true });
     } catch {
       return null;
     }

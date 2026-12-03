@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,7 +20,7 @@ for (const backend of ["lm-studio", "unsloth"] as const)
   test(`${backend} resumes durable harness context and chat identity across complete Ubume process restarts`, {
     timeout: 30000,
   }, async () => {
-    const root = mkdtempSync(join(tmpdir(), "ubume-process-resume-"));
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "ubume-process-resume-")));
     const bodies: Array<{ messages: Array<{ role: string; content: unknown }> }> = [];
     const server = createServer(async (request, response) => {
       response.setHeader("Content-Type", "application/json");

@@ -435,4 +435,21 @@ test("shell commands keep strict path checking", () => {
   assert.match(getShellWorkspaceGuardMessage("cd ..", linuxWorkspace) ?? "", /Directory-changing/);
   const { violations } = findOutsideWorkspacePaths(instagramPlan, linuxWorkspace);
   assert.equal(violations.length, 2);
+
+  assert.ok(
+    findOutsideWorkspacePaths("cat /tmp/node_modules/secret.txt", linuxWorkspace, [], {
+      context: "shell",
+    }).violations.length > 0,
+  );
+  assert.equal(isSkippedExternalDependencyPath("node_modules/../../etc/passwd"), false);
+  assert.ok(
+    findOutsideWorkspacePaths(
+      "read /home/user/project/node_modules/../../etc/passwd",
+      linuxWorkspace,
+      [],
+      { context: "prompt" },
+    ).violations.length > 0,
+  );
+  assert.equal(isDangerousShellCommand("rm -rfv /tmp/something"), true);
+  assert.equal(isDangerousShellCommand("rm --recursive /tmp/something"), true);
 });

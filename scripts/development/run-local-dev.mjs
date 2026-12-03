@@ -162,6 +162,7 @@ function launchUbume(args) {
       stdio: "inherit",
       env: {
         ...process.env,
+        ...(process.platform === "win32" ? { NoDefaultCurrentDirectoryInExePath: "1" } : {}),
         CODEX_WORKSPACE_ROOT: process.cwd(),
         UBUME_CHANNEL: "local-dev",
         UBUME_LAUNCH_KIND: "dev-run",

@@ -74,6 +74,7 @@ export async function withCodexAppServer<T>(
   const stdoutDecoder = new StringDecoder("utf8");
   const stderrDecoder = new StringDecoder("utf8");
 
+  const MAX_STDOUT_LINE_CHARS = 8 * 1024 * 1024;
   let stdoutBuffer = "";
   const stderr = createOutputBuffer({ maxChars: 64 * 1024 });
   let nextRequestId = 0;
@@ -136,7 +137,14 @@ export async function withCodexAppServer<T>(
 
   proc.stdout?.on("data", (chunk: Buffer) => {
     if (closedError) return;
-    stdoutBuffer += stdoutDecoder.write(chunk);
+    const text = stdoutDecoder.write(chunk);
+    if (stdoutBuffer.length + text.length > MAX_STDOUT_LINE_CHARS) {
+      stdoutBuffer = "";
+      failSession(new Error("Codex app-server response line exceeded 8 MiB limit."));
+      proc.kill();
+      return;
+    }
+    stdoutBuffer += text;
     processStdout(false);
   });
   proc.stderr?.on("data", (chunk: Buffer) => {

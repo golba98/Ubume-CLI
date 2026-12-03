@@ -81,7 +81,7 @@ test("uses dedicated runtime policy flags when supported", () => {
       "--model",
       "gpt-5.4",
       "--config",
-      "model_reasoning_effort=high",
+      'model_reasoning_effort="high"',
       "--ask-for-approval",
       "untrusted",
       "--sandbox",
@@ -126,7 +126,7 @@ test("falls back to config overrides when dedicated policy flags are unavailable
       "--model",
       "gpt-5.4-mini",
       "--config",
-      "model_reasoning_effort=medium",
+      'model_reasoning_effort="medium"',
       "-c",
       "approval_policy=on-request",
       "-c",
@@ -199,7 +199,7 @@ test("uses mixed config and direct flags when only approval direct flag is unava
       "--model",
       "gpt-5.4",
       "--config",
-      "model_reasoning_effort=medium",
+      'model_reasoning_effort="medium"',
       "-c",
       "approval_policy=on-request",
       "--sandbox",
@@ -242,7 +242,7 @@ test("forwards network, writable roots, service tier, and personality as config 
       "--model",
       "gpt-5.4",
       "--config",
-      "model_reasoning_effort=high",
+      'model_reasoning_effort="high"',
       "--ask-for-approval",
       "never",
       "--sandbox",
@@ -258,4 +258,60 @@ test("forwards network, writable roots, service tier, and personality as config 
       "-",
     ],
   });
+});
+
+test("forces read-only sandbox when runIntent is plan and validates untrusted model/reasoning/image inputs", () => {
+  const planArgs = buildCodexExecArgs(
+    {
+      runtime: resolveRuntimeConfig(
+        normalizeRuntimeConfig({
+          model: "gpt-5.4",
+          mode: "full-auto",
+          policy: {
+            approvalPolicy: "never",
+            sandboxMode: "danger-full-access",
+          },
+        }),
+      ),
+      cwd: "/repo",
+      runIntent: "plan",
+    },
+    fullCapabilities,
+  );
+  assert.equal(planArgs.ok, true);
+  if (planArgs.ok) {
+    assert.ok(planArgs.args.includes("read-only"));
+    assert.ok(!planArgs.args.includes("danger-full-access"));
+  }
+
+  const badModel = buildCodexExecArgs(
+    {
+      runtime: resolveRuntimeConfig(normalizeRuntimeConfig({ model: "--malicious" })),
+      cwd: "/repo",
+    },
+    fullCapabilities,
+  );
+  assert.equal(badModel.ok, false);
+
+  const baseRuntime = resolveRuntimeConfig(normalizeRuntimeConfig({ model: "gpt-5.4" }));
+  const badReasoning = buildCodexExecArgs(
+    {
+      runtime: { ...baseRuntime, reasoningLevel: "high\nfoo" as never },
+      cwd: "/repo",
+    },
+    fullCapabilities,
+  );
+  assert.equal(badReasoning.ok, false);
+
+  const badImage = buildCodexExecArgs(
+    {
+      runtime: baseRuntime,
+      cwd: "/repo",
+      imageAttachments: [
+        { path: "bad\0img.png", mediaType: "image/png", name: "bad.png", bytes: 10 },
+      ],
+    },
+    fullCapabilities,
+  );
+  assert.equal(badImage.ok, false);
 });

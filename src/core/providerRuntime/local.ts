@@ -24,7 +24,7 @@ import {
   type LmStudioModelList,
   resolveUnslothConnection,
 } from "./localBackends.js";
-import { resolveDefaultMaxOutputTokens } from "./localHarness/config.js";
+import { resolveDefaultMaxOutputTokens, sanitizedEndpoint } from "./localHarness/config.js";
 import { runLocalHarness } from "./localHarness/lazyRuntime.js";
 import type {
   ProviderChatRequest,
@@ -68,8 +68,22 @@ interface LocalDiscoveryCache {
 let configuredOverride: ProviderWorkspaceOverride | null = null;
 const discoveryCaches = new Map<LocalBackendId, LocalDiscoveryCache>();
 
+function isLoopbackHostname(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  return lower === "localhost" || lower === "[::1]" || /^127\.(?:\d{1,3}\.){2}\d{1,3}$/.test(lower);
+}
+
 function normalizeBaseUrl(value: string): string {
-  return value.trim().replace(/\/+$/, "");
+  const trimmed = value.trim().replace(/\/+$/, "");
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.username || parsed.password) return DEFAULT_LOCAL_BASE_URL;
+    if (parsed.protocol === "https:") return trimmed;
+    if (parsed.protocol === "http:" && isLoopbackHostname(parsed.hostname)) return trimmed;
+  } catch {
+    // Fall back to loopback default when malformed.
+  }
+  return DEFAULT_LOCAL_BASE_URL;
 }
 
 function nonEmpty(value: string | undefined | null): string | null {
@@ -111,10 +125,7 @@ export function resolveLocalProviderConfig(
     nonEmpty(env.OPENAI_API_BASE) ??
     DEFAULT_LOCAL_BASE_URL;
   const apiKey =
-    nonEmpty(override?.apiKey) ??
-    nonEmpty(env.UBUME_LOCAL_API_KEY) ??
-    nonEmpty(env.OPENAI_API_KEY) ??
-    DEFAULT_LOCAL_API_KEY;
+    nonEmpty(override?.apiKey) ?? nonEmpty(env.UBUME_LOCAL_API_KEY) ?? DEFAULT_LOCAL_API_KEY;
   const currentModel = nonEmpty(override?.currentModel);
   const defaultModel = nonEmpty(override?.defaultModel) ?? nonEmpty(env.UBUME_LOCAL_MODEL);
   const pinnedModel = nonEmpty(override?.pinnedModel);
@@ -281,8 +292,10 @@ function diagnosticsFor(options: {
     localBackend: options.config.localBackend,
     enabled: options.config.enabled,
     type: options.config.type,
-    baseUrl: options.config.baseUrl,
-    lmStudioModelsEndpoint: options.lmStudioEndpoint ?? null,
+    baseUrl: sanitizedEndpoint(options.config.baseUrl),
+    lmStudioModelsEndpoint: options.lmStudioEndpoint
+      ? sanitizedEndpoint(options.lmStudioEndpoint)
+      : null,
     pinnedModel: options.config.pinnedModel,
     previousModel: options.selectedModelPrevious ?? null,
     selectedModel: options.selectedModel,
@@ -472,6 +485,7 @@ export async function checkLocalProvider(
       headers: {
         Authorization: `Bearer ${config.apiKey}`,
       },
+      redirect: "manual",
       signal: controller.signal,
     });
     const text = await response.text();
@@ -932,7 +946,9 @@ async function resolveLocalAgentConfig(
     providerConfig: request.localConfig,
     rawMetadata,
   });
-  const configuredModel = request.localConfig?.models?.[modelId];
+  const modelsRecord = request.localConfig?.models;
+  const configuredModel =
+    modelsRecord && Object.hasOwn(modelsRecord, modelId) ? modelsRecord[modelId] : undefined;
   return {
     localBackend,
     baseUrl: config.baseUrl,
@@ -1034,7 +1050,7 @@ export async function runLocalDiagnostics(
   return [
     "Local provider",
     `Local: ${validation.status === "ready" ? "available" : "unavailable"}`,
-    `Base URL: ${diagnostics.baseUrl ?? resolveLocalProviderConfig(options.localConfig ?? configuredOverride).baseUrl}`,
+    `Base URL: ${diagnostics.baseUrl ?? sanitizedEndpoint(resolveLocalProviderConfig(options.localConfig ?? configuredOverride).baseUrl)}`,
     lmStudioEndpoint ? `LM Studio models endpoint: ${lmStudioEndpoint}` : null,
     `Models: ${models}`,
     `Active model: ${diagnostics.selectedModel ?? "none"}`,

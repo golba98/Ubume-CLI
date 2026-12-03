@@ -111,7 +111,7 @@ export function useAppDebugTracing(context: UseAppDebugTracingContext) {
     staticEvents,
     activeEvents,
     activeEventsLength: activeEvents.length,
-    inputValue,
+    inputLength: inputValue.length,
     interruptHint,
     cursor,
     busy,

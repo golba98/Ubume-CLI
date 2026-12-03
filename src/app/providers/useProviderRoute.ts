@@ -20,6 +20,7 @@
  */
 
 import { spawn } from "node:child_process";
+import { tmpdir } from "node:os";
 import { useCallback, useEffect } from "react";
 import type { AvailableModel, ReasoningLevel } from "../../config/settings.js";
 import { resolveVibeExecutable } from "../../core/executables/executableResolver.js";
@@ -774,7 +775,7 @@ export function useProviderRoute(context: UseProviderRouteContext) {
         { installCommand: plan.installCommand, setupCommand: plan.setupCommand },
         windows,
       );
-      const child = spawn(setup.command, setup.args, { cwd: workspaceRoot, stdio: "inherit" });
+      const child = spawn(setup.command, setup.args, { cwd: tmpdir(), stdio: "inherit" });
 
       child.once("error", (error) => {
         appendEvent("error", `${label} setup failed`, error.message);

@@ -20,6 +20,54 @@ import type {
 
 export { browserUrl, isLoopbackUrl } from "../../../bin/ubume-browser-url.js";
 
+const WORKER_ENV_ALLOWLIST = [
+  "PATH",
+  "HOME",
+  "USERPROFILE",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "TERM",
+  "DISPLAY",
+  "WAYLAND_DISPLAY",
+  "XDG_RUNTIME_DIR",
+  "XDG_CONFIG_HOME",
+  "XDG_CACHE_HOME",
+  "DBUS_SESSION_BUS_ADDRESS",
+  "UBUME_NODE_PATH",
+  "UBUME_BROWSER_EXECUTABLE_PATH",
+  "SystemRoot",
+  "ComSpec",
+  "WINDIR",
+  "LOCALAPPDATA",
+  "APPDATA",
+] as const;
+
+function buildBrowserWorkerEnv(workerDirectory: string): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {
+    DEBUG: "",
+    PWDEBUG: "0",
+    TMPDIR: workerDirectory,
+    TMP: workerDirectory,
+    TEMP: workerDirectory,
+    NoDefaultCurrentDirectoryInExePath: "1",
+  };
+  for (const key of WORKER_ENV_ALLOWLIST) {
+    const value = process.env[key];
+    if (value !== undefined) env[key] = value;
+  }
+  return env;
+}
+
+function isOwnedLinuxDescendant(pid: number, ownerPid: number): boolean {
+  try {
+    const status = readFileSync(`/proc/${pid}/status`, "utf8");
+    return new RegExp(`^PPid:\\s+${ownerPid}$`, "m").test(status);
+  } catch {
+    return false;
+  }
+}
+
 function processStart(pid: number): string | undefined {
   if (process.platform !== "linux") return undefined;
   try {
@@ -66,17 +114,12 @@ export class BrowserManager implements ComputerUseBackend {
 
   private killBrowsers(): void {
     for (const [pid, record] of this.browserPids) {
+      if (!Number.isSafeInteger(pid) || pid <= 1) continue;
       try {
         if (process.platform === "linux") {
-          // Verify ownership before signalling, to avoid targeting a reused PID.
-          if (
-            record.start
-              ? processStart(pid) !== record.start
-              : !new RegExp(`^PPid:\\s+${record.owner}$`, "m").test(
-                  readFileSync(`/proc/${pid}/status`, "utf8"),
-                )
-          )
-            continue;
+          // Verify both start time and parent ownership before signaling to prevent PID-reuse kills.
+          if (!record.start || processStart(pid) !== record.start) continue;
+          if (!isOwnedLinuxDescendant(pid, record.owner)) continue;
         }
         if (process.platform === "win32")
           execFileSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
@@ -102,14 +145,7 @@ export class BrowserManager implements ComputerUseBackend {
         [fileURLToPath(new URL("../../../bin/ubume-browser-worker.js", import.meta.url))],
         {
           stdio: ["pipe", "pipe", "pipe"],
-          env: {
-            ...process.env,
-            DEBUG: "",
-            PWDEBUG: "0",
-            TMPDIR: workerDirectory,
-            TMP: workerDirectory,
-            TEMP: workerDirectory,
-          },
+          env: buildBrowserWorkerEnv(workerDirectory),
         },
       );
       const transport = new JsonRpcLineTransport(child.stdout, child.stdin);
@@ -119,18 +155,19 @@ export class BrowserManager implements ComputerUseBackend {
       // Do not expose browser protocol logs, argv, or error call logs.
       child.stderr.resume();
       transport.onNotification((method, params) => {
+        const reportedPid = Number(params.pid);
         if (
           this.child === child &&
           method === "browser.process" &&
-          Number.isSafeInteger(params.pid) &&
-          Number(params.pid) > 0 &&
+          Number.isSafeInteger(reportedPid) &&
+          reportedPid > 1 &&
           child.pid
         ) {
-          if (params.closed) this.browserPids.delete(Number(params.pid));
-          else
-            this.browserPids.set(Number(params.pid), {
+          if (params.closed) this.browserPids.delete(reportedPid);
+          else if (process.platform !== "linux" || isOwnedLinuxDescendant(reportedPid, child.pid))
+            this.browserPids.set(reportedPid, {
               owner: child.pid,
-              start: processStart(Number(params.pid)),
+              start: processStart(reportedPid),
             });
         }
       });

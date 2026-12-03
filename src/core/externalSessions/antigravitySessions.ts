@@ -4,7 +4,7 @@
 
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { clampText, titleFromText } from "../shared/text.js";
 import { isRecord } from "../shared/values.js";
@@ -132,6 +132,7 @@ export async function listAntigravitySessions(
 }
 
 const UUID_PATTERN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+const SAFE_CONVERSATION_ID = /^[A-Za-z0-9_-]+$/;
 
 /** Ids, counters and routing keys that surround the text fields in a step payload. */
 function isNoise(value: string): boolean {
@@ -272,8 +273,16 @@ export async function readAntigravityTranscript(
   summary: ExternalSessionSummary,
   options: ExternalSessionOptions = {},
 ): Promise<ExternalTranscript> {
+  if (!SAFE_CONVERSATION_ID.test(summary.id)) {
+    return { summary, entries: [], notice: HISTORY_NOTICE };
+  }
   const root = antigravityCliDir(options);
-  const stepsPath = join(root, "conversations", `${summary.id}.db`);
+  const conversationsDir = resolve(root, "conversations");
+  const stepsPath = resolve(conversationsDir, `${summary.id}.db`);
+  const rel = relative(conversationsDir, stepsPath);
+  if (!rel || rel.startsWith(`..${sep}`) || rel === ".." || isAbsolute(rel)) {
+    return { summary, entries: [], notice: HISTORY_NOTICE };
+  }
   const fromSteps = existsSync(stepsPath) ? entriesFromSteps(stepsPath) : null;
   if (fromSteps && fromSteps.length > 0)
     return { summary, entries: fromSteps, notice: STEP_NOTICE };

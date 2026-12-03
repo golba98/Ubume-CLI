@@ -4,8 +4,9 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { getHomeDir } from "../../config/settings.js";
+import { validateExecutableForSpawn } from "../process/processValidation.js";
 
 export const CODEXA_TOKENIZER_SHA256 =
   "a710b68c646d4b375331f65ee164aed4456813cc1c1b7dcc7fa2bafc9450854e";
@@ -177,6 +178,7 @@ export function resolveCodexaNativeConfig(
   };
   try {
     if (optionError) throw new Error(optionError);
+    validateExecutableForSpawn(config.python, { label: "Codexa Python executable" });
     if (env.CODEXA_NATIVE_DEVICE && !["cuda", "cpu"].includes(env.CODEXA_NATIVE_DEVICE))
       throw new Error("Set CODEXA_NATIVE_DEVICE to cuda or explicit cpu.");
     if (!existsSync(registry))
@@ -188,12 +190,28 @@ export function resolveCodexaNativeConfig(
       typeof data.tokenizer !== "string"
     )
       throw new Error("Invalid Codexa model registry or tokenizer identity.");
-    config.tokenizer = resolve(modelRoot, data.tokenizer);
+    const resolvedRoot = resolve(modelRoot);
+    const assertInsideModelRoot = (candidate: string, label: string): string => {
+      const target = resolve(resolvedRoot, candidate);
+      const rel = relative(resolvedRoot, target);
+      if (
+        !rel ||
+        rel === ".." ||
+        rel.startsWith("../") ||
+        rel.startsWith("..\\") ||
+        isAbsolute(rel)
+      ) {
+        throw new Error(`Codexa ${label} path escapes modelRoot.`);
+      }
+      return target;
+    };
+    config.tokenizer = assertInsideModelRoot(data.tokenizer, "tokenizer");
     for (const model of CODEXA_MODELS) {
       const item = data.models?.[model.id];
       if (item && (typeof item.path !== "string" || item.sha256 !== model.sha256))
         throw new Error(`Registry identity mismatch for ${model.id}.`);
-      if (item) config.checkpoints[model.id] = resolve(modelRoot, item.path);
+      if (item)
+        config.checkpoints[model.id] = assertInsideModelRoot(item.path, `${model.id} checkpoint`);
     }
   } catch (error) {
     config.configurationError = error instanceof Error ? error.message : String(error);

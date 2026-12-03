@@ -36,3 +36,15 @@ test("plain Unicode and LF fast path agrees with control-heavy normalization", (
     assert.equal(sanitizeTerminalStreamChunk(`a${char}b`), `a${expected}b`);
   }
 });
+
+test("strips BiDi override controls and runs linear-time DCS stripping on incomplete inputs", () => {
+  const bidi = "safe\u202Eevil\u2066test\u200F";
+  assert.equal(sanitizeTerminalOutput(bidi), "safeeviltest");
+  assert.equal(sanitizeTerminalStreamChunk(bidi), "safeeviltest");
+
+  const start = Date.now();
+  const crafted = `${"\u001bP".repeat(20_000)}tail`;
+  const result = sanitizeTerminalOutput(crafted);
+  assert.ok(Date.now() - start < 200, "DCS stripping must not backtrack catastrophically");
+  assert.equal(result.includes("\u001b"), false);
+});

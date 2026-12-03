@@ -8,6 +8,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import type { useApp } from "ink";
 import { useCallback } from "react";
+import type { ProviderImageAttachment, ProviderRoute } from "../../core/providerRuntime/types.js";
 import type { ProviderRunControl } from "../../core/providers/types.js";
 import { errorMessage } from "../../core/shared/values.js";
 import { editExternalPrompt } from "../../core/terminal/externalEditor.js";
@@ -32,8 +33,17 @@ import { acquireOwnership, type OwnershipLease } from "../../core/workspace/owne
 import { expandFileAttachments } from "../../core/workspace/workspaceFiles.js";
 import type { SessionAction, SessionState } from "../../session/appSession.js";
 import { conversationMessagesToTimeline } from "../../session/conversation.js";
-import { createEventId, createPromptRunTiming, createTurnId } from "../../session/eventIds.js";
-import { createInitialPlanFlowState, type PlanFlowState } from "../../session/planFlow.js";
+import {
+  createEventId,
+  createPromptRunTiming,
+  createTurnId,
+  type PromptRunTiming,
+} from "../../session/eventIds.js";
+import {
+  createInitialPlanFlowState,
+  type PlanFlowState,
+  startPlanGeneration,
+} from "../../session/planFlow.js";
 import type { Screen } from "../../session/types.js";
 import {
   eventsBeforeTurn,
@@ -59,6 +69,7 @@ import {
   resetConversationScratchState,
 } from "../conversation/conversationPersistence.js";
 
+import { checkWorkspaceBoundary, sanitizePrompts } from "../run/promptGates.js";
 import type { PromptRunLifecycle } from "../run/promptRunPrep.js";
 import { useInterruptKeys } from "./useInterruptKeys.js";
 
@@ -101,6 +112,19 @@ interface UseWorkbenchActionsContext {
   // Plan flow
   planFlow: PlanFlowState;
   setPlanFlow: React.Dispatch<React.SetStateAction<PlanFlowState>>;
+  planMode: boolean;
+  mode: "suggest" | "auto-edit" | "full-auto";
+  allowedWritableRoots: string[];
+  activeProviderRoute: ProviderRoute;
+  runPlanGeneration: (
+    state: Extract<PlanFlowState, { kind: "generating" }>,
+    displayPrompt: string,
+    submitTiming?: PromptRunTiming,
+    commitPrompt?: boolean,
+    imageAttachments?: readonly ProviderImageAttachment[],
+    preserveInput?: boolean,
+    queuedPromptIds?: readonly string[],
+  ) => boolean;
   pendingQuitRef: React.RefObject<(() => void) | null>;
 
   // Attachments and workspace
@@ -169,6 +193,11 @@ export function useWorkbenchActions(context: UseWorkbenchActionsContext) {
     resetComposer,
     screen,
     planFlow,
+    planMode,
+    mode,
+    allowedWritableRoots,
+    activeProviderRoute,
+    runPlanGeneration,
     pastedContentRegistryRef,
     fileAttachmentRegistryRef,
     workspaceRoot,
@@ -385,11 +414,31 @@ export function useWorkbenchActions(context: UseWorkbenchActionsContext) {
         return;
       }
 
-      // Providers that support steering receive the batch mid-run.
-      const control = runControlRef.current;
       const batch = [...promptQueue.items];
+      const mergedDisplay = batch.map((item) => item.display).join("\n\n");
+      const mergedSubmitted = batch.map((item) => item.submitted).join("\n\n");
+      const sanitized = sanitizePrompts(mergedDisplay, mergedSubmitted);
+      if ("title" in sanitized) {
+        appendEvent("error", sanitized.title, sanitized.message);
+        return;
+      }
+      const boundaryRejection = checkWorkspaceBoundary(
+        sanitized.safeProviderPrompt,
+        workspaceRoot,
+        allowedWritableRoots,
+        activeProviderRoute.providerId,
+      );
+      if (boundaryRejection) {
+        appendEvent("error", boundaryRejection.title, boundaryRejection.message);
+        return;
+      }
+
+      // Providers that support steering receive the batch mid-run, except in plan mode
+      // where prompts must go through read-only plan generation rather than steering execution.
+      const control = runControlRef.current;
+      const shouldPlan = planMode && activeProviderRoute.providerId !== "codexa-native";
       const steered =
-        control?.steer && (await control.steer(batch.map((item) => item.submitted).join("\n\n")));
+        !shouldPlan && control?.steer && (await control.steer(sanitized.safeProviderPrompt));
 
       if (steered) {
         for (const item of batch) {
@@ -406,16 +455,31 @@ export function useWorkbenchActions(context: UseWorkbenchActionsContext) {
         }
 
         const merged = queuedPrompt(
-          batch.map((item) => item.display).join("\n\n"),
-          batch.map((item) => item.submitted).join("\n\n"),
+          sanitized.safeDisplayPrompt,
+          sanitized.safeProviderPrompt,
           batch.flatMap((item) => item.images),
         );
-        const started = startPromptRun(merged.display, merged.submitted, {
-          commitPrompt: true,
-          preserveInput: true,
-          queuedPromptIds: batch.map((item) => item.id),
-          imageAttachments: merged.images,
-        });
+        const batchIds = batch.map((item) => item.id);
+        const started = shouldPlan
+          ? (() => {
+              const nextPlanState = startPlanGeneration(merged.submitted, mode);
+              setPlanFlow(nextPlanState);
+              return runPlanGeneration(
+                nextPlanState,
+                merged.display,
+                undefined,
+                true,
+                merged.images,
+                true,
+                batchIds,
+              );
+            })()
+          : startPromptRun(merged.display, merged.submitted, {
+              commitPrompt: true,
+              preserveInput: true,
+              queuedPromptIds: batchIds,
+              imageAttachments: merged.images,
+            });
 
         if (started) {
           for (const item of batch) {
@@ -431,12 +495,19 @@ export function useWorkbenchActions(context: UseWorkbenchActionsContext) {
       bumpWorkbench((value) => value + 1);
     }
   }, [
+    activeProviderRoute.providerId,
+    allowedWritableRoots,
     appendEvent,
     cancelActiveRun,
+    mode,
     planFlow.kind,
+    planMode,
     promptQueue,
     queueDraftForSendNow,
+    runPlanGeneration,
+    setPlanFlow,
     startPromptRun,
+    workspaceRoot,
   ]);
   // ---------------------------------------------------------------------------
   // Rewind
@@ -556,11 +627,27 @@ export function useWorkbenchActions(context: UseWorkbenchActionsContext) {
     );
     setPendingImport(null);
     setScreen("main");
+    if (planMode && activeProviderRoute.providerId !== "codexa-native") {
+      const nextPlanState = startPlanGeneration(rewrittenPrompt, mode);
+      setPlanFlow(nextPlanState);
+      runPlanGeneration(nextPlanState, pendingImport.prompt, createPromptRunTiming(), true);
+      return;
+    }
     startPromptRun(pendingImport.prompt, rewrittenPrompt, {
       submitTiming: createPromptRunTiming(),
       commitPrompt: true,
     });
-  }, [pendingImport, workspaceRoot, startPromptRun, appendEvent]);
+  }, [
+    activeProviderRoute.providerId,
+    appendEvent,
+    mode,
+    pendingImport,
+    planMode,
+    runPlanGeneration,
+    setPlanFlow,
+    startPromptRun,
+    workspaceRoot,
+  ]);
 
   /** Returns the prompt to the composer without importing anything. */
   const handleImportCancel = useCallback(() => {

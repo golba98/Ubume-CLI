@@ -22,6 +22,7 @@ import {
 import { parseHeadlessExecArgs } from "./execArgs.js";
 import type { HeadlessExecIo } from "./execRunner.js";
 import { createHeadlessExecTiming } from "./execTiming.js";
+import { redact } from "./redact.js";
 
 const MAX_STDIN_PROMPT_BYTES = 8 * 1024 * 1024;
 
@@ -110,6 +111,13 @@ export async function runExecCommand(
     : args.prompt;
   const workspace = commandWorkspace(args.cwd);
 
+  const redactedStdout: HeadlessExecIo["stdout"] = {
+    write: (text: string) => env.io.stdout.write(String(redact(text, env.secrets))),
+  };
+  const redactedStderr: HeadlessExecIo["stderr"] = {
+    write: (text: string) => env.io.stderr.write(String(redact(text, env.secrets))),
+  };
+
   // Provider runtimes load only after argument and help handling.
   const { runSavedExec } = await import("./savedExec.js");
   const result = await runSavedExec(
@@ -126,14 +134,17 @@ export async function runExecCommand(
       files: args.files,
       promptPolicy: args.promptPolicy,
       signal: env.signal,
+      onSecrets: (secrets) => env.secrets.push(...secrets),
       benchmarkDiagnostics: createHeadlessExecTiming({
         enabled: args.timing || process.env.UBUME_EXEC_TIMING === "1",
-        stderr: env.io.stderr,
+        stderr: redactedStderr,
         // The launcher passes its own start time, so that phases cover the whole process.
         startTimeMs: Number(process.env.UBUME_EXEC_TIMING_EPOCH_MS) || undefined,
       }),
     },
-    args.json ? { stdout: NULL_STDOUT, stderr: env.io.stderr } : env.io,
+    args.json
+      ? { stdout: NULL_STDOUT, stderr: redactedStderr }
+      : { stdout: redactedStdout, stderr: redactedStderr },
   );
 
   if (args.json) {

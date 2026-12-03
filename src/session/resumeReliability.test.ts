@@ -4,6 +4,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -49,7 +50,7 @@ const emptySession = () => ({
 });
 
 async function sandbox(run: (root: string, workspace: string) => void | Promise<void>) {
-  const root = mkdtempSync(join(tmpdir(), "ubume-resume-regression-"));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "ubume-resume-regression-")));
   const workspace = join(root, "nested folder", "プロジェクト");
   mkdirSync(workspace, { recursive: true });
   try {

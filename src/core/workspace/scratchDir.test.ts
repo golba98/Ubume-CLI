@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -163,5 +164,33 @@ test("pruning a workspace without a scratch folder is a no-op", () => {
     assert.equal(existsSync(resolveScratchRoot(root)), false);
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("rejects symlinks in .ubume, .gitignore, or scratch subfolders and skips symlinked dirs during pruning", () => {
+  const root = createTempWorkspace();
+  const outside = createTempWorkspace();
+  try {
+    writeFileSync(join(outside, "keep.txt"), "safe\n", "utf8");
+    mkdirSync(join(root, ".ubume", "scratch"), { recursive: true });
+    symlinkSync(outside, join(root, ".ubume", "scratch", "linked"), "dir");
+    const old = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    utimesSync(outside, old, old);
+
+    pruneStaleScratchDirs(root);
+    assert.ok(existsSync(join(outside, "keep.txt")));
+    assert.throws(() => ensureSessionScratchDir(root, "linked"));
+
+    const symRoot = createTempWorkspace();
+    mkdirSync(join(symRoot, ".ubume"), { recursive: true });
+    symlinkSync(outside, join(symRoot, ".ubume", "scratch"), "dir");
+    try {
+      assert.throws(() => ensureSessionScratchDir(symRoot, "s1"));
+    } finally {
+      rmSync(symRoot, { recursive: true, force: true });
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
   }
 });

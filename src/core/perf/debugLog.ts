@@ -186,12 +186,11 @@ export function createDebugLog(
     if (!(typeof flag === "function" ? flag() : process.env[flag] === "1")) return;
     try {
       const logPath = typeof file === "function" ? file() : file;
-      if (options.createParent) mkdirSync(dirname(logPath), { recursive: true });
-      appendFileSync(
-        logPath,
-        typeof record === "string" ? record : `${JSON.stringify(record)}\n`,
-        "utf8",
-      );
+      if (options.createParent) mkdirSync(dirname(logPath), { recursive: true, mode: 0o700 });
+      appendFileSync(logPath, typeof record === "string" ? record : `${JSON.stringify(record)}\n`, {
+        encoding: "utf8",
+        mode: 0o600,
+      });
     } catch {
       // Diagnostics must never interfere with a request or terminal input.
     }

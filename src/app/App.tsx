@@ -1018,23 +1018,6 @@ export function App({ launchArgs, providerOverride }: AppProps) {
     refreshAuthStatus,
   });
 
-  const workbenchActions = useWorkbenchActions({
-    armTranscriptReplacement,
-    ...appState,
-    ...runLifecycle,
-    ...conversation,
-    appendEvent,
-    terminalControl,
-    inkInstance,
-    stdout,
-    planFlow,
-    suspendTerminal,
-    startPromptRun,
-    setPlanFlow,
-  });
-  const { handleQueueAction, handleRewind, handleImportConfirm, handleImportCancel } =
-    workbenchActions;
-
   const { runPlanGeneration, handlePlanAction, handlePlanFeedbackSubmit } = usePlanFlow({
     ...runLifecycle,
     ...runtimeSettings,
@@ -1051,6 +1034,28 @@ export function App({ launchArgs, providerOverride }: AppProps) {
     mode,
     uiState,
   });
+
+  const workbenchActions = useWorkbenchActions({
+    armTranscriptReplacement,
+    ...appState,
+    ...runLifecycle,
+    ...conversation,
+    appendEvent,
+    terminalControl,
+    inkInstance,
+    stdout,
+    planFlow,
+    planMode,
+    mode,
+    allowedWritableRoots,
+    activeProviderRoute,
+    runPlanGeneration,
+    suspendTerminal,
+    startPromptRun,
+    setPlanFlow,
+  });
+  const { handleQueueAction, handleRewind, handleImportConfirm, handleImportCancel } =
+    workbenchActions;
 
   const providerUsage = useProviderUsage({
     activeProviderRoute,

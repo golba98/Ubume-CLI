@@ -3,9 +3,10 @@
  * launch context.
  */
 
+import { isAbsolute, resolve } from "node:path";
 import type { ResolvedRuntimeConfig } from "../../config/runtimeConfig.js";
 import { isSafeNativeSessionId } from "../externalSessions/types.js";
-import type { ProviderImageAttachment } from "../providerRuntime/types.js";
+import type { ProviderChatRequest, ProviderImageAttachment } from "../providerRuntime/types.js";
 import type { CodexCliCapabilities } from "./codexCapabilities.js";
 
 export interface BuildCodexExecArgsOptions {
@@ -14,6 +15,7 @@ export interface BuildCodexExecArgsOptions {
   structuredOutput?: boolean;
   imageAttachments?: readonly ProviderImageAttachment[];
   nativeSessionId?: string;
+  runIntent?: ProviderChatRequest["runIntent"];
 }
 
 export type CodexLaunchStrategy = "direct-flags" | "config-overrides" | "full-auto" | "fail";
@@ -22,13 +24,21 @@ export type BuildCodexExecArgsResult =
   | { ok: true; args: string[]; strategy: Exclude<CodexLaunchStrategy, "fail"> }
   | { ok: false; error: string; strategy: "fail" };
 
-// Prevents newline/null injection into CLI args — rejects the path if it contains unsafe characters.
-function sanitizeWorkingDirectory(cwd: string): string {
-  if (cwd.includes("\n") || cwd.includes("\r") || cwd.includes("\0")) {
-    return process.cwd();
-  }
+const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
+const SAFE_REASONING_PATTERN = /^[A-Za-z0-9_-]+$/;
 
-  return cwd;
+function sanitizeWorkingDirectory(
+  cwd: string,
+): { ok: true; cwd: string } | { ok: false; error: string } {
+  if (!cwd || CONTROL_CHAR_PATTERN.test(cwd)) {
+    return { ok: false, error: "Invalid workspace directory path (contains control characters)." };
+  }
+  return { ok: true, cwd };
+}
+
+function safeImageArgPath(imagePath: string, cwd: string): string | null {
+  if (!imagePath || CONTROL_CHAR_PATTERN.test(imagePath)) return null;
+  return isAbsolute(imagePath) ? imagePath : resolve(cwd, imagePath);
 }
 
 function isFullAutoRuntime(runtime: ResolvedRuntimeConfig): boolean {
@@ -112,7 +122,36 @@ export function buildCodexExecArgs(
   options: BuildCodexExecArgsOptions,
   capabilities: CodexCliCapabilities,
 ): BuildCodexExecArgsResult {
-  const { runtime } = options;
+  const runtime: ResolvedRuntimeConfig =
+    options.runIntent === "plan"
+      ? {
+          ...options.runtime,
+          mode: "suggest",
+          policy: {
+            ...options.runtime.policy,
+            sandboxMode: "read-only",
+            approvalPolicy: "untrusted",
+          },
+        }
+      : options.runtime;
+  const cwdResult = sanitizeWorkingDirectory(options.cwd);
+  if (!cwdResult.ok) {
+    return { ok: false, error: cwdResult.error, strategy: "fail" };
+  }
+  if (!runtime.model || runtime.model.startsWith("-") || CONTROL_CHAR_PATTERN.test(runtime.model)) {
+    return { ok: false, error: "Invalid Codex model identifier.", strategy: "fail" };
+  }
+  if (!SAFE_REASONING_PATTERN.test(runtime.reasoningLevel)) {
+    return { ok: false, error: "Invalid Codex reasoning effort.", strategy: "fail" };
+  }
+  const safeImages: string[] = [];
+  for (const attachment of options.imageAttachments ?? []) {
+    const safePath = safeImageArgPath(attachment.path, cwdResult.cwd);
+    if (!safePath) {
+      return { ok: false, error: "Invalid image attachment path.", strategy: "fail" };
+    }
+    safeImages.push(safePath);
+  }
   if (options.nativeSessionId && !isSafeNativeSessionId(options.nativeSessionId))
     return { ok: false, error: "Invalid native session identifier.", strategy: "fail" };
   if (
@@ -134,7 +173,7 @@ export function buildCodexExecArgs(
       config("sandbox_workspace_write.network_access", runtime.policy.networkAccess);
     if (runtime.policy.serviceTier !== "flex") config("service_tier", runtime.policy.serviceTier);
     if (runtime.policy.personality !== "none") config("personality", runtime.policy.personality);
-    for (const image of options.imageAttachments ?? []) args.push("--image", image.path);
+    for (const imagePath of safeImages) args.push("--image", imagePath);
     args.push(options.nativeSessionId, "-");
     return { ok: true, args, strategy: "config-overrides" };
   }
@@ -153,13 +192,7 @@ export function buildCodexExecArgs(
     args.push("--experimental-json");
   }
 
-  args.push(
-    "--skip-git-repo-check",
-    "--cd",
-    sanitizeWorkingDirectory(options.cwd),
-    "--model",
-    runtime.model,
-  );
+  args.push("--skip-git-repo-check", "--cd", cwdResult.cwd, "--model", runtime.model);
 
   if (!capabilities.config) {
     return {
@@ -173,7 +206,7 @@ export function buildCodexExecArgs(
     };
   }
 
-  args.push("--config", `model_reasoning_effort=${runtime.reasoningLevel}`);
+  args.push("--config", `model_reasoning_effort=${JSON.stringify(runtime.reasoningLevel)}`);
 
   const policyArgs = buildRuntimePolicyArgs(runtime, capabilities);
   if (!policyArgs.ok) {
@@ -182,8 +215,8 @@ export function buildCodexExecArgs(
 
   args.push(...policyArgs.args);
 
-  for (const attachment of options.imageAttachments ?? []) {
-    args.push("--image", attachment.path);
+  for (const imagePath of safeImages) {
+    args.push("--image", imagePath);
   }
 
   if (runtime.policy.networkAccess) {

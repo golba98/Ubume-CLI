@@ -2,15 +2,19 @@
 import type { ToolApprovalRequest } from "../../core/providers/types.js";
 import { getTextUnits } from "../../core/shared/text.js";
 
-/** Controls are shown as escapes rather than executed or silently removed. LF remains a line break. */
+const CONTROL_OR_SPOOF_RE =
+  /[\x00-\x09\x0b-\x1f\x7f-\x9f\u061c\u200b\u200c\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
+
+/** Controls and BiDi/zero-width spoofers are shown as escapes rather than executed or hidden. LF stays a line break. */
 export function visibleApprovalText(text: string): string {
-  return text.replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, (char) =>
-    char === "\t"
-      ? "\\t"
-      : char === "\r"
-        ? "\\r"
-        : `\\x${char.charCodeAt(0).toString(16).padStart(2, "0")}`,
-  );
+  return text.replace(CONTROL_OR_SPOOF_RE, (char) => {
+    if (char === "\t") return "\\t";
+    if (char === "\r") return "\\r";
+    const code = char.charCodeAt(0);
+    return code <= 0xff
+      ? `\\x${code.toString(16).padStart(2, "0")}`
+      : `\\u${code.toString(16).padStart(4, "0")}`;
+  });
 }
 
 export function wrapApprovalText(text: string, width: number): string[] {
@@ -48,7 +52,7 @@ export function approvalEvidenceRows(request: ToolApprovalRequest, width: number
     request.reason ? `Reason: ${request.reason}` : undefined,
     request.outsideWorkspace ? "This path is outside the workspace." : undefined,
     request.restriction,
-    /[\x00-\x09\x0b-\x1f\x7f-\x9f]/.test(request.command ?? "")
+    CONTROL_OR_SPOOF_RE.test(request.command ?? "")
       ? "Control characters above are displayed as literal escapes."
       : undefined,
   ]

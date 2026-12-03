@@ -10,6 +10,7 @@
  */
 import { Box, Text } from "ink";
 import React, { useMemo } from "react";
+import { sanitizeTerminalOutput } from "../../core/terminal/terminalSanitize.js";
 import { useTheme } from "../theme.js";
 import { buildMarkdownRows } from "../timeline/measure/markdownRows.js";
 import { createRow } from "../timeline/measure/rows.js";
@@ -75,8 +76,8 @@ export function Panel({ cols, title, rightTitle, borderColor, titleColor, childr
   const cBorder = borderColor || theme.borderFocused;
   const cTitle = titleColor || theme.text;
 
-  const leftLabel = ` ${title} `;
-  const rightLabel = rightTitle ? ` ${rightTitle} ` : "";
+  const leftLabel = ` ${sanitizeTerminalOutput(title)} `;
+  const rightLabel = rightTitle ? ` ${sanitizeTerminalOutput(rightTitle)} ` : "";
 
   // ╭─ TITLE ─── RIGHTTITLE ╮
   // Calculate remaining dashes

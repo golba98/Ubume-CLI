@@ -109,6 +109,7 @@ const openAiRuntime: ProviderRuntime = {
         workspaceRoot: request.workspaceRoot,
         projectInstructions: request.projectInstructions,
         promptPolicy: request.promptPolicy,
+        runIntent: request.runIntent,
         conversationHistory: request.conversationHistory,
         imageAttachments: request.imageAttachments,
       },

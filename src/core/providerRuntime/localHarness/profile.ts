@@ -5,9 +5,10 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { writeTextFileAtomic } from "../../../config/atomicFile.js";
 import { traceLocalStream } from "../../perf/debugLog.js";
 import { errorMessage } from "../../shared/values.js";
 import {
@@ -27,9 +28,9 @@ import {
   resolveHarnessSandboxMode,
 } from "./config.js";
 
-/** Quotes a string as a YAML single-quoted scalar, escaping embedded quotes. */
+/** Quotes a string safely for YAML, escaping newlines and special characters. */
 export function yamlString(value: string): string {
-  return `'${value.replace(/'/g, "''")}'`;
+  return JSON.stringify(value);
 }
 
 /**
@@ -201,8 +202,9 @@ export function ensureProfile(workspaceRoot: string, config: HarnessConfig): str
     }
   }
   const profileDir = join(home, "profiles", PROFILE_NAME);
-  mkdirSync(profileDir, { recursive: true });
-  writeFileSync(
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  mkdirSync(profileDir, { recursive: true, mode: 0o700 });
+  writeTextFileAtomic(
     join(profileDir, "package.json"),
     `${JSON.stringify(
       {
@@ -212,12 +214,10 @@ export function ensureProfile(workspaceRoot: string, config: HarnessConfig): str
       null,
       2,
     )}\n`,
-    "utf8",
   );
-  writeFileSync(
+  writeTextFileAtomic(
     join(profileDir, "cordis.patch.yml"),
     profilePatch(config.supportsVision, config.reasoningEffort !== null),
-    "utf8",
   );
   return home;
 }

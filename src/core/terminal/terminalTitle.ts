@@ -26,44 +26,80 @@ const DEBUG_TERMINAL_TITLE = Boolean(process.env["UBUME_DEBUG_TERMINAL_TITLE"]);
  */
 const MAX_PENDING_TITLE_SEQUENCE_LENGTH = 65536;
 
-// Returns start index of the next ESC]0; or ESC]2; header at/after `from`, or -1.
-function findNextOscTitleStart(text: string, from: number): number {
-  const limit = text.length - 3;
-  for (let i = from; i <= limit; i++) {
+// Returns start match of the next ESC]0;/1;/2; or C1 0x9d 0;/1;/2; header at/after `from`, or null.
+function findNextOscTitleStart(
+  text: string,
+  from: number,
+): { index: number; headerLen: number; oscCode: number } | null {
+  for (let i = from; i < text.length; i++) {
+    const ch = text.charCodeAt(i);
     if (
-      text.charCodeAt(i) === 0x1b &&
+      ch === 0x1b &&
+      i + 3 < text.length &&
       text.charCodeAt(i + 1) === 0x5d &&
-      (text.charCodeAt(i + 2) === 0x30 || text.charCodeAt(i + 2) === 0x32) &&
+      (text.charCodeAt(i + 2) === 0x30 ||
+        text.charCodeAt(i + 2) === 0x31 ||
+        text.charCodeAt(i + 2) === 0x32) &&
       text.charCodeAt(i + 3) === 0x3b
-    )
-      return i;
+    ) {
+      return { index: i, headerLen: 4, oscCode: text.charCodeAt(i + 2) };
+    }
+    if (
+      ch === 0x9d &&
+      i + 2 < text.length &&
+      (text.charCodeAt(i + 1) === 0x30 ||
+        text.charCodeAt(i + 1) === 0x31 ||
+        text.charCodeAt(i + 1) === 0x32) &&
+      text.charCodeAt(i + 2) === 0x3b
+    ) {
+      return { index: i, headerLen: 3, oscCode: text.charCodeAt(i + 1) };
+    }
   }
-  return -1;
+  return null;
 }
 
-// Finds the first BEL (0x07) or ST (ESC \) at/after `from`.
+// Finds the first BEL (0x07), C1 ST (0x9c), or ST (ESC \) at/after `from`.
 // Returns { contentEnd: terminator-start, seqEnd: after-terminator } or null.
 function findOscSequenceEnd(
   text: string,
   from: number,
 ): { contentEnd: number; seqEnd: number } | null {
   for (let i = from; i < text.length; i++) {
-    if (text.charCodeAt(i) === 0x07) return { contentEnd: i, seqEnd: i + 1 };
-    if (text.charCodeAt(i) === 0x1b && i + 1 < text.length && text.charCodeAt(i + 1) === 0x5c)
+    const ch = text.charCodeAt(i);
+    if (ch === 0x07 || ch === 0x9c) return { contentEnd: i, seqEnd: i + 1 };
+    if (ch === 0x1b && i + 1 < text.length && text.charCodeAt(i + 1) === 0x5c)
       return { contentEnd: i, seqEnd: i + 2 };
   }
   return null;
 }
 
-// Returns the start of the first unterminated OSC 0/2 sequence, or -1 if none.
+// Returns the start of the first unterminated OSC 0/1/2 sequence or trailing partial opener prefix.
 function findIncompleteOscTitleStart(text: string): number {
   let pos = 0;
   while (pos < text.length) {
     const start = findNextOscTitleStart(text, pos);
-    if (start === -1) return -1;
-    const term = findOscSequenceEnd(text, start + 4);
-    if (term === null) return start;
+    if (!start) break;
+    const term = findOscSequenceEnd(text, start.index + start.headerLen);
+    if (term === null) return start.index;
     pos = term.seqEnd;
+  }
+
+  for (const suffixLen of [3, 2, 1]) {
+    if (text.length - pos < suffixLen) continue;
+    const tail = text.slice(text.length - suffixLen);
+    if (
+      tail === "\u001b]0" ||
+      tail === "\u001b]1" ||
+      tail === "\u001b]2" ||
+      tail === "\u001b]" ||
+      tail === "\u001b" ||
+      tail === "\u009d0" ||
+      tail === "\u009d1" ||
+      tail === "\u009d2" ||
+      tail === "\u009d"
+    ) {
+      return text.length - suffixLen;
+    }
   }
   return -1;
 }
@@ -261,13 +297,13 @@ export function traceTerminalTitleSequences(
 
   while (pos < text.length) {
     const start = findNextOscTitleStart(text, pos);
-    if (start === -1) break;
-    const term = findOscSequenceEnd(text, start + 4);
+    if (!start) break;
+    const term = findOscSequenceEnd(text, start.index + start.headerLen);
     if (term === null) break; // unterminated — nothing to trace
 
     found = true;
-    const title = text.slice(start + 4, term.contentEnd);
-    const oscCode = text.charCodeAt(start + 2); // 0x30='0', 0x32='2'
+    const title = text.slice(start.index + start.headerLen, term.contentEnd);
+    const osc = start.oscCode === 0x32 ? "OSC 2" : start.oscCode === 0x31 ? "OSC 1" : "OSC 0";
     writeTerminalTitleDebugRecord({
       event: "terminalTitleSequence",
       source: context.source,
@@ -275,10 +311,10 @@ export function traceTerminalTitleSequences(
       origin: context.origin,
       action: context.action ?? "observed",
       lifecycleState: context.lifecycleState ?? terminalTitleLifecycleState,
-      osc: oscCode === 0x32 ? "OSC 2" : "OSC 0",
+      osc,
       title,
       containsWindowsSystem: title.toLowerCase().includes("c:\\windows\\system"),
-      bytes: Buffer.byteLength(text.slice(start, term.seqEnd)),
+      bytes: Buffer.byteLength(text.slice(start.index, term.seqEnd)),
     });
 
     pos = term.seqEnd;
@@ -297,14 +333,14 @@ export function stripTerminalTitleSequences(input: string): string {
 
   while (pos < text.length) {
     const start = findNextOscTitleStart(text, pos);
-    if (start === -1) {
+    if (!start) {
       result += text.slice(pos);
       break;
     }
-    result += text.slice(pos, start);
-    const term = findOscSequenceEnd(text, start + 4);
+    result += text.slice(pos, start.index);
+    const term = findOscSequenceEnd(text, start.index + start.headerLen);
     if (term === null) {
-      result += text.slice(start);
+      result += text.slice(start.index);
       break;
     } // unterminated: pass through unchanged
     pos = term.seqEnd;
@@ -383,11 +419,12 @@ export function writeGuardedTerminalOutput(
   return write(safeText) !== false;
 }
 
-/** Replaces control characters with spaces and trims the title before constructing sequences. */
+/** Replaces control characters and BiDi overrides cleanly before constructing sequences. */
 export function sanitizeTerminalTitle(title: string): string {
   return title
-    .replace(/[\u0000-\u001f\u007f]/g, " ")
     .replace(/\u001b/g, "")
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, " ")
+    .replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "")
     .trim();
 }
 

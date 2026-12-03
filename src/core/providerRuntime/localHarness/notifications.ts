@@ -29,6 +29,7 @@ export interface HarnessRunState {
   settled: boolean;
   completing?: boolean;
   toolArguments: Map<string, { tool: string; arguments: Record<string, unknown> }>;
+  policyArguments: Map<string, { tool: string; arguments: Record<string, unknown> }>;
   reasoningText: Map<string, string>;
   approvals: Set<string>;
   sessionMetadata: LocalHarnessSessionMetadata;

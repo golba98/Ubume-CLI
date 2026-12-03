@@ -3,6 +3,9 @@
  */
 
 import type { ChildProcess } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   type CommandResult,
   type CommandSpec,
@@ -92,17 +95,29 @@ export function runUpdateCommand(
   deps: RunUpdateCommandDeps = {},
 ): { result: Promise<CommandResult>; cancel: () => void } {
   const platform = deps.platform ?? process.platform;
-  const cwd = deps.cwd ?? process.cwd();
+  const ownedTempDir = deps.cwd ? null : mkdtempSync(join(tmpdir(), "ubume-update-"));
+  const cwd = deps.cwd ?? ownedTempDir!;
   const { displayCommand, argv } = getUpdateCommand(pm);
+  const env =
+    platform === "win32" ? { ...process.env, NoDefaultCurrentDirectoryInExePath: "1" } : undefined;
+
+  const cleanup = () => {
+    if (!ownedTempDir) return;
+    try {
+      rmSync(ownedTempDir, { recursive: true, force: true });
+    } catch {
+      /* Best-effort cleanup of private update cwd. */
+    }
+  };
 
   if (platform === "win32") {
     const runShell = deps.runShellCommandFn ?? runShellCommand;
     const { result, cancel } = runShell(
       displayCommand,
-      { cwd, timeoutMs: UPDATE_TIMEOUT_MS, capture: UPDATE_OUTPUT_CAPTURE },
+      { cwd, env, timeoutMs: UPDATE_TIMEOUT_MS, capture: UPDATE_OUTPUT_CAPTURE },
       handlers,
     );
-    return { result, cancel };
+    return { result: result.finally(cleanup), cancel };
   }
 
   const run = deps.runCommandFn ?? runCommand;
@@ -111,12 +126,13 @@ export function runUpdateCommand(
       executable: argv[0]!,
       args: [...argv.slice(1)],
       cwd,
+      env,
       timeoutMs: UPDATE_TIMEOUT_MS,
       capture: UPDATE_OUTPUT_CAPTURE,
     },
     handlers,
   );
-  return { result, cancel };
+  return { result: result.finally(cleanup), cancel };
 }
 
 const PERMISSION_STDERR_RE = /EACCES|EPERM|permission denied/i;

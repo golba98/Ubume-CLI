@@ -296,3 +296,24 @@ test("readAntigravityTranscript falls back to prompt history for conversations w
   );
   assert.match(transcript.notice ?? "", /prompts only/i);
 });
+
+test("rejects traversal conversation ids and encodes ?/# in SQLite file URIs", async () => {
+  const { home, root } = agyHome();
+  const traversal = await readAntigravityTranscript(
+    {
+      source: "antigravity",
+      id: "../../etc/passwd",
+      title: "bad",
+      cwd: workspace,
+      updatedAt: "2026-09-30T00:00:00.000Z",
+    },
+    { home, env: {} },
+  );
+  assert.deepEqual(traversal.entries, []);
+
+  // A database whose path contains '?' or '#' opens via openReadonlyDatabase without URI injection.
+  const oddDir = join(root, "conversations", "sub?dir#1");
+  mkdirSync(oddDir, { recursive: true });
+  const { openReadonlyDatabase } = await import("./storeIo.js");
+  assert.equal(openReadonlyDatabase(join(oddDir, "missing?#.db")), null);
+});

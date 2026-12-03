@@ -559,6 +559,18 @@ def show(result):
     print("Publication check " + ("FAILED" if errors else "passed"))
 
 
+def write_private_bytes(path, data):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        view = memoryview(data)
+        while view:
+            written = os.write(fd, view)
+            view = view[written:]
+    finally:
+        os.close(fd)
+    os.chmod(path, 0o600)
+
+
 def propose(root, snapshot, output, revision=None):
     policy = read_policy(snapshot)
     previous = (
@@ -606,8 +618,7 @@ def propose(root, snapshot, output, revision=None):
     if not private_name(str(target.relative_to(Path(root).resolve())), policy):
         raise ValueError("Proposal output must be in the configured private directory")
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(encoded(proposal))
-    target.chmod(0o600)
+    write_private_bytes(target, encoded(proposal))
     print("Private proposal:", target)
     print("Owner review digest:", proposal["digest"])
 
@@ -663,9 +674,10 @@ def review(root, proposal_path):
     state["approved_bundles"] = sorted(set(state.get("approved_bundles", [])) | {digest})
     if not revision:
         state.update(policy=current_policy, catalog=catalog)
-    state_file.write_bytes(encoded(state))
+    write_private_bytes(state_file, encoded(state))
     receipt = state_file.parent / (digest + ".json")
-    receipt.write_bytes(
+    write_private_bytes(
+        receipt,
         encoded(
             {
                 "repository": proposal["repository"],
@@ -673,18 +685,21 @@ def review(root, proposal_path):
                 "catalog": catalog,
                 "review": "interactive-owner-host-review",
             }
-        )
+        ),
     )
-    receipt.chmod(0o600)
     print("Owner receipt recorded locally. Nothing staged, committed or published.")
 
 
 def outgoing(root, rows, remote):
+    if not remote or remote.startswith("-"):
+        raise ValueError("Unsafe remote name")
     # Advertised refs establish the boundary, including new branches and tags.
-    refs = git(root, "ls-remote", remote).splitlines()
+    refs = git(root, "ls-remote", "--", remote).splitlines()
     known = []
     for row in refs:
         oid = row.split()[0].decode()
+        if not re.fullmatch(r"[0-9a-fA-F]{40,64}", oid):
+            continue
         try:
             git(root, "cat-file", "-e", oid + "^{commit}")
             known.append(oid)
@@ -769,7 +784,8 @@ def install_hooks(root):
                 "Public HEAD contains publication violations; remediate before installation"
             )
         state_file.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
-        state_file.write_bytes(
+        write_private_bytes(
+            state_file,
             encoded(
                 {
                     "policy": policy,
@@ -778,7 +794,7 @@ def install_hooks(root):
                     "baseline_kind": "verified already-public HEAD",
                     "baseline_head": head,
                 }
-            )
+            ),
         )
     state = json.loads(state_file.read_text())
     folder = state_file.parent
@@ -970,6 +986,8 @@ def main():
         return int(failed)
     snapshot = Snapshot(root, ref=args.revision, staged=args.staged)
     if args.propose:
+        if args.proposal_revision and args.proposal_revision.startswith("-"):
+            raise ValueError("Invalid proposal revision")
         revision = (
             git(root, "rev-parse", args.proposal_revision + "^{commit}").decode().strip()
             if args.proposal_revision

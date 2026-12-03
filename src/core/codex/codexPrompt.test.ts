@@ -46,19 +46,19 @@ test("does not fast-path broad destructive cleanup requests", () => {
   assert.equal(isClearlySafeGeneratedCleanupRequest("wipe the workspace"), false);
 });
 
-test("auto-upgrades suggest mode for editing prompts", () => {
+test("does not auto-upgrade suggest mode for editing prompts", () => {
   assert.deepEqual(resolveExecutionMode("suggest", "Create a new CLI script and tests"), {
-    mode: "auto-edit",
-    autoUpgraded: true,
+    mode: "suggest",
+    autoUpgraded: false,
   });
 });
 
-test("auto-upgrades suggest mode for generated cleanup prompts", () => {
+test("does not auto-upgrade suggest mode for generated cleanup prompts", () => {
   assert.deepEqual(
     resolveExecutionMode("suggest", "Delete only clearly safe generated files and folders"),
     {
-      mode: "auto-edit",
-      autoUpgraded: true,
+      mode: "suggest",
+      autoUpgraded: false,
     },
   );
 });

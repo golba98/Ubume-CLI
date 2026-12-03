@@ -55,7 +55,7 @@ test("prepares a shared launch plan with resolved executable strategy and source
       "--model",
       "gpt-5.4",
       "--config",
-      "model_reasoning_effort=medium",
+      'model_reasoning_effort="medium"',
       "-c",
       "approval_policy=on-request",
       "--sandbox",

@@ -63,7 +63,12 @@ test("bridge limits tool-call display arguments and excludes tool content from p
     {
       command: "git status",
       path: "src/app.tsx",
+      _argsDigest: "0779d527a0704efc96b3086a86c4aa1e8619f20791de396580a46bc4a3b07f7e",
     },
+  );
+  assert.notEqual(
+    policyArguments({ path: "src/app.tsx", content: "a" })._argsDigest,
+    policyArguments({ path: "src/app.tsx", content: "b" })._argsDigest,
   );
 });
 
@@ -207,4 +212,85 @@ test("bridge classifies only missing and unsupported sessions as recoverable", a
     throw new Error("corrupt session journal");
   };
   await assert.rejects(bridge.open({ sessionId: "lost", resume: true }), /corrupt/);
+});
+
+test("bridge enforces tool/policy and approval/request on subagent descendant sessions and fails closed on unknown agents", async () => {
+  const path = new URL("../../../../bin/ubume-local-harness-bridge.js", import.meta.url).href;
+  const { UbumeHarnessServer } = await import(path);
+  const listeners = new Map<string, Array<(...args: unknown[]) => unknown>>();
+  const requests: Array<{ method: string; params: Record<string, unknown> }> = [];
+  const notifications: Array<{ method: string; params: Record<string, unknown> }> = [];
+  const ctx = {
+    on: (event: string, fn: (...args: unknown[]) => unknown) => {
+      const list = listeners.get(event) ?? [];
+      list.push(fn);
+      listeners.set(event, list);
+      return () => undefined;
+    },
+    sessions: { get: () => null, flush: async () => true },
+  };
+  const transport = {
+    request: async (method: string, params: Record<string, unknown>) => {
+      requests.push({ method, params });
+      if (method === "tool/policy") return { kind: "ask", reason: "Allow subagent bash?" };
+      if (method === "approval/request") return { outcome: "rejected" };
+      return {};
+    },
+    notify: (method: string, params: Record<string, unknown>) => {
+      notifications.push({ method, params });
+    },
+  };
+  const srv = new UbumeHarnessServer(ctx, transport);
+  srv.sessions.set("root-1", { handle: { dispose: async () => undefined }, resumed: false });
+
+  // Register child subagent session
+  for (const fn of listeners.get("session/created") ?? []) {
+    fn({ id: "child-1", header: { parentSession: "root-1" } });
+  }
+  assert.equal(notifications[0]?.method, "subagent.started");
+  assert.equal(notifications[0]?.params.parentSessionId, "root-1");
+
+  let nextCalled = false;
+  const preExec = listeners.get("tools/pre-execute")?.[0]!;
+  const policyRes = await preExec(
+    { agent: { id: "child-1" }, callId: "c1", name: "bash", arguments: { command: "ls" } },
+    () => {
+      nextCalled = true;
+      return { kind: "allow" };
+    },
+  );
+  assert.equal(nextCalled, false);
+  assert.deepEqual(policyRes, { kind: "ask", reason: "Allow subagent bash?" });
+  assert.equal(requests[0]?.params.sessionId, "root-1");
+
+  const approvalReq = listeners.get("approval/request")?.[0]!;
+  const approvalRes = await approvalReq(
+    { agent: { id: "child-1" }, toolName: "bash", callId: "c1", reason: "Allow?" },
+    () => {
+      nextCalled = true;
+      return "allowed-once";
+    },
+  );
+  assert.equal(nextCalled, false);
+  assert.equal(approvalRes, "rejected");
+
+  // Unknown agent fails closed without calling next()
+  const unknownPolicy = await preExec(
+    { agent: { id: "stranger" }, callId: "c2", name: "bash", arguments: { command: "id" } },
+    () => {
+      nextCalled = true;
+      return { kind: "allow" };
+    },
+  );
+  assert.equal(nextCalled, false);
+  assert.equal((unknownPolicy as { kind: string }).kind, "deny");
+  const unknownApproval = await approvalReq(
+    { agent: { id: "stranger" }, toolName: "bash", callId: "c2" },
+    () => {
+      nextCalled = true;
+      return "allowed-once";
+    },
+  );
+  assert.equal(nextCalled, false);
+  assert.equal(unknownApproval, "rejected");
 });

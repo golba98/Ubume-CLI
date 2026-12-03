@@ -48,7 +48,7 @@ test("parses ubume exec --reasoning value", () => {
   assert.equal(parsed.ok, true);
   if (!parsed.ok) return;
   assert.equal(parsed.value.prompt, "Print files");
-  assert.deepEqual(parsed.value.launchArgs.configOverrides, ["model_reasoning_effort=medium"]);
+  assert.deepEqual(parsed.value.launchArgs.configOverrides, ['model_reasoning_effort="medium"']);
   assert.deepEqual(parsed.value.launchArgs.passthroughArgs, ["--reasoning", "medium"]);
 });
 
@@ -58,7 +58,7 @@ test("parses ubume exec --reasoning=value", () => {
   assert.equal(parsed.ok, true);
   if (!parsed.ok) return;
   assert.equal(parsed.value.prompt, "Print files");
-  assert.deepEqual(parsed.value.launchArgs.configOverrides, ["model_reasoning_effort=high"]);
+  assert.deepEqual(parsed.value.launchArgs.configOverrides, ['model_reasoning_effort="high"']);
   assert.deepEqual(parsed.value.launchArgs.passthroughArgs, ["--reasoning=high"]);
 });
 
@@ -110,7 +110,7 @@ test("parses ubume exec --model and --reasoning together", () => {
   assert.equal(parsed.value.prompt, "Reply with exactly: UBUME_READY");
   assert.deepEqual(parsed.value.launchArgs.configOverrides, [
     'model="gpt-5.4-mini"',
-    "model_reasoning_effort=medium",
+    'model_reasoning_effort="medium"',
   ]);
 });
 
@@ -240,7 +240,7 @@ test("passthrough args keep the spelling the caller used", () => {
   ]);
   assert.deepEqual(inline.value.launchArgs.configOverrides, [
     'model="m"',
-    "model_reasoning_effort=high",
+    'model_reasoning_effort="high"',
     "a=b",
   ]);
   assert.equal(inline.value.launchArgs.modelOverride, "m");

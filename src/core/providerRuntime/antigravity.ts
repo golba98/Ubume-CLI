@@ -684,8 +684,7 @@ export function runAntigravityWithRunner(
         "--print-timeout",
         "0",
         ...(reference ? ["--conversation", reference.sessionId] : []),
-        "-p",
-        prompt,
+        ...(prompt.startsWith("-") ? [`--print=${prompt}`] : ["-p", prompt]),
       ],
       platform,
     );
@@ -755,6 +754,13 @@ export function runAntigravityWithRunner(
             result.status === "failed" &&
             isUnknownCliOption(result.stderr, "--mode")
           ) {
+            if (permissionMode === "plan") {
+              const message =
+                "Installed Antigravity CLI does not support --mode, so Ubume cannot enforce read-only/plan permissions.";
+              finish();
+              handlers.onError(message, result.stderr, classifyProviderFailure(message));
+              return;
+            }
             allowModeFlag = false;
             handlers.onProgress?.({
               id: "agy-mode-retry",

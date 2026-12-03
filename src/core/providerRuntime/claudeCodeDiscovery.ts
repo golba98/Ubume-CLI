@@ -895,6 +895,8 @@ export async function discoverClaudeCodeCapabilities(
 
   if (
     settings?.model &&
+    !settings.model.startsWith("-") &&
+    !/[\s\u0000-\u001f\u007f]/.test(settings.model) &&
     !models.some(
       (model) =>
         model.value === settings.model ||

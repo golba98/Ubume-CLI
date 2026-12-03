@@ -119,6 +119,7 @@ export const codexSubprocessProvider: BackendProvider = {
           cwd: options.workspaceRoot,
           structuredOutput,
           probeCapabilities,
+          runIntent: options.runIntent,
           imageAttachments: options.imageAttachments,
           codexCommandPath: options.runtime.codexCommandPath,
           nativeSessionId: resumeId,
@@ -147,6 +148,7 @@ export const codexSubprocessProvider: BackendProvider = {
           // Per-stream copies exist only to replay output into the transcript parser and to
           // detect an unsupported --json flag; both questions are settled once a structured
           // event arrives, so JSON mode stops (and frees) them.
+          const MAX_STDOUT_LINE_CHARS = 8 * 1024 * 1024;
           let rawStdout = "";
           let rawStderr = "";
           let retainRawStreams = structuredOutput;
@@ -302,6 +304,12 @@ export const codexSubprocessProvider: BackendProvider = {
               return;
             }
 
+            if (stdoutLineBuffer.length + text.length > MAX_STDOUT_LINE_CHARS) {
+              stdoutLineBuffer = "";
+              finishError("Codex CLI output line exceeded 8 MiB limit.");
+              proc?.kill();
+              return;
+            }
             stdoutLineBuffer += text;
             processStructuredLines(false);
           };
@@ -503,6 +511,7 @@ export const codexSubprocessProvider: BackendProvider = {
             spawn("taskkill", ["/pid", String(stopping.pid), "/T", "/F"], {
               stdio: "ignore",
               shell: false,
+              env: { ...process.env, NoDefaultCurrentDirectoryInExePath: "1" },
             }).on("error", () => stopping.kill(signal));
           else stopping.kill(signal);
         } catch {

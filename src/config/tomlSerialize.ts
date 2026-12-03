@@ -8,9 +8,18 @@
 
 import { isRecord } from "../core/shared/values.js";
 
-/** Checks if a value is a string, number, or boolean primitive. */
-function isPrimitive(value: unknown): value is string | number | boolean {
-  return typeof value === "string" || typeof value === "number" || typeof value === "boolean";
+/** Checks if a value is a string, number, boolean, or Date primitive. */
+function isPrimitive(value: unknown): value is string | number | boolean | Date {
+  return (
+    typeof value === "string" ||
+    typeof value === "number" ||
+    typeof value === "boolean" ||
+    value instanceof Date
+  );
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return isRecord(value) && !(value instanceof Date);
 }
 
 /**
@@ -42,20 +51,35 @@ export function formatTomlPath(path: readonly string[]): string {
   return path.map(formatTomlKey).join(".");
 }
 
-/** Formats a primitive string, boolean, or number for TOML value representation. */
-function formatTomlPrimitive(value: string | number | boolean): string {
+/** Formats a primitive string, boolean, number, or Date for TOML value representation. */
+function formatTomlPrimitive(value: string | number | boolean | Date): string {
   if (typeof value === "string") {
     return JSON.stringify(value);
   }
   if (typeof value === "boolean") {
     return value ? "true" : "false";
   }
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? "nan" : value.toISOString();
+  }
+  if (Number.isNaN(value)) {
+    return "nan";
+  }
+  if (value === Infinity) {
+    return "inf";
+  }
+  if (value === -Infinity) {
+    return "-inf";
+  }
   return `${value}`;
 }
 
 /** Formats an array of values into a TOML inline array representation. */
 function formatTomlArray(values: readonly unknown[]): string {
-  return `[${values.map((item) => formatTomlValue(item)).join(", ")}]`;
+  return `[${values
+    .filter((item) => item !== null && item !== undefined)
+    .map((item) => formatTomlValue(item))
+    .join(", ")}]`;
 }
 
 /** Formats an arbitrary JavaScript value into a valid TOML value string. */
@@ -68,15 +92,16 @@ function formatTomlValue(value: unknown): string {
     return formatTomlArray(value);
   }
 
-  if (isRecord(value)) {
+  if (isPlainRecord(value)) {
     const properties = Object.entries(value)
+      .filter(([, item]) => item !== null && item !== undefined)
       .map(([key, item]) => `${formatTomlKey(key)} = ${formatTomlValue(item)}`)
       .join(", ");
     return `{ ${properties} }`;
   }
 
   // TOML has no null literal; fall back to JSON encoding for unknown types.
-  return JSON.stringify(value ?? null);
+  return JSON.stringify(value ?? "");
 }
 
 /**
@@ -86,20 +111,22 @@ function serializeTomlSection(
   path: readonly string[],
   value: Record<string, unknown>,
   lines: string[],
+  emitHeader = true,
 ): void {
   const isArrayOfTables = (item: unknown): item is Record<string, unknown>[] =>
-    Array.isArray(item) && item.length > 0 && item.every(isRecord);
+    Array.isArray(item) && item.length > 0 && item.every(isPlainRecord);
 
   const scalarEntries = Object.entries(value).filter(
-    ([, item]) => !isRecord(item) && !Array.isArray(item),
+    ([, item]) =>
+      item !== null && item !== undefined && !isPlainRecord(item) && !Array.isArray(item),
   );
   const arrayEntries = Object.entries(value).filter(
     ([, item]) => Array.isArray(item) && !isArrayOfTables(item),
   );
-  const tableEntries = Object.entries(value).filter(([, item]) => isRecord(item));
+  const tableEntries = Object.entries(value).filter(([, item]) => isPlainRecord(item));
   const arrayTableEntries = Object.entries(value).filter(([, item]) => isArrayOfTables(item));
 
-  if (path.length > 0) {
+  if (emitHeader && path.length > 0) {
     lines.push(`[${formatTomlPath(path)}]`);
   }
 
@@ -119,9 +146,10 @@ function serializeTomlSection(
       if (lines.length > 0 && lines[lines.length - 1] !== "") {
         lines.push("");
       }
-      lines.push(`[[${formatTomlPath([...path, key])}]]`);
+      const itemPath = [...path, key];
+      lines.push(`[[${formatTomlPath(itemPath)}]]`);
       const tableLines: string[] = [];
-      serializeTomlSection([], table, tableLines);
+      serializeTomlSection(itemPath, table, tableLines, false);
       lines.push(...tableLines);
     }
   }

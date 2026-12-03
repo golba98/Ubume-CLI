@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -42,7 +42,7 @@ for (const scenario of [
   "legacy-productive",
 ])
   test(`Codex continuation: ${scenario}`, async () => {
-    const root = mkdtempSync(join(tmpdir(), "ubume-codex-resume-"));
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "ubume-codex-resume-")));
     const workspace = join(root, "workspace with spaces");
     mkdirSync(workspace);
     const executable = join(root, "fake-codex");

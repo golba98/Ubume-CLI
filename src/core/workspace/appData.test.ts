@@ -1,5 +1,13 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -48,7 +56,7 @@ test("UBUME_DATA_DIR overrides the platform default", () => {
 });
 
 test("custom legacy data and plan directories import into current destinations independently", () => {
-  const root = mkdtempSync(join(tmpdir(), "ubume-custom-sources-"));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "ubume-custom-sources-")));
   try {
     const legacy = join(root, "old-data");
     const plans = join(root, "old-plans");
@@ -124,7 +132,7 @@ test("relative and legacy attachment directories resolve outside the workspace",
 });
 
 test("safe non-destructive migration copies legacy Codexa data to Ubume without deleting old files", () => {
-  const tempHome = mkdtempSync(join(tmpdir(), "ubume-migration-test-"));
+  const tempHome = realpathSync(mkdtempSync(join(tmpdir(), "ubume-migration-test-")));
   try {
     resetDataMigrationForTests();
     const legacyDir = resolveLegacyCodexaDataDir("linux", {}, tempHome);

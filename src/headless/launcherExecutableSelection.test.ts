@@ -172,7 +172,7 @@ test(
 );
 
 test(
-  "trusted project config overrides user config; untrusted project config is ignored",
+  "project config codex_command_path is ignored whether trusted or untrusted",
   () =>
     withFixture(async (fixture) => {
       writeUserConfig(fixture, pathSetting(fixture.fakes.user));
@@ -181,9 +181,9 @@ test(
 
       writeFileSync(fixture.sandbox.spawnLogPath, "");
       await writeProjectConfig(fixture, pathSetting(fixture.fakes.project), true);
-      expectOnly(fixture, fixture.fakes.project, await exec(fixture));
+      expectOnly(fixture, fixture.fakes.user, await exec(fixture));
       writeFileSync(fixture.sandbox.spawnLogPath, "");
-      expectOnly(fixture, fixture.fakes.project, await refresh(fixture));
+      expectOnly(fixture, fixture.fakes.user, await refresh(fixture));
     }),
   TIMEOUT,
 );

@@ -10,10 +10,10 @@ import { mentionsScratchDir } from "../../workspace/scratchDir.js";
 import {
   getShellWorkspaceGuardMessage,
   isDangerousShellCommand,
-  isPathInsideAllowedRoots,
 } from "../../workspace/workspaceGuard.js";
-import { canonicalJson } from "../providerApprovalQueue.js";
+import { canonicalJson, isOutsideWorkspace } from "../providerApprovalQueue.js";
 import type { ProviderChatRequest } from "../types.js";
+import { resolveHarnessSandboxMode } from "./config.js";
 
 /** Treats malformed tool arguments as an empty record before policy inspection. */
 export function normalizedArgs(value: unknown): Record<string, unknown> {
@@ -33,16 +33,53 @@ export function commandFrom(tool: string, args: Record<string, unknown>): string
   return tool;
 }
 
+const POLICY_PATH_KEYS = [
+  "path",
+  "file_path",
+  "old_path",
+  "new_path",
+  "cwd",
+  "workdir",
+  "directory",
+  "target",
+  "dest",
+  "destination",
+  "src",
+  "source",
+] as const;
+
+const READ_ONLY_HARNESS_TOOLS = new Set([
+  "read",
+  "read_image",
+  "glob",
+  "grep",
+  "get_goal",
+  "job_output",
+  "job_list",
+  "list_subagent_models",
+  "list_agents",
+  "ask_user_question",
+]);
+
 /** Extracts explicit nonempty path fields recognized by the Harness policy bridge. */
 export function pathsFrom(args: Record<string, unknown>): string[] {
-  return [args.path, args.file_path, args.old_path, args.new_path].filter(
+  return POLICY_PATH_KEYS.map((key) => args[key]).filter(
     (value): value is string => typeof value === "string" && value.trim().length > 0,
   );
 }
 
-/** Identifies the shell and file-edit tool names governed by mutation policy. */
+/** Identifies tools that are not on the verified read-only allowlist. */
 export function isMutatingTool(tool: string): boolean {
-  return ["bash", "pwsh", "write", "edit", "str_replace_editor"].includes(tool);
+  return !READ_ONLY_HARNESS_TOOLS.has(tool);
+}
+
+function isPathInsideAllowedWorkspaceRoots(
+  candidatePath: string,
+  workspaceRoot: string,
+  writableRoots: readonly string[],
+): boolean {
+  if (!isOutsideWorkspace(candidatePath, workspaceRoot)) return true;
+  return writableRoots.some((root) => !isOutsideWorkspace(candidatePath, root));
 }
 
 export interface ToolPolicyDecision {
@@ -61,8 +98,22 @@ export function decideToolPolicy(
     decision,
     ensureScratch,
   });
+  const paths = pathsFrom(args);
+  for (const candidatePath of paths) {
+    if (
+      !isPathInsideAllowedWorkspaceRoots(
+        candidatePath,
+        request.workspaceRoot,
+        request.runtime.policy.writableRoots,
+      )
+    )
+      return result({
+        kind: "deny",
+        reason: `Path is outside the active workspace: ${candidatePath}`,
+      });
+  }
   if (!isMutatingTool(tool)) return result({ kind: "allow" });
-  if (request.runIntent === "plan" || request.runtime.policy.sandboxMode === "read-only")
+  if (resolveHarnessSandboxMode(request) === "read-only")
     return result({ kind: "deny", reason: "Ubume's current runtime policy is read-only." });
   const command = typeof args.command === "string" ? args.command : "";
   if (command && isDangerousShellCommand(command))
@@ -75,25 +126,11 @@ export function decideToolPolicy(
     );
     if (guard) return result({ kind: "deny", reason: guard });
   }
-  const paths = pathsFrom(args);
-  for (const candidatePath of paths) {
-    if (
-      !isPathInsideAllowedRoots(
-        candidatePath,
-        request.workspaceRoot,
-        request.runtime.policy.writableRoots,
-      )
-    )
-      return result({
-        kind: "deny",
-        reason: `Path is outside the active workspace: ${candidatePath}`,
-      });
-  }
   const ensureScratch = [command, ...paths].some(mentionsScratchDir);
   const signature = `${tool}:${canonicalJson(args)}`;
   if (approvals.has(signature)) return result({ kind: "allow" }, ensureScratch);
   return result(
-    request.runtime.policy.approvalPolicy === "on-request"
+    request.runtime.policy.approvalPolicy !== "never"
       ? { kind: "ask", reason: `Allow ${commandFrom(tool, args)}?` }
       : { kind: "allow" },
     ensureScratch,
