@@ -268,6 +268,7 @@ function renderTranscript(
     stdout: stdout as unknown as NodeJS.WriteStream,
     stderr: stdout as unknown as NodeJS.WriteStream,
     debug: false,
+    interactive: true,
     exitOnCtrlC: false,
     patchConsole: false,
   });
