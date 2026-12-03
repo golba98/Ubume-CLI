@@ -349,9 +349,12 @@ async function runQueueFlow(): Promise<void> {
   await until(
     () =>
       store.load(store.list()[0]!.id)?.session?.queue.length === 1 &&
-      store.load(store.list()[0]!.id)?.session?.draft === "",
+      store.load(store.list()[0]!.id)?.session?.draft === "" &&
+      terminal.lastFrame().includes("1 queued") &&
+      !terminal.lastFrame().includes("second"),
     "second queued and composer reset",
   );
+  await terminal.instance.waitUntilRenderFlush();
   terminal.stdin.write("independent draft");
   await delay();
   assert.equal(runs.length, 1);
@@ -369,9 +372,12 @@ async function runQueueFlow(): Promise<void> {
   await until(
     () =>
       store.load(store.list()[0]!.id)?.session?.queue.length === 1 &&
-      store.load(store.list()[0]!.id)?.session?.draft === "",
+      store.load(store.list()[0]!.id)?.session?.draft === "" &&
+      terminal.lastFrame().includes("1 queued") &&
+      !terminal.lastFrame().includes("third"),
     "third queued and composer reset",
   );
+  await terminal.instance.waitUntilRenderFlush();
   terminal.stdin.write("fourth");
   await delay();
   terminal.stdin.write("\u0018");

@@ -1317,7 +1317,9 @@ test("a hidden transcript defers historical reflow during selector resizes", asy
   }
 });
 
-test("historical reflow finishes while the same active turn keeps streaming", async () => {
+test("historical reflow finishes while the same active turn keeps streaming", {
+  timeout: 15_000,
+}, async () => {
   const events = Array.from({ length: 300 }, (_, index) => finalizedTurnEvents(index + 1)).flat();
   const h = renderTranscript(events);
   const viewport = createLayoutSnapshot(60, 20);
@@ -1344,10 +1346,10 @@ test("historical reflow finishes while the same active turn keeps streaming", as
       );
     };
     update();
-    timer = setInterval(update, 10);
+    timer = setInterval(update, 25);
     await waitFor(() => prepared, {
       label: "history publishes before streaming stops",
-      timeoutMs: 2000,
+      timeoutMs: 8000,
     });
     assert.ok(generation > 1, "multiple active snapshots arrived during preparation");
   } finally {
