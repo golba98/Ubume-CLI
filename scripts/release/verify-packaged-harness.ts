@@ -28,7 +28,7 @@ const { normalizeRuntimeConfig, resolveRuntimeConfig } = await load("src/config/
 const workspace = mkdtempSync(join(tmpdir(), "ubume-packed-harness-"));
 
 /** Loopback-only fake LM Studio: one model, one SSE completion response. */
-const server = Bun.serve({ port: 0, fetch(request) {
+const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(request) {
   const path = new URL(request.url).pathname;
   if (path.endsWith("/models")) return Response.json({ data: [{ id: "fixture", loaded: true }] });
   if (path === "/api/inference/status") return Response.json({ active_model: "fixture", supports_tools: true, context_length: 8192 });

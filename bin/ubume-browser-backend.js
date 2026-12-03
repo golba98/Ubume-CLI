@@ -227,7 +227,10 @@ export class BrowserManager {
       headless,
       chromiumSandbox: true,
       timeout: 30000,
-      args: !headless && process.env.WAYLAND_DISPLAY && !process.env.DISPLAY ? ["--ozone-platform=wayland"] : [],
+      args: [
+        "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+        ...(!headless && process.env.WAYLAND_DISPLAY && !process.env.DISPLAY ? ["--ozone-platform=wayland"] : []),
+      ],
     });
     try {
       session.server = await launch(mode === "headless");
@@ -270,11 +273,32 @@ export class BrowserManager {
   async createContext(session) {
     await session.proxy?.close();
     session.proxy = await createBrowserProxy((url) => session.networkAccess || isLoopbackUrl(url));
-    session.context = await session.browser.newContext({ viewport: { width: 1280, height: 720 }, acceptDownloads: false, serviceWorkers: "block", proxy: { server: session.proxy.url, bypass: "<-loopback>" } });
+    session.context = await session.browser.newContext({
+      viewport: { width: 1280, height: 720 },
+      acceptDownloads: false,
+      serviceWorkers: "block",
+      proxy: {
+        server: session.proxy.url,
+        username: session.proxy.username,
+        password: session.proxy.password,
+        bypass: "<-loopback>",
+      },
+    });
     await session.context.route("**/*", async (route) => {
       const url = route.request().url();
-      const protocol = new URL(url).protocol;
-      if (["http:", "https:"].includes(protocol) && (session.networkAccess || isLoopbackUrl(url)))
+      let parsed;
+      try {
+        parsed = new URL(url);
+      } catch {
+        await route.abort("blockedbyclient");
+        return;
+      }
+      if (
+        ["http:", "https:"].includes(parsed.protocol) &&
+        !parsed.username &&
+        !parsed.password &&
+        (session.networkAccess || isLoopbackUrl(url))
+      )
         await route.continue();
       else
         await route.abort("blockedbyclient");
@@ -439,10 +463,28 @@ export class BrowserManager {
         break;
     }
     session.refs = refs;
-    const result = { summary: `Page inspected: ${elements.length} elements${truncated ? " (truncated; inspect a section for more)" : ""}.`, page: { url: scrub(safeBrowserUrl(page.url()), session), title: scrub(await page.title(), session).slice(0, 500), loadState: await page.evaluate(() => document.readyState) }, elements, visibleText: texts.join(`\n`), truncated };
-    // Hard bound on the serialized size: drop elements until it fits.
+    const rawLoadState = await page.evaluate(() => document.readyState);
+    const loadState = rawLoadState === "loading" || rawLoadState === "interactive" || rawLoadState === "complete"
+      ? rawLoadState
+      : "unknown";
+    const result = {
+      summary: `Page inspected: ${elements.length} elements${truncated ? " (truncated; inspect a section for more)" : ""}.`,
+      page: {
+        url: scrub(safeBrowserUrl(page.url()), session).slice(0, 2048),
+        title: scrub(await page.title(), session).slice(0, 500),
+        loadState,
+      },
+      elements,
+      visibleText: texts.join(`\n`),
+      truncated,
+    };
+    // Hard bound on the serialized size: drop elements, then trim visibleText until it fits.
     while (Buffer.byteLength(JSON.stringify(result)) > MAX_RESULT_BYTES && result.elements.length) {
       result.elements.pop();
+      result.truncated = true;
+    }
+    if (Buffer.byteLength(JSON.stringify(result)) > MAX_RESULT_BYTES) {
+      result.visibleText = result.visibleText.slice(0, Math.max(0, MAX_RESULT_BYTES - 1024));
       result.truncated = true;
     }
     return result;
@@ -452,24 +494,41 @@ export class BrowserManager {
 
   /**
    * Describes the element a typing/click approval is about, plus a stable
-   * identity: the inspection epoch, a per-element random token, and a hash of
-   * the element's structural shape. The identity survives re-rendering of the
-   * same element but changes when the underlying element does, so an approval
-   * granted earlier cannot be replayed onto a different field.
+   * identity derived from the driver-owned epoch, page origin, target key, and
+   * structural shape (with no reliance on page-mutable DOM expandos).
+   * Serialized on `session.tail` so concurrent mutations cannot race.
    */
   async approvalState(sessionId, args, typing, signal) {
     const session = this.session(sessionId);
-    const page = this.current(session);
-    const focused = page.locator(":focus");
-    const locator = hasTarget(args, typing) ? await this.resolveTarget(session, args, signal) : await focused.count() ? focused : page.locator("body");
-    const token = await locator.evaluate((el) => {
-      const node = el;
-      return node.__ubumeApprovalIdentity ??= crypto.randomUUID();
-    }, undefined, { timeout: 1e4, signal });
-    const editable = await locator.evaluate((el) => el.matches("input,textarea,select,[contenteditable]"), undefined, { timeout: 1e4, signal });
-    const label = await locator.getAttribute("aria-label", { timeout: 1e4, signal }) || (editable ? String(args.name ?? "form field") : await locator.innerText({ timeout: 1e4, signal }).catch(() => "")) || String(args.element ?? args.name ?? "focused element");
-    const shape = await locator.evaluate((el) => [el.tagName, el.getAttribute("role"), el.getAttribute("aria-label"), el.getAttribute("href"), el.getAttribute("type"), el.textContent].join(`\n`), undefined, { timeout: 1e4, signal });
-    return { description: `${scrub(label, session).slice(0, 120)} on ${scrub(safeBrowserUrl(page.url()), session)}`, identity: `${session.epoch}:${token}:${createHash("sha256").update(shape).digest("hex")}` };
+    const work = session.tail.then(async () => {
+      signal.throwIfAborted();
+      const page = this.current(session);
+      const focused = page.locator(":focus");
+      const locator = hasTarget(args, typing) ? await this.resolveTarget(session, args, signal) : await focused.count() ? focused : page.locator("body");
+      const editable = await locator.evaluate((el) => el.matches("input,textarea,select,[contenteditable]"), undefined, { timeout: 1e4, signal });
+      const label = await locator.getAttribute("aria-label", { timeout: 1e4, signal }) || (editable ? String(args.name ?? "form field") : await locator.innerText({ timeout: 1e4, signal }).catch(() => "")) || String(args.element ?? args.name ?? "focused element");
+      const shape = await locator.evaluate((el) => [
+        el.tagName,
+        el.getAttribute("role"),
+        el.getAttribute("aria-label"),
+        el.getAttribute("href"),
+        el.getAttribute("type"),
+        el.getAttribute("name"),
+        el.getAttribute("autocomplete"),
+        el.getAttribute("formaction"),
+        el.form?.getAttribute?.("action") ?? null,
+        el.textContent,
+      ].join(`\n`), undefined, { timeout: 1e4, signal });
+      let origin = "";
+      try { origin = new URL(page.url()).origin; } catch {}
+      const targetKey = args.element ? `ref:${args.element}` : args.selector ? `css:${args.selector}` : args.role ? `role:${args.role}:${args.name ?? ""}` : args.text ? `text:${args.text}` : "focused";
+      return {
+        description: `${scrub(label, session).slice(0, 120)} on ${scrub(safeBrowserUrl(page.url()), session)}`,
+        identity: `${session.epoch}:${origin}:${targetKey}:${createHash("sha256").update(shape).digest("hex")}`,
+      };
+    });
+    session.tail = work.then(() => undefined, () => undefined);
+    return work;
   }
 
   // -- Tool execution ------------------------------------------------------
@@ -523,7 +582,7 @@ export class BrowserManager {
         // Sensitive detection covers explicit `sensitive` flags, password and
         // card autocompletes, and token-named fields. The typed text becomes a
         // session secret: scrubbed from every later observation.
-        const sensitive = args.sensitive === true || await loc.evaluate((el) => el.matches('input[type="password"],[autocomplete*="password"],[autocomplete^="cc-"],[name*="token" i]'), undefined, opts);
+        const sensitive = args.sensitive === true || await loc.evaluate((el) => el.matches('input[type="password"],[autocomplete*="password"],[autocomplete^="cc-"],[autocomplete="one-time-code"],[name*="token" i]'), undefined, opts);
         if (sensitive) {
           session.secrets.add(String(args.text));
           await loc.evaluate((el) => el.setAttribute("data-ubume-sensitive", "true"), undefined, opts);

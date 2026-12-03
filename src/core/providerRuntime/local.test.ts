@@ -54,7 +54,7 @@ async function withLocalEnv<T>(
 test("Local discovery remains OpenAI-compatible and model-family agnostic", async () => {
   await withLocalEnv({}, async () => {
     const result = await checkLocalProvider({
-      override: { baseUrl: "http://local.test/v1" },
+      override: { baseUrl: "https://local.test/v1" },
       fetchImpl: (async (input) =>
         String(input).includes("/api/v0/")
           ? new Response(null, { status: 404 })
@@ -64,12 +64,23 @@ test("Local discovery remains OpenAI-compatible and model-family agnostic", asyn
     });
     assert.equal(result.status, "ready");
     assert.equal(result.backendKind, "local-openai-compatible");
-    assert.equal(result.diagnostics?.baseUrl, "http://local.test/v1");
+    assert.equal(result.diagnostics?.baseUrl, "https://local.test/v1");
     assert.deepEqual(
-      discoverLocalModels({ baseUrl: "http://local.test/v1" }).models.map((model) => model.modelId),
+      discoverLocalModels({ baseUrl: "https://local.test/v1" }).models.map(
+        (model) => model.modelId,
+      ),
       ["Qwen/Qwen3", "google/gemma-3"],
     );
   });
+});
+
+test("Local provider never falls back to OPENAI_API_KEY and rejects non-loopback plaintext HTTP baseUrl", () => {
+  const config = resolveLocalProviderConfig(
+    { baseUrl: "http://remote.example/v1" },
+    { OPENAI_API_KEY: "sk-prod-secret" },
+  );
+  assert.equal(config.baseUrl, "http://localhost:1234/v1");
+  assert.equal(config.apiKey, "lm-studio");
 });
 
 test("Local discovery reports an unreachable endpoint", async () => {

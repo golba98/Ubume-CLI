@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -26,7 +27,7 @@ function fixture(
     put(path: string, content: string): void;
   }) => void,
 ) {
-  const root = mkdtempSync(join(tmpdir(), "ubume-data-import-"));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "ubume-data-import-")));
   const source = join(root, "legacy");
   const target = join(root, "ubume");
   mkdirSync(source);

@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -25,7 +26,7 @@ import { parseInspectionArgs } from "./inspectCommands.js";
 const launcher = fileURLToPath(new URL("../../bin/ubume.js", import.meta.url));
 const provider = fileURLToPath(new URL("../test/fixtures/headlessProvider.mjs", import.meta.url));
 function fixture() {
-  const root = mkdtempSync(join(tmpdir(), "ubume-cli-test-"));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "ubume-cli-test-")));
   const workspace = join(root, "workspace");
   mkdirSync(workspace);
   const key = createHash("sha256").update(workspace).digest("hex").slice(0, 16);

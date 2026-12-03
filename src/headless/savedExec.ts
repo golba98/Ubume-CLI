@@ -56,6 +56,8 @@ interface SavedExecOptions extends HeadlessExecOptions {
   resumeId?: string;
   /** Workspace-relative text files to attach to the prompt. */
   files?: string[];
+  /** Receives configured provider secrets once context is loaded for caller-side redaction. */
+  onSecrets?: (secrets: readonly string[]) => void;
 }
 
 export type SavedExecResult = HeadlessExecResult & { sessionId?: string };
@@ -427,8 +429,9 @@ export async function runSavedExec(
     }
 
     const secrets = providerSecrets(context.config);
+    options.onSecrets?.(secrets);
     const redactedIo: HeadlessExecIo = {
-      stdout: io.stdout,
+      stdout: { write: (text: string) => io.stdout.write(String(redact(text, secrets))) },
       stderr: { write: (text: string) => io.stderr.write(String(redact(text, secrets))) },
     };
     stderr = redactedIo.stderr;
@@ -519,6 +522,7 @@ export async function runSavedExec(
 
     return {
       ...result,
+      ...(result.text !== undefined ? { text: String(redact(result.text, secrets)) } : {}),
       ...(result.error ? { error: String(redact(result.error, secrets)) } : {}),
       ...(record ? { sessionId: record.metadata.id } : {}),
     };

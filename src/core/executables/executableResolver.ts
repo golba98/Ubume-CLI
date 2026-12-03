@@ -3,7 +3,8 @@
  * Provides shared cross-platform executable-name, PATH, override, and resolution utilities.
  */
 
-import { accessSync, constants, existsSync } from "node:fs";
+import { accessSync, constants, existsSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { type CommandResult, runCommand, runShellCommand } from "../process/commandRunner.js";
 import {
@@ -45,16 +46,31 @@ function validateResolvedExecutable(value: string, label: string, cwd: string): 
   });
 }
 
+function resolveWindowsSystemBinary(name: "where.exe" | "cmd.exe"): string {
+  if (process.platform !== "win32") return name;
+  if (name === "cmd.exe" && process.env.ComSpec?.trim() && existsSync(process.env.ComSpec.trim())) {
+    return process.env.ComSpec.trim();
+  }
+  const sys32 = join(process.env.SystemRoot || "C:\\Windows", "System32", name);
+  return existsSync(sys32) ? sys32 : name;
+}
+
 async function resolveWithWhere(
   runCommandImpl: CommandRunner,
   cwd: string,
   query: string,
   requireResolvedFile: boolean,
 ): Promise<string | null> {
+  const whereQuery =
+    query.includes(":") || query.includes("\\") || query.includes("/") ? query : `$PATH:${query}`;
   const whereRunner = runCommandImpl({
-    executable: "where.exe",
-    args: [query],
-    cwd,
+    executable: resolveWindowsSystemBinary("where.exe"),
+    args: [whereQuery],
+    cwd: tmpdir(),
+    env:
+      process.platform === "win32"
+        ? { ...process.env, NoDefaultCurrentDirectoryInExePath: "1" }
+        : undefined,
     timeoutMs: 5000,
   });
   const whereResult = await whereRunner.result;
@@ -176,7 +192,7 @@ export function buildSpawnSpec(
         validateWindowsBatchArgumentForCmd(argument, "Windows batch argument");
       }
       return {
-        executable: "cmd.exe",
+        executable: resolveWindowsSystemBinary("cmd.exe"),
         args: ["/d", "/s", "/c", "call", validatedExecutable, ...args],
       };
     }
@@ -274,17 +290,21 @@ export function findExecutable(command: string, cwd: string): string | null {
   }
   const candidates = /[\\/]/.test(command)
     ? [isAbsolute(command) ? command : resolve(cwd, command)]
-    : (process.env.PATH ?? "").split(delimiter).flatMap((dir) =>
-        process.platform === "win32"
-          ? (process.env.PATHEXT ?? ".EXE;.CMD;.BAT")
-              .split(";")
-              .map((ext) => join(dir, `${command}${ext.toLowerCase()}`))
-              .concat(join(dir, command))
-          : [join(dir, command)],
-      );
+    : (process.env.PATH ?? "")
+        .split(delimiter)
+        .filter((dir) => dir.length > 0 && dir !== ".")
+        .flatMap((dir) =>
+          process.platform === "win32"
+            ? (process.env.PATHEXT ?? ".EXE;.CMD;.BAT")
+                .split(";")
+                .map((ext) => join(dir, `${command}${ext.toLowerCase()}`))
+                .concat(join(dir, command))
+            : [join(dir, command)],
+        );
   for (const path of candidates) {
     try {
       accessSync(path, process.platform === "win32" ? constants.F_OK : constants.X_OK);
+      if (process.platform !== "win32" && !statSync(path).isFile()) continue;
       return path;
     } catch {
       /* Next candidate. */
@@ -345,9 +365,9 @@ export async function resolveVibeExecutable(
 
   if (platform === "win32") {
     const runner = (options.runCommandImpl ?? (runCommand as DirectCommandRunner))({
-      executable: "where.exe",
-      args: ["vibe"],
-      cwd,
+      executable: resolveWindowsSystemBinary("where.exe"),
+      args: ["$PATH:vibe"],
+      cwd: tmpdir(),
       timeoutMs: VIBE_LOOKUP_TIMEOUT_MS,
     });
     candidate = firstOutputLine(await runner.result);

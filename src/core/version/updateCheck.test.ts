@@ -569,14 +569,28 @@ test("shows prompt again when npm latest is newer than skipped version", () => {
   assert.equal(isNewerVersion(latest, skipped), true);
 });
 
-test("the dist-tags URL can be redirected to an http(s) mirror only", () => {
+test("the dist-tags URL only allows https or loopback http mirrors", async () => {
   assert.equal(resolveDistTagsUrl({}), UBUME_NPM_DIST_TAGS_URL);
   assert.equal(
     resolveDistTagsUrl({ UBUME_UPDATE_DIST_TAGS_URL: "http://127.0.0.1:4873/dist-tags" }),
     "http://127.0.0.1:4873/dist-tags",
   );
   assert.equal(
+    resolveDistTagsUrl({ UBUME_UPDATE_DIST_TAGS_URL: "http://evil.example.com/dist-tags" }),
+    UBUME_NPM_DIST_TAGS_URL,
+  );
+  assert.equal(
     resolveDistTagsUrl({ UBUME_UPDATE_DIST_TAGS_URL: "file:///etc/passwd" }),
     UBUME_NPM_DIST_TAGS_URL,
   );
+
+  const invalid = await checkForUpdates(
+    { enabled: true },
+    {
+      currentVersion: "1.0.1",
+      fetchNpmMetadataFn: async () => metadata("not-a-semver\u001b[31m"),
+    },
+  );
+  assert.equal(invalid.latestVersion, null);
+  assert.equal(invalid.errorMessage?.includes("\u001b"), false);
 });

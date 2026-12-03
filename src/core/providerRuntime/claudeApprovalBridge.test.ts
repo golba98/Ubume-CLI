@@ -5,7 +5,7 @@
  * subprocess runner, stdin protocol and parser.
  */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { RunToolActivity } from "../../session/types.js";
@@ -99,7 +99,7 @@ let fake: FakeExecutable | null = null;
 
 beforeEach(() => {
   resetAnthropicRouteValidationCacheForTests();
-  root = mkdtempSync(join(tmpdir(), "ubume claude bridge "));
+  root = realpathSync(mkdtempSync(join(tmpdir(), "ubume claude bridge ")));
   workspace = join(root, "23-Ubume Minecraft tester", "2-Claude");
   mkdirSync(workspace, { recursive: true });
 });

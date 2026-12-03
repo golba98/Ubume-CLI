@@ -542,6 +542,7 @@ describe("Harness event projection and policy", () => {
       runningSeen: true,
       settled: false,
       toolArguments: new Map(),
+      policyArguments: new Map(),
       reasoningText: new Map(),
       approvals: new Set(),
       continuationCount: 0,

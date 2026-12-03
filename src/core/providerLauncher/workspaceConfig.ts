@@ -123,7 +123,14 @@ function parseProviderOverride(value: unknown): ProviderWorkspaceOverride | unde
   if (isRecord(value.models)) {
     const models: Record<string, ProviderModelWorkspaceOverride> = {};
     for (const [modelId, modelValue] of Object.entries(value.models)) {
-      if (!modelId.trim() || !isRecord(modelValue)) continue;
+      if (
+        !modelId.trim() ||
+        modelId === "__proto__" ||
+        modelId === "constructor" ||
+        modelId === "prototype" ||
+        !isRecord(modelValue)
+      )
+        continue;
       const entry: ProviderModelWorkspaceOverride = {};
       if (typeof modelValue.reasoningPreference === "string")
         entry.reasoningPreference = modelValue.reasoningPreference;
@@ -478,7 +485,6 @@ export function loadProviderWorkspaceConfig(
       workspaceStorageKey(normalizeWorkspaceRoot(workspaceRoot)),
       "providers.json",
     ),
-    getLegacyProviderWorkspaceConfigFile(workspaceRoot),
   ];
   for (const legacyFilePath of legacyFiles) {
     if (!existsSync(legacyFilePath)) continue;

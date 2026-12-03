@@ -243,6 +243,7 @@ test("approval wrapping preserves every printable source character and inertly e
   }
   expect(wrapApprovalText("a\n\nb", 10)).toEqual(["a", "", "b"]);
   expect(visibleApprovalText("\x1b[31mCOMMAND\t\r\x1b[0m")).toBe("\\x1b[31mCOMMAND\\t\\r\\x1b[0m");
+  expect(visibleApprovalText("cat \u202Etxt.exe\u200B")).toBe("cat \\u202etxt.exe\\u200b");
 });
 
 test("a batched Return burst confirms exactly once", async () => {

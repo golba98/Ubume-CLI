@@ -1,7 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { linkSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-
-let atomicSequence = 0;
 
 /**
  * Writes text content to a destination file atomically.
@@ -17,8 +16,7 @@ export function writeTextFileAtomic(filePath: string, content: string): void {
   const dir = dirname(filePath);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
 
-  const seq = ++atomicSequence;
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.${seq}.tmp`;
+  const tmpPath = `${filePath}.${randomUUID()}.tmp`;
   let created = false;
   try {
     writeFileSync(tmpPath, content, { encoding: "utf-8", flag: "wx", mode: 0o600 });
@@ -37,7 +35,7 @@ export function writeTextFileAtomic(filePath: string, content: string): void {
 /** Publishes validated migration content atomically without replacing an existing destination. */
 export function writeTextFileIfAbsent(filePath: string, content: string): boolean {
   mkdirSync(dirname(filePath), { recursive: true, mode: 0o700 });
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.${++atomicSequence}.tmp`;
+  const tmpPath = `${filePath}.${randomUUID()}.tmp`;
   let created = false;
   try {
     writeFileSync(tmpPath, content, { encoding: "utf8", flag: "wx", mode: 0o600 });

@@ -34,6 +34,15 @@ test("parseRepoIdentity: handles various GitHub URL formats", () => {
     assert.equal(result.repo, expected.repo);
     assert.equal(result.provider, expected.provider);
   }
+
+  const secretHttps = parseRepoIdentity(
+    "https://user:ghp_secretToken123@github.com/owner/repo.git",
+  );
+  assert.ok(secretHttps);
+  assert.equal(secretHttps.owner, "owner");
+  assert.equal(secretHttps.repo, "repo");
+  assert.equal(secretHttps.provider, "github");
+  assert.equal(secretHttps.remoteUrl, "https://***@github.com/owner/repo.git");
 });
 
 test("parseRepoIdentity: handles missing or non-GitHub origins", () => {

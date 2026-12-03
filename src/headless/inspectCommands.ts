@@ -40,7 +40,7 @@ import {
 } from "./commandResult.js";
 import { type HeadlessExecutionContext, resolveExecutionContext } from "./context.js";
 import { type DiagnosticCheck, doctor, listProviderStatus } from "./diagnostics.js";
-import { providerSecrets } from "./redact.js";
+import { providerSecrets, redact } from "./redact.js";
 import { hasPendingRestore, runSessionsCommand } from "./sessionCommands.js";
 
 /** Options accepted by every inspection command. */
@@ -240,7 +240,7 @@ export async function runInspectionCommand(
   const workspace = commandWorkspace(args.values.get("--cwd"));
   const dataRoot = resolveUbumeWorkspaceDataDir(workspace, { readOnly: true });
   const store = new ConversationStore(workspace, {
-    onDiagnostic: (message) => env.io.stderr.write(`${message}\n`),
+    onDiagnostic: (message) => env.io.stderr.write(`${String(redact(message, env.secrets))}\n`),
   });
   if (command === "sessions") return runSessionsCommand({ workspace, dataRoot, store, args });
 

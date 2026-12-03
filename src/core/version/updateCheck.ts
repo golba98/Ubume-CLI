@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { writeTextFileAtomic } from "../../config/atomicFile.js";
 import { APP_VERSION, getHomeDir } from "../../config/settings.js";
 import { errorMessage } from "../shared/values.js";
+import { sanitizeTerminalOutput } from "../terminal/terminalSanitize.js";
 import { isLocalDevChannel } from "./channel.js";
 
 export const UBUME_NPM_PACKAGE = "ubume";
@@ -17,10 +18,26 @@ export const UBUME_NPM_DIST_TAGS_URL = `https://registry.npmjs.org/-/package/${U
 /** Environment override for the dist-tags endpoint (offline benchmarks, registry mirrors). */
 export const UBUME_UPDATE_DIST_TAGS_URL_ENV = "UBUME_UPDATE_DIST_TAGS_URL";
 
-/** The dist-tags URL to query: an http(s) `UBUME_UPDATE_DIST_TAGS_URL`, else npm's registry. */
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+
+/**
+ * The dist-tags URL to query: an HTTPS (or loopback HTTP) `UBUME_UPDATE_DIST_TAGS_URL`, else
+ * npm's registry.
+ */
 export function resolveDistTagsUrl(env: NodeJS.ProcessEnv = process.env): string {
   const override = env[UBUME_UPDATE_DIST_TAGS_URL_ENV]?.trim();
-  return override && /^https?:\/\//i.test(override) ? override : UBUME_NPM_DIST_TAGS_URL;
+  if (!override) return UBUME_NPM_DIST_TAGS_URL;
+  try {
+    const parsed = new URL(override);
+    if (parsed.username || parsed.password) return UBUME_NPM_DIST_TAGS_URL;
+    if (parsed.protocol === "https:") return parsed.toString();
+    if (parsed.protocol === "http:" && LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase())) {
+      return parsed.toString();
+    }
+    return UBUME_NPM_DIST_TAGS_URL;
+  } catch {
+    return UBUME_NPM_DIST_TAGS_URL;
+  }
 }
 export const UBUME_UPDATE_COMMAND = `npm install -g ${UBUME_NPM_PACKAGE}@latest --prefer-online --legacy-peer-deps`;
 
@@ -214,11 +231,12 @@ export async function checkForUpdates(
     const latestVersion = normalizeVersion(rawLatest.trim());
 
     if (!isValidSemver(latestVersion) || !isValidSemver(currentVersion)) {
+      const safeRawLatest = sanitizeTerminalOutput(rawLatest, { preserveTabs: false }).slice(0, 80);
       return {
         status: "unknown",
         currentVersion,
-        latestVersion: rawLatest,
-        errorMessage: `Invalid semver — current: "${currentVersion}", latest: "${rawLatest}"`,
+        latestVersion: null,
+        errorMessage: `Invalid semver — current: "${currentVersion}", latest: "${safeRawLatest}"`,
         checkedAt: Date.now(),
         source: "npm",
       };
@@ -233,7 +251,7 @@ export async function checkForUpdates(
       status: "error",
       currentVersion,
       latestVersion: null,
-      errorMessage: errorMessage(err),
+      errorMessage: sanitizeTerminalOutput(errorMessage(err), { preserveTabs: false }),
       checkedAt: Date.now(),
       source: "npm",
     };
@@ -328,12 +346,16 @@ export function loadUpdateCheckCache(
     const text = readFileSync(resolvedPath, "utf-8");
     const data = JSON.parse(text) as Record<string, unknown>;
     if (typeof data.lastChecked !== "number") return null;
-    if (typeof data.currentVersion !== "string") return null;
+    if (typeof data.currentVersion !== "string" || !isValidSemver(data.currentVersion)) return null;
+    const cachedLatest =
+      typeof data.latestVersion === "string" && isValidSemver(data.latestVersion)
+        ? normalizeVersion(data.latestVersion)
+        : null;
     return {
       lastChecked: data.lastChecked,
-      currentVersion: data.currentVersion,
-      latestVersion: typeof data.latestVersion === "string" ? data.latestVersion : null,
-      updateAvailable: data.updateAvailable === true,
+      currentVersion: normalizeVersion(data.currentVersion),
+      latestVersion: cachedLatest,
+      updateAvailable: cachedLatest !== null && data.updateAvailable === true,
     };
   } catch {
     return null;

@@ -157,3 +157,26 @@ test("payload mutation cannot approve a different command than displayed", async
   expect(responses).toEqual(["printf original"]);
   queue.dispose();
 });
+
+test("isOutsideWorkspace catches dangling symlinks and symlink loops (fail closed)", async () => {
+  const { mkdirSync, mkdtempSync, rmSync, symlinkSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { isOutsideWorkspace } = await import("./providerApprovalQueue.js");
+  const root = mkdtempSync(join(tmpdir(), "ubume-outside-symlink-"));
+  const workspace = join(root, "ws");
+  const outsideTarget = join(root, "outside", "secret.txt");
+  try {
+    mkdirSync(workspace, { recursive: true });
+    symlinkSync(outsideTarget, join(workspace, "dangling.txt"));
+    symlinkSync(join(root, "outside"), join(workspace, "dangling-dir"));
+    symlinkSync(join(workspace, "loop-b"), join(workspace, "loop-a"));
+    symlinkSync(join(workspace, "loop-a"), join(workspace, "loop-b"));
+    expect(isOutsideWorkspace("dangling.txt", workspace)).toBe(true);
+    expect(isOutsideWorkspace("dangling-dir/nested.txt", workspace)).toBe(true);
+    expect(isOutsideWorkspace("loop-a", workspace)).toBe(true);
+    expect(isOutsideWorkspace("inside/new.txt", workspace)).toBe(false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -26,8 +26,12 @@ test("install-dev-shims preserves published ubume while creating both local dev 
     assert.equal(readFileSync(publishedBin, "utf8"), "published");
     assert.equal(existsSync(join(binDir, "ubume-dev")), process.platform !== "win32");
     assert.equal(existsSync(join(binDir, "ubd")), process.platform !== "win32");
-    // New shims target the canonical launcher, quoted because the checkout path may contain spaces.
-    assert.ok(shim.includes(JSON.stringify(join(repoRoot, "scripts", "development", "run-local-dev.mjs"))));
+    // New shims target the canonical launcher, quoted safely for the host shell.
+    const expectedQuoted =
+      process.platform === "win32"
+        ? `"${join(repoRoot, "scripts", "development", "run-local-dev.mjs").replace(/%/g, "%%")}"`
+        : `'${join(repoRoot, "scripts", "development", "run-local-dev.mjs").replace(/'/g, "'\\''")}'`;
+    assert.ok(shim.includes(expectedQuoted));
     assert.match(shim, /node/);
     assert.doesNotMatch(shim, /bin\/ubume\.js/);
   } finally {

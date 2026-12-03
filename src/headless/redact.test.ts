@@ -52,8 +52,29 @@ test("providerSecrets collects configured API keys only", () => {
   assert.deepEqual(
     providerSecrets({
       providers: { local: { apiKey: "local-key" }, mistral: {}, anthropic: { apiKey: "" } },
+      legacyProviderData: { oldGoogle: { apiKey: "legacy-secret-123" } },
     } as never),
-    ["local-key"],
+    ["local-key", "legacy-secret-123"],
   );
   assert.deepEqual(providerSecrets({} as never), []);
+});
+
+test("redacts longer secrets first, Bearer/PEM/API prefixes, and handles cyclic objects", () => {
+  assert.equal(
+    redact("prefix-only and prefix-only-longer-suffix", [
+      "prefix-only",
+      "prefix-only-longer-suffix",
+    ]),
+    "[redacted] and [redacted]",
+  );
+  assert.equal(
+    redact(
+      "Authorization: Bearer abcdef123456\n-----BEGIN PRIVATE KEY-----\nSECRET\n-----END PRIVATE KEY-----",
+    ),
+    "Authorization: Bearer [redacted]\n[redacted]",
+  );
+  assert.equal(redact("token sk-ant-abcdefghijklmnop"), "token [redacted]");
+  const cyclic: Record<string, unknown> = { ok: "yes" };
+  cyclic.self = cyclic;
+  assert.deepEqual(redact(cyclic), { ok: "yes", self: "[circular]" });
 });

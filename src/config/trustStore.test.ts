@@ -136,3 +136,35 @@ test("empty and whitespace paths are never considered trusted", async () => {
     rmSync(tempHome, { recursive: true, force: true });
   }
 });
+
+test("canonicalizes symlinks so trust checks and revocation match real paths", async () => {
+  const { symlinkSync } = await import("node:fs");
+  const tempRoot = mkdtempSync(join(tmpdir(), "ubume-trust-symlink-"));
+  const tempHome = join(tempRoot, "home");
+  const realProject = join(tempRoot, "real-project");
+  const symlinkProject = join(tempRoot, "alias-project");
+  const previousCodexHome = process.env.CODEX_HOME;
+  process.env.CODEX_HOME = tempHome;
+
+  try {
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(tempHome, { recursive: true });
+    mkdirSync(realProject, { recursive: true });
+    symlinkSync(realProject, symlinkProject);
+
+    const module = await import(`./trustStore.js?trustSymlink=${Date.now()}`);
+    module.setProjectTrust(realProject, true);
+    assert.equal(module.isProjectTrusted(symlinkProject), true);
+
+    module.setProjectTrust(symlinkProject, false);
+    assert.equal(module.isProjectTrusted(realProject), false);
+    assert.equal(module.isProjectTrusted(symlinkProject), false);
+  } finally {
+    if (previousCodexHome === undefined) {
+      delete process.env.CODEX_HOME;
+    } else {
+      process.env.CODEX_HOME = previousCodexHome;
+    }
+    rmSync(tempRoot, { recursive: true, force: true });
+  }
+});

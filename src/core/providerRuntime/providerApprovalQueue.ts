@@ -8,8 +8,8 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { existsSync, realpathSync } from "node:fs";
-import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
+import { lstatSync, readlinkSync } from "node:fs";
+import { dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { selectedToolApprovalAction, toolApprovalActions } from "../providers/toolApproval.js";
 import type {
   BackendRunHandlers,
@@ -31,29 +31,54 @@ export function canonicalJson(value: unknown): string {
   return JSON.stringify(value) ?? "null";
 }
 
-/** Resolves symlinks through the nearest existing ancestor so not-yet-created files work. */
-function realpathLenient(path: string): string {
-  let current = path;
-  const tail: string[] = [];
-  while (!existsSync(current)) {
-    const parent = dirname(current);
-    if (parent === current) return path;
-    tail.unshift(basename(current));
-    current = parent;
+const MAX_SYMLINK_DEPTH = 40;
+
+/**
+ * Resolves symlinks component-by-component via `lstatSync` + `readlinkSync` (including dangling
+ * symlinks); throws on symlink loops or unreadable components so callers fail closed.
+ */
+function realpathLenient(inputPath: string): string {
+  let currentPath = resolve(inputPath);
+  for (let depth = 0; depth < MAX_SYMLINK_DEPTH; depth++) {
+    const parsed = parse(currentPath);
+    const segments = currentPath.slice(parsed.root.length).split(sep).filter(Boolean);
+    let built = parsed.root;
+    let redirected = false;
+    for (let i = 0; i < segments.length; i++) {
+      built = join(built, segments[i]!);
+      let st;
+      try {
+        st = lstatSync(built);
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === "ENOENT" || code === "ENOTDIR") {
+          return join(built, ...segments.slice(i + 1));
+        }
+        throw error;
+      }
+      if (st.isSymbolicLink()) {
+        const target = readlinkSync(built);
+        const resolvedTarget = resolve(dirname(built), target);
+        currentPath = join(resolvedTarget, ...segments.slice(i + 1));
+        redirected = true;
+        break;
+      }
+    }
+    if (!redirected) return built;
   }
-  try {
-    return resolve(realpathSync(current), ...tail);
-  } catch {
-    return path;
-  }
+  throw new Error(`Exceeded symlink depth resolving ${inputPath}`);
 }
 
 /** True when `path` (relative to the workspace, or absolute) resolves outside the workspace. */
 export function isOutsideWorkspace(path: string, workspaceRoot: string): boolean {
-  const root = realpathLenient(resolve(workspaceRoot));
-  const target = realpathLenient(resolve(workspaceRoot, path));
-  const rel = relative(root, target);
-  return rel === ".." || rel.startsWith("../") || rel.startsWith("..\\") || isAbsolute(rel);
+  try {
+    const root = realpathLenient(resolve(workspaceRoot));
+    const target = realpathLenient(resolve(workspaceRoot, path));
+    const rel = relative(root, target);
+    return rel === ".." || rel.startsWith("../") || rel.startsWith("..\\") || isAbsolute(rel);
+  } catch {
+    return true;
+  }
 }
 
 /** Workspace-relative display form; paths outside the workspace stay absolute. */

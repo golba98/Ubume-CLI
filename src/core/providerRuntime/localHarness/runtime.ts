@@ -9,7 +9,7 @@ import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import {
   DEFAULT_MAX_IMAGE_BYTES,
@@ -30,7 +30,7 @@ import {
   isBrowserTool,
   validateBrowserArguments,
 } from "../../../../bin/ubume-local-browser-tools.js";
-import { BrowserManager } from "../../computerUse/browser.js";
+import { BrowserManager, isLoopbackUrl } from "../../computerUse/browser.js";
 import { resolveBrowserCapability } from "../../computerUse/capability.js";
 import { traceLocalStream } from "../../perf/debugLog.js";
 import { selectedToolApprovalAction } from "../../providers/toolApproval.js";
@@ -107,6 +107,12 @@ export async function buildLocalHarnessPromptContentBlocks(
     );
   }
   for (const attachment of attachments) {
+    const fileInfo = await stat(attachment.path);
+    if (!fileInfo.isFile() || fileInfo.size > limits.maxImageBytes) {
+      throw new Error(
+        `Local Harness image attachment must be a regular file at most ${limits.maxImageBytes} bytes.`,
+      );
+    }
     const data = await readFile(attachment.path);
     const ref = await saveImageFile(
       join(dshHome, "attachments", "v1"),
@@ -279,6 +285,7 @@ export class LocalHarnessProcess implements LocalHarnessRunner {
         runningSeen: false,
         settled: false,
         toolArguments: new Map(),
+        policyArguments: new Map(),
         reasoningText: new Map(),
         approvals: new Set(),
         continuationCount: 0,
@@ -610,11 +617,7 @@ export class LocalHarnessProcess implements LocalHarnessRunner {
           return { kind: "deny", reason: "Invalid browser arguments." };
         }
         const interactive = browserInteractions.has(tool);
-        if (
-          interactive &&
-          (state.request.runIntent === "plan" ||
-            state.request.runtime.policy.sandboxMode === "read-only")
-        )
+        if (interactive && resolveHarnessSandboxMode(state.request) === "read-only")
           return { kind: "deny", reason: "Ubume's current runtime policy is read-only." };
         let description = browserDescription(tool, args);
         let identity: string | undefined;
@@ -641,7 +644,13 @@ export class LocalHarnessProcess implements LocalHarnessRunner {
         }
         if (this.active !== state || state.settled)
           return { kind: "deny", reason: "Local run cancelled." };
-        const ask = interactive && state.request.runtime.policy.approvalPolicy === "on-request";
+        const externalNavigation =
+          (tool === "browser_open" || tool === "browser_navigate") &&
+          typeof args.url === "string" &&
+          !isLoopbackUrl(args.url);
+        const ask =
+          (interactive || externalNavigation) &&
+          state.request.runtime.policy.approvalPolicy !== "never";
         this.browserGrants.set(callId, {
           sessionId: state.sessionId,
           digest: hashJson([tool, args]),
@@ -649,10 +658,10 @@ export class LocalHarnessProcess implements LocalHarnessRunner {
           description,
           allowed: !ask,
         });
-        state.toolArguments.set(callId, { tool, arguments: { description } });
+        (state.policyArguments ??= new Map()).set(callId, { tool, arguments: { description } });
         return ask ? { kind: "ask", reason: description } : { kind: "allow" };
       }
-      if (callId) state.toolArguments.set(callId, { tool, arguments: args });
+      if (callId) (state.policyArguments ??= new Map()).set(callId, { tool, arguments: args });
       const { decision, ensureScratch } = decideToolPolicy(
         tool,
         args,
@@ -695,20 +704,21 @@ export class LocalHarnessProcess implements LocalHarnessRunner {
         browserGrant.allowed = decision === "allow-once";
         return { outcome: browserGrant.allowed ? "allowed-once" : "rejected" };
       }
-      const known = state.toolArguments.get(callId);
+      const known = state.policyArguments?.get(callId);
       if (!known || (params.tool !== undefined && params.tool !== known.tool))
         return { outcome: "rejected" };
       const tool = known.tool;
       const args = known?.arguments ?? {};
       if (!state.handlers.onToolApproval) return { outcome: "rejected" };
       const signature = `${tool}:${canonicalJson(args)}`;
+      const { _argsDigest: _omittedDigest, ...displayArgs } = args;
       const approval: ToolApprovalRequest = {
         tool,
         signature,
         toolUseId: callId,
         kind:
           typeof args.command === "string" ? "command" : pathsFrom(args).length ? "file" : "tool",
-        ...(typeof args.command !== "string" ? { description: JSON.stringify(args) } : {}),
+        ...(typeof args.command !== "string" ? { description: JSON.stringify(displayArgs) } : {}),
         command: typeof args.command === "string" ? args.command : undefined,
         paths: pathsFrom(args),
       };

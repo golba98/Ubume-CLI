@@ -5,6 +5,8 @@
 
 import type { ChildProcess } from "node:child_process";
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { normalizeLineBreaks } from "../shared/text.js";
 import {
   sanitizeTerminalOutput,
@@ -180,6 +182,15 @@ export function runCommand(
  * Runs shell text through /bin/sh or cmd.exe. The caller owns command-policy validation; the
  * returned runner retains process-group cancellation semantics.
  */
+function resolveWindowsSystemBinary(name: "cmd.exe" | "taskkill.exe"): string {
+  if (process.platform !== "win32") return name;
+  if (name === "cmd.exe" && process.env.ComSpec?.trim() && existsSync(process.env.ComSpec.trim())) {
+    return process.env.ComSpec.trim();
+  }
+  const sys32 = join(process.env.SystemRoot || "C:\\Windows", "System32", name);
+  return existsSync(sys32) ? sys32 : name;
+}
+
 export function runShellCommand(
   command: string,
   options: Pick<CommandSpec, "cwd" | "env" | "timeoutMs" | "capture">,
@@ -192,7 +203,7 @@ export function runShellCommand(
 } {
   const shellSpec =
     process.platform === "win32"
-      ? { executable: "cmd.exe", args: ["/d", "/s", "/c", command] }
+      ? { executable: resolveWindowsSystemBinary("cmd.exe"), args: ["/d", "/s", "/c", command] }
       : { executable: "/bin/sh", args: ["-c", command] };
 
   return runProcess(
@@ -237,11 +248,15 @@ function runProcess(
     origin: "shell",
   });
 
+  const childEnv =
+    process.platform === "win32"
+      ? { ...(spec.env ?? process.env), NoDefaultCurrentDirectoryInExePath: "1" }
+      : spec.env;
   handlers.onProcessLifecycle?.("before-spawn");
   const child = spawn(executable, spec.args, {
     detached: process.platform !== "win32",
     cwd: spec.cwd,
-    env: spec.env,
+    env: childEnv,
     shell: false,
     stdio: [spec.stdinData !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
   });
@@ -290,10 +305,14 @@ function runProcess(
       try {
         if (process.platform !== "win32" && child.pid) process.kill(-child.pid, signal);
         else if (process.platform === "win32" && child.pid)
-          spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
-            stdio: "ignore",
-            shell: false,
-          }).on("error", () => child.kill(signal));
+          spawn(
+            resolveWindowsSystemBinary("taskkill.exe"),
+            ["/pid", String(child.pid), "/T", "/F"],
+            {
+              stdio: "ignore",
+              shell: false,
+            },
+          ).on("error", () => child.kill(signal));
         else child.kill(signal);
       } catch {
         try {

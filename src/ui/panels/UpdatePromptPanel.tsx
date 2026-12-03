@@ -21,6 +21,7 @@
 import { Box, Text, useFocus, useInput, useStdin } from "ink";
 import { useEffect, useRef, useState } from "react";
 import type { CommandResult, CommandStreamHandlers } from "../../core/process/commandRunner.js";
+import { sanitizeTerminalOutput } from "../../core/terminal/terminalSanitize.js";
 import {
   formatPermissionGuidance,
   type GlobalPackageManager,
@@ -207,9 +208,13 @@ export function UpdatePromptPanel({
       >
         {updateState === "available" && (
           <>
-            <Text color={theme.accent} bold>{`Update available: Ubume ${latestVersion}`}</Text>
+            <Text color={theme.accent} bold>
+              {sanitizeTerminalOutput(`Update available: Ubume ${latestVersion}`)}
+            </Text>
             <Box marginTop={1}>
-              <Text color={theme.text}>{`Current version: ${currentVersion}`}</Text>
+              <Text color={theme.text}>
+                {sanitizeTerminalOutput(`Current version: ${currentVersion}`)}
+              </Text>
             </Box>
             <Text color={theme.textMuted}>{`Package: ${UBUME_NPM_PACKAGE}`}</Text>
             <Text
@@ -231,10 +236,12 @@ export function UpdatePromptPanel({
 
         {updateState === "installing" && (
           <>
-            <Text color={theme.text}>{`Installing Ubume ${latestVersion}...`}</Text>
+            <Text color={theme.text}>
+              {sanitizeTerminalOutput(`Installing Ubume ${latestVersion}...`)}
+            </Text>
             {outputLines.map((line, i) => (
               <Text key={i} color={theme.textMuted}>
-                {line}
+                {sanitizeTerminalOutput(line)}
               </Text>
             ))}
           </>
@@ -242,9 +249,11 @@ export function UpdatePromptPanel({
 
         {updateState === "success" && (
           <>
-            <Text
-              color={theme.success}
-            >{`Ubume ${formatVersionLabel(latestVersion)} installed successfully.`}</Text>
+            <Text color={theme.success}>
+              {sanitizeTerminalOutput(
+                `Ubume ${formatVersionLabel(latestVersion)} installed successfully.`,
+              )}
+            </Text>
             <Text color={theme.textMuted}>{"Restart Ubume to use the new version."}</Text>
             <Box marginTop={1}>
               <Text color={theme.text} bold>
@@ -257,10 +266,12 @@ export function UpdatePromptPanel({
         {updateState === "failed" && (
           <>
             <Text color={theme.error}>{"Update failed."}</Text>
-            {errorMessage != null && <Text color={theme.textMuted}>{errorMessage}</Text>}
+            {errorMessage != null && (
+              <Text color={theme.textMuted}>{sanitizeTerminalOutput(errorMessage)}</Text>
+            )}
             {outputLines.slice(-5).map((line, i) => (
               <Text key={i} color={theme.textDim}>
-                {line}
+                {sanitizeTerminalOutput(line)}
               </Text>
             ))}
           </>

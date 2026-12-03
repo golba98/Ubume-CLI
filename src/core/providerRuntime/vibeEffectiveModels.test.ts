@@ -55,18 +55,22 @@ test("invalid effective configuration fails rather than inventing models", () =>
   expect(() => parseVibeEffectiveModels({})).toThrow();
 });
 
-test("effective probe uses the installed interpreter, reads routing cache and skips migrations", async () => {
+test("effective probe uses isolated mode (-I), neutral cwd, and skips migrations", async () => {
   const root = mkdtempSync(join(tmpdir(), "ubume-vibe-probe-"));
   const executable = join(root, "vibe");
   writeFileSync(executable, "#!/installed/vibe/python\n");
   try {
     const runner = ((spec: Parameters<typeof runCommand>[0]) => {
       expect(spec.executable).toBe("/installed/vibe/python");
-      expect(spec.cwd).toBe(root);
-      expect(spec.args?.[1]).toContain("loader.migrate_config_layers = readonly");
-      expect(spec.args?.[1]).toContain("load_cached_eval_response");
-      expect(spec.args?.[1]).toContain("available_models()");
-      expect(spec.args?.[1]).not.toContain("api_key");
+      expect(spec.cwd).toBe(tmpdir());
+      expect(spec.args?.[0]).toBe("-I");
+      expect(spec.args?.[1]).toBe("-c");
+      expect(spec.args?.[2]).toContain("loader.migrate_config_layers = readonly");
+      expect(spec.args?.[2]).toContain("load_cached_eval_response");
+      expect(spec.args?.[2]).toContain("available_models()");
+      expect(spec.args?.[2]).not.toContain("api_key");
+      expect(spec.env?.PYTHONSAFEPATH).toBe("1");
+      expect(spec.env?.PYTHONPATH).toBeUndefined();
       return {
         result: Promise.resolve({
           status: "completed",
@@ -80,6 +84,9 @@ test("effective probe uses the installed interpreter, reads routing cache and sk
     expect(
       await probeVibeEffectiveModels({ executable, cwd: root, runCommandImpl: runner }),
     ).toEqual(inventory);
+    await expect(
+      probeVibeEffectiveModels({ executable: "vibe", cwd: root, runCommandImpl: runner }),
+    ).rejects.toThrow(/absolute/i);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

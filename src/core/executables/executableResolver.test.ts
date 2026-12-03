@@ -231,4 +231,31 @@ test("buildSpawnSpec rejects batch arguments containing cmd metacharacters", () 
     () => buildSpawnSpec("test.cmd", ["safe", "& whoami"], "win32"),
     /unsafe for cmd\.exe batch launch/i,
   );
+  for (const unsafe of [
+    "a\nb",
+    "a\rb",
+    "a\0b",
+    'say "hi"',
+    ";calc",
+    "<in",
+    ">out",
+    "`id`",
+    "$HOME",
+    "^err",
+    "%PATH%",
+    "!VAR!",
+  ]) {
+    assert.throws(
+      () => buildSpawnSpec("test.cmd", [unsafe], "win32"),
+      /unsafe for cmd\.exe batch launch/i,
+      unsafe,
+    );
+  }
+  // Parentheses in standard Windows paths and Antigravity model selectors remain allowed.
+  const okSpec = buildSpawnSpec(
+    "C:\\Program Files (x86)\\tool.cmd",
+    ["--model", "Gemini 3.5 Flash (High)"],
+    "win32",
+  );
+  assert.equal(okSpec.args.includes("Gemini 3.5 Flash (High)"), true);
 });

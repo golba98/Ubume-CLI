@@ -9,6 +9,7 @@ import type { Writable } from "node:stream";
 import { readdir, readFile } from "fs/promises";
 import { parseTomlDocument } from "../../config/layeredConfig.js";
 import { getHomeDir } from "../../config/settings.js";
+import { isProjectTrusted } from "../../config/trustStore.js";
 import { formatConversationHistory } from "../../session/conversation.js";
 import { resolveVibeExecutable } from "../executables/executableResolver.js";
 import { vibeSessionDir } from "../externalSessions/vibeSessions.js";
@@ -32,7 +33,7 @@ import { errorMessage, isRecord } from "../shared/values.js";
 import { createProviderExecution } from "./execution.js";
 import { isUnknownCliOption } from "./failures.js";
 import { createJsonLines } from "./jsonLines.js";
-import { resolveMistralConnection } from "./mistralDiscovery.js";
+import { isSafeApiKeyEnvName, resolveMistralConnection } from "./mistralDiscovery.js";
 import {
   completedNativeSession,
   isMissingNativeSession,
@@ -949,7 +950,11 @@ export function buildVibeSpawnEnv(
               : (discovered.contextWindow ?? undefined),
         },
       ]);
-      if (modelProvider === "mistral" && connection.apiKey)
+      if (
+        modelProvider === "mistral" &&
+        connection.apiKey &&
+        isSafeApiKeyEnvName(connection.apiKeyEnv)
+      )
         spawnEnv[connection.apiKeyEnv] = connection.apiKey;
       if (discovered.capabilities?.tools === false) spawnEnv.VIBE_ENABLED_TOOLS = "[]";
       if (modelProvider === "mistral" && request.providerConfig?.baseUrl)
@@ -1010,7 +1015,14 @@ export function runMistralVibe(
           : `Starting Mistral Vibe CLI read-only (agent ask; tools ${VIBE_READ_ONLY_TOOLS.join(", ")}).${request.runIntent === "plan" ? " Planning is managed by Ubume; Vibe records the steps in its todo tracker." : ""}`
         : `Starting Mistral Vibe CLI (agent ${agent}). Vibe cannot send approval prompts to Ubume; actions its agent would ask about are denied.`,
     });
-    const args = ["-p", "--output", "streaming", "--trust", "--workdir", workspaceRoot];
+    const args = [
+      "-p",
+      "--output",
+      "streaming",
+      ...(!readOnly && isProjectTrusted(workspaceRoot) ? ["--trust"] : []),
+      "--workdir",
+      workspaceRoot,
+    ];
     const usedAgentFlag = allowAgentFlag;
     if (usedAgentFlag) args.push(...buildVibeAgentArgs(request, legacyPlanAgent));
     if (resumeSessionId) args.push("--resume", resumeSessionId);

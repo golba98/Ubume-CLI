@@ -92,7 +92,61 @@ test("browser URL policy preserves loopback development without permitting exter
   ])
     assert.throws(() => browserUrl(url, true));
   assert.equal(isLoopbackUrl("https://localhost.evil.invalid"), false);
+  assert.equal(isLoopbackUrl("ftp://127.0.0.1:21/"), false);
+  assert.equal(isLoopbackUrl("http://user:pass@127.0.0.1:3000/"), false);
   assert.throws(() => browserUrl("https://github.com", false), /network access/);
+});
+
+test("browser proxy requires authentication and blocks private/metadata IPs", async () => {
+  const { createBrowserProxy } = await import("../../../bin/ubume-browser-proxy.js");
+  const { isPrivateOrMetadataIp } = await import("../../../bin/ubume-browser-url.js");
+  assert.equal(isPrivateOrMetadataIp("169.254.169.254"), true);
+  assert.equal(isPrivateOrMetadataIp("10.0.0.1"), true);
+  assert.equal(isPrivateOrMetadataIp("192.168.1.1"), true);
+  assert.equal(isPrivateOrMetadataIp("::ffff:169.254.169.254"), true);
+  assert.equal(isPrivateOrMetadataIp("93.184.216.34"), false);
+
+  const proxy = await createBrowserProxy(() => true);
+  try {
+    const { request } = await import("node:http");
+    const status = await new Promise<number>((resolve, reject) => {
+      const req = request(
+        proxy.url,
+        {
+          method: "GET",
+          path: "http://example.com/",
+        },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        },
+      );
+      req.on("error", reject);
+      req.end();
+    });
+    assert.equal(status, 407);
+
+    const token = Buffer.from(`${proxy.username}:${proxy.password}`).toString("base64");
+    const metadataStatus = await new Promise<number>((resolve, reject) => {
+      const req = request(
+        proxy.url,
+        {
+          method: "GET",
+          path: "http://169.254.169.254/latest/meta-data/",
+          headers: { "Proxy-Authorization": `Basic ${token}` },
+        },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        },
+      );
+      req.on("error", reject);
+      req.end();
+    });
+    assert.equal(metadataStatus, 403);
+  } finally {
+    await proxy.close();
+  }
 });
 
 const capability = resolveBrowserCapability();

@@ -3,10 +3,32 @@
  * results.
  */
 
-import { execFileSync, execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { accessSync, constants, existsSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { sanitizeTerminalOutput } from "../terminal/terminalSanitize.js";
 import { errorMessage } from "./values.js";
+
+const SAFE_GIT_FLAGS = [
+  "-c",
+  "core.fsmonitor=false",
+  "-c",
+  "core.sshCommand=false",
+  "-c",
+  "protocol.ext.allow=never",
+  "-c",
+  "credential.helper=",
+] as const;
+
+function safeDiagnosticEnv(): NodeJS.ProcessEnv {
+  return process.platform === "win32"
+    ? { ...process.env, NoDefaultCurrentDirectoryInExePath: "1" }
+    : process.env;
+}
+
+function redactUrlCredentials(value: string): string {
+  return value.replace(/([a-z][a-z0-9+.-]*:\/\/)(?!git@)[^/\s@]+@/gi, "$1***@");
+}
 
 export interface RepoIdentity {
   owner: string;
@@ -47,11 +69,11 @@ interface DiagnosticsReport {
 export function parseRepoIdentity(remoteUrl: string | undefined | null): RepoIdentity | null {
   if (!remoteUrl) return null;
 
-  const url = remoteUrl.trim();
+  const url = redactUrlCredentials(remoteUrl.trim());
 
   // HTTPS: https://github.com/owner/repo.git or https://github.com/owner/repo
   const httpsMatch = url.match(
-    /^https?:\/\/(?:www\.)?github\.com\/([^/]+)\/([^/.]+?)(?:\.git)?\/?$/i,
+    /^https?:\/\/(?:[^/@]+@)?(?:www\.)?github\.com\/([^/]+)\/([^/.]+?)(?:\.git)?\/?$/i,
   );
   if (httpsMatch) {
     return {
@@ -84,11 +106,13 @@ export function parseRepoIdentity(remoteUrl: string | undefined | null): RepoIde
 /** Reads origin from the current repository; unavailable Git/remotes return null. */
 export function getLocalGitRemoteUrl(): string | null {
   try {
-    return execSync("git remote get-url origin", {
+    const raw = execFileSync("git", [...SAFE_GIT_FLAGS, "remote", "get-url", "origin"], {
       timeout: 8000,
       encoding: "utf8",
+      env: safeDiagnosticEnv(),
       stdio: ["ignore", "pipe", "ignore"],
     }).trim();
+    return redactUrlCredentials(raw);
   } catch {
     return null;
   }
@@ -105,12 +129,13 @@ export function checkGhCli(): DiagnosticResult {
   };
 
   try {
-    const version = execSync("gh --version", {
+    const version = execFileSync("gh", ["--version"], {
       timeout: 8000,
       encoding: "utf8",
+      env: safeDiagnosticEnv(),
       stdio: ["ignore", "pipe", "ignore"],
     }).split("\n")[0];
-    result.evidence = version ?? "Unknown version";
+    result.evidence = sanitizeTerminalOutput(version ?? "Unknown version");
   } catch {
     result.blocker = "gh CLI not installed or not in PATH";
     return result;
@@ -118,9 +143,10 @@ export function checkGhCli(): DiagnosticResult {
 
   try {
     // gh auth status output format is not structured JSON; pattern-match on known strings.
-    const authStatus = execSync("gh auth status", {
+    const authStatus = execFileSync("gh", ["auth", "status"], {
       timeout: 8000,
       encoding: "utf8",
+      env: safeDiagnosticEnv(),
       stdio: ["ignore", "pipe", "pipe"],
     });
     result.evidence += " | Authenticated";
@@ -153,16 +179,18 @@ export function checkLocalGitRemote(): DiagnosticResult {
   };
 
   try {
-    const remote = execSync("git remote -v", {
+    const remote = execFileSync("git", [...SAFE_GIT_FLAGS, "remote", "-v"], {
       timeout: 8000,
       encoding: "utf8",
+      env: safeDiagnosticEnv(),
       stdio: ["ignore", "pipe", "ignore"],
     }).split("\n")[0];
-    result.evidence = remote ?? "No remote found";
+    result.evidence = sanitizeTerminalOutput(redactUrlCredentials(remote ?? "No remote found"));
 
-    execSync("git ls-remote origin HEAD", {
+    execFileSync("git", [...SAFE_GIT_FLAGS, "ls-remote", "origin", "HEAD"], {
       timeout: 8000,
       encoding: "utf8",
+      env: safeDiagnosticEnv(),
       stdio: ["ignore", "pipe", "ignore"],
     });
     result.status = "PASS";
@@ -187,9 +215,10 @@ export function checkLocalGitWrite(): DiagnosticResult {
   };
 
   try {
-    const gitDir = execFileSync("git", ["rev-parse", "--absolute-git-dir"], {
+    const gitDir = execFileSync("git", [...SAFE_GIT_FLAGS, "rev-parse", "--absolute-git-dir"], {
       timeout: 8000,
       encoding: "utf8",
+      env: safeDiagnosticEnv(),
       stdio: ["ignore", "pipe", "ignore"],
     }).trim();
     if (existsSync(join(gitDir, "index.lock"))) {

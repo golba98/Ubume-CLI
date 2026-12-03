@@ -4,15 +4,15 @@
  */
 
 import {
-  existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
+  realpathSync,
   rmdirSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 
 /** Workspace-relative home for agent throwaway files (test harnesses, probe scripts, logs). */
 export const SCRATCH_RELATIVE_DIR = ".ubume/scratch";
@@ -20,6 +20,41 @@ export const SCRATCH_RELATIVE_DIR = ".ubume/scratch";
 const DEFAULT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const SAFE_SESSION_ID = /^[A-Za-z0-9_-]+$/;
 const SCRATCH_GITIGNORE = ".gitignore";
+
+function isContainedInRealRoot(realRoot: string, realCandidate: string): boolean {
+  return (
+    realCandidate === realRoot ||
+    realCandidate.startsWith(realRoot.endsWith(sep) ? realRoot : `${realRoot}${sep}`)
+  );
+}
+
+function assertNonSymlinkContainedDir(realRoot: string, dirPath: string): string {
+  const st = lstatSync(dirPath);
+  if (st.isSymbolicLink() || !st.isDirectory()) {
+    throw new Error(`Unsafe scratch directory (not a real directory): ${dirPath}`);
+  }
+  const realDir = realpathSync(dirPath);
+  if (!isContainedInRealRoot(realRoot, realDir)) {
+    throw new Error(`Scratch directory escapes workspace root: ${dirPath}`);
+  }
+  return realDir;
+}
+
+function ensureNonSymlinkContainedDir(realRoot: string, dirPath: string, mode = 0o700): string {
+  try {
+    const st = lstatSync(dirPath);
+    if (st.isSymbolicLink() || !st.isDirectory()) {
+      throw new Error(`Unsafe scratch directory (symlink or non-directory): ${dirPath}`);
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      mkdirSync(dirPath, { mode });
+    } else {
+      throw error;
+    }
+  }
+  return assertNonSymlinkContainedDir(realRoot, dirPath);
+}
 
 interface SessionScratchDir {
   absolutePath: string;
@@ -61,23 +96,54 @@ export function ensureSessionScratchDir(
   sessionId: string,
 ): SessionScratchDir {
   const scratch = describeSessionScratchDir(workspaceRoot, sessionId);
+  const realRoot = realpathSync(workspaceRoot);
+  const ubumeDir = join(workspaceRoot, ".ubume");
   const root = resolveScratchRoot(workspaceRoot);
-  mkdirSync(root, { recursive: true });
+
+  ensureNonSymlinkContainedDir(realRoot, ubumeDir);
+  const realScratchRoot = ensureNonSymlinkContainedDir(realRoot, root);
+
   const gitignore = join(root, SCRATCH_GITIGNORE);
-  if (!existsSync(gitignore)) writeFileSync(gitignore, "*\n", "utf8");
-  mkdirSync(scratch.absolutePath, { recursive: true });
+  try {
+    writeFileSync(gitignore, "*\n", { encoding: "utf8", flag: "wx", mode: 0o600 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+      throw error;
+    }
+  }
+  const gitignoreStat = lstatSync(gitignore);
+  if (gitignoreStat.isSymbolicLink() || !gitignoreStat.isFile()) {
+    throw new Error(`Unsafe scratch .gitignore (symlink or non-file): ${gitignore}`);
+  }
+  if (!isContainedInRealRoot(realScratchRoot, realpathSync(gitignore))) {
+    throw new Error(`Scratch .gitignore escapes scratch root: ${gitignore}`);
+  }
+
+  ensureNonSymlinkContainedDir(realScratchRoot, scratch.absolutePath);
   return scratch;
 }
 
-function removeDirIfEmpty(dir: string, ignoredEntries: readonly string[] = []): boolean {
+function removeDirIfEmpty(
+  realRoot: string,
+  dir: string,
+  ignoredEntries: readonly string[] = [],
+): boolean {
   let entries: string[];
   try {
+    const dirStat = lstatSync(dir);
+    if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) return false;
+    if (!isContainedInRealRoot(realRoot, realpathSync(dir))) return false;
     entries = readdirSync(dir);
   } catch {
     return false;
   }
   if (entries.some((entry) => !ignoredEntries.includes(entry))) return false;
-  for (const entry of entries) rmSync(join(dir, entry), { force: true });
+  for (const entry of entries) {
+    const entryPath = join(dir, entry);
+    const entryStat = lstatSync(entryPath);
+    if (entryStat.isSymbolicLink() || entryStat.isDirectory()) return false;
+    rmSync(entryPath, { force: true });
+  }
   rmdirSync(dir);
   return true;
 }
@@ -91,10 +157,19 @@ function removeDirIfEmpty(dir: string, ignoredEntries: readonly string[] = []): 
 export function removeUnusedSessionScratchDir(workspaceRoot: string, sessionId: string): void {
   try {
     const scratch = describeSessionScratchDir(workspaceRoot, sessionId);
-    if (existsSync(scratch.absolutePath) && !removeDirIfEmpty(scratch.absolutePath)) return;
+    const realRoot = realpathSync(workspaceRoot);
+    const scratchExists = (() => {
+      try {
+        lstatSync(scratch.absolutePath);
+        return true;
+      } catch {
+        return false;
+      }
+    })();
+    if (scratchExists && !removeDirIfEmpty(realRoot, scratch.absolutePath)) return;
     const root = resolveScratchRoot(workspaceRoot);
-    if (!removeDirIfEmpty(root, [SCRATCH_GITIGNORE])) return;
-    removeDirIfEmpty(join(workspaceRoot, ".ubume"));
+    if (!removeDirIfEmpty(realRoot, root, [SCRATCH_GITIGNORE])) return;
+    removeDirIfEmpty(realRoot, join(workspaceRoot, ".ubume"));
   } catch {
     // A locked or vanished folder must not break the run that triggered cleanup.
   }
@@ -107,17 +182,23 @@ export function pruneStaleScratchDirs(
 ): void {
   const root = resolveScratchRoot(workspaceRoot);
   const cutoff = (options.now ?? Date.now()) - (options.maxAgeMs ?? DEFAULT_MAX_AGE_MS);
+  let realScratchRoot: string;
   let entries;
   try {
+    const realRoot = realpathSync(workspaceRoot);
+    realScratchRoot = assertNonSymlinkContainedDir(realRoot, root);
     entries = readdirSync(root, { withFileTypes: true });
   } catch {
     return;
   }
   for (const entry of entries) {
-    if (!entry.isDirectory() || entry.name === options.keep) continue;
+    if (entry.isSymbolicLink() || !entry.isDirectory() || entry.name === options.keep) continue;
     const dir = join(root, entry.name);
     try {
-      if (statSync(dir).mtimeMs < cutoff) rmSync(dir, { recursive: true, force: true });
+      const st = lstatSync(dir);
+      if (st.isSymbolicLink() || !st.isDirectory()) continue;
+      if (!isContainedInRealRoot(realScratchRoot, realpathSync(dir))) continue;
+      if (st.mtimeMs < cutoff) rmSync(dir, { recursive: true, force: true });
     } catch {
       // A locked or vanished folder must not break the run that triggered pruning.
     }

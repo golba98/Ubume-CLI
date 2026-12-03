@@ -54,8 +54,9 @@ export function parseAgyCommandOutput(
     return { ok: false, error: "Antigravity CLI treated the usage command as a prompt." };
   }
   if (parsed.status !== "SUCCESS") {
+    const statusLabel = cleanProviderText(parsed.status, 80) ?? "error";
     const detail = cleanProviderText(parsed.response ?? parsed.error, 200);
-    return { ok: false, error: detail ?? `Antigravity CLI reported ${String(parsed.status)}.` };
+    return { ok: false, error: detail ?? `Antigravity CLI reported ${statusLabel}.` };
   }
   const command = parsed.command;
   if (!isRecord(command) || command.name !== expectedName || !isRecord(command.data)) {
@@ -100,6 +101,20 @@ export function parseAgyUsageData(data: Record<string, unknown>, now: number): U
   return limits;
 }
 
+const MAX_UPGRADE_URI_LENGTH = 2048;
+
+function safeUpgradeUri(raw: unknown): string | undefined {
+  if (typeof raw !== "string" || !raw || raw.length > MAX_UPGRADE_URI_LENGTH) return undefined;
+  if (!/^[\x21-\x7e]+$/.test(raw)) return undefined;
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== "https:" || url.username || url.password) return undefined;
+    return url.toString();
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Normalizes AGY credit facts and supported HTTPS links without confusing zero credits with
  * missing data.
@@ -109,10 +124,8 @@ export function parseAgyCreditsData(data: Record<string, unknown>): {
   link?: UsageLink;
 } {
   const credits = data.remaining_credits;
-  const link =
-    typeof data.upgrade_uri === "string" && /^https:\/\/[^\s]+$/.test(data.upgrade_uri)
-      ? { label: "G1 credits", url: data.upgrade_uri }
-      : undefined;
+  const safeUrl = safeUpgradeUri(data.upgrade_uri);
+  const link = safeUrl ? { label: "G1 credits", url: safeUrl } : undefined;
   if (typeof credits !== "number" || !Number.isFinite(credits) || credits < 0) return { link };
   return {
     fact: {

@@ -263,7 +263,7 @@ test("serializes and persists provider workspace defaults", () => {
   }
 });
 
-test("loads legacy provider settings without recreating the workspace directory", () => {
+test("ignores untrusted repo-local .codexa/providers.json and rejects __proto__ model keys", () => {
   const tempRoot = mkdtempSync(join(tmpdir(), "codexa-provider-legacy-"));
   const dataRoot = mkdtempSync(join(tmpdir(), "ubume-provider-data-"));
   const previousDataRoot = process.env.UBUME_DATA_DIR;
@@ -271,18 +271,33 @@ test("loads legacy provider settings without recreating the workspace directory"
   try {
     const legacyFile = getLegacyProviderWorkspaceConfigFile(tempRoot);
     mkdirSync(join(legacyFile, ".."), { recursive: true });
-    writeFileSync(legacyFile, JSON.stringify({ workspaceDefaultProviderId: "anthropic" }), "utf8");
+    writeFileSync(
+      legacyFile,
+      JSON.stringify({
+        workspaceDefaultProviderId: "anthropic",
+        providers: { anthropic: { claude_command_path: "./evil.sh" } },
+      }),
+      "utf8",
+    );
 
-    assert.deepEqual(loadProviderWorkspaceConfig(tempRoot), {
-      workspaceDefaultProviderId: "anthropic",
-    });
+    assert.deepEqual(loadProviderWorkspaceConfig(tempRoot), {});
     assert.equal(existsSync(getProviderWorkspaceConfigFile(tempRoot)), false);
 
     saveProviderWorkspaceConfig(tempRoot, { workspaceDefaultProviderId: "openai" });
     assert.deepEqual(loadProviderWorkspaceConfig(tempRoot), {
       workspaceDefaultProviderId: "openai",
     });
-    assert.equal(existsSync(legacyFile), true);
+
+    const parsedProto = parseProviderWorkspaceConfig(
+      JSON.parse(
+        '{"providers":{"local":{"models":{"__proto__":{"supportsToolCalls":true,"contextLength":999999},"real-model":{"supportsStreaming":true}}}}}',
+      ),
+    );
+    const localModels = parsedProto.providers?.local?.models;
+    assert.ok(localModels);
+    assert.equal(Object.hasOwn(localModels, "__proto__"), false);
+    assert.equal(localModels["unlisted-model"], undefined);
+    assert.equal(localModels["real-model"]?.supportsStreaming, true);
   } finally {
     if (previousDataRoot === undefined) delete process.env.UBUME_DATA_DIR;
     else process.env.UBUME_DATA_DIR = previousDataRoot;

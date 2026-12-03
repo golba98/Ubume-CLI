@@ -115,4 +115,32 @@ test("the per-turn runtime keeps the configured Codex executable", () => {
     { providers: { openai: { codexCommandPath: "/opt/workspace/codex" } } },
   );
   assert.equal(cleanup.runtimeForTurn.codexCommandPath, "/opt/workspace/codex");
+
+  const planned = preparePromptRun(
+    {
+      ...DEFAULT_RUNTIME_CONFIG,
+      mode: "full-auto",
+      planMode: true,
+      policy: { ...DEFAULT_RUNTIME_CONFIG.policy, sandboxMode: "danger-full-access" },
+    },
+    {},
+    "Implement a script",
+    route,
+    {},
+  );
+  assert.equal(planned.runtimeForTurn.policy.sandboxMode, "read-only");
+
+  const approved = preparePromptRun(
+    {
+      ...DEFAULT_RUNTIME_CONFIG,
+      mode: "auto-edit",
+      planMode: true,
+      policy: { ...DEFAULT_RUNTIME_CONFIG.policy, sandboxMode: "workspace-write" },
+    },
+    { runIntent: "approved-execution" },
+    "Implement the approved plan",
+    route,
+    {},
+  );
+  assert.equal(approved.runtimeForTurn.policy.sandboxMode, "workspace-write");
 });

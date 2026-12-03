@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -47,4 +47,24 @@ test("treats missing instruction files as non-fatal", () => {
   withTempWorkspace((workspaceRoot) => {
     assert.deepEqual(loadProjectInstructions(workspaceRoot), { status: "missing" });
   });
+});
+
+test("rejects symlinked or oversized AGENTS.md instruction files", () => {
+  const outside = mkdtempSync(join(tmpdir(), "ubume-instructions-outside-"));
+  try {
+    writeFileSync(join(outside, "secret.md"), "leak\n", "utf8");
+    withTempWorkspace((workspaceRoot) => {
+      symlinkSync(join(outside, "secret.md"), join(workspaceRoot, "AGENTS.md"));
+      const symResult = loadProjectInstructions(workspaceRoot);
+      assert.equal(symResult.status, "error");
+    });
+
+    withTempWorkspace((workspaceRoot) => {
+      writeFileSync(join(workspaceRoot, "AGENTS.md"), "a".repeat(300 * 1024), "utf8");
+      const bigResult = loadProjectInstructions(workspaceRoot);
+      assert.equal(bigResult.status, "error");
+    });
+  } finally {
+    rmSync(outside, { recursive: true, force: true });
+  }
 });

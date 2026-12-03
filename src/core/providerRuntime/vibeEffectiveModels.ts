@@ -1,4 +1,6 @@
 import { readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { isAbsolute } from "node:path";
 import { runCommand } from "../process/commandRunner.js";
 
 // Use Vibe's own layered config and cached routing assignments. Never run config migrations.
@@ -12,7 +14,7 @@ from vibe.core.experiments.cache import load_cached_eval_response
 from vibe.core.experiments.manager import config_variants_from_response
 async def readonly(*args, **kwargs): pass
 loader.migrate_config_layers = readonly
-init_harness_files_manager("user", "project")
+init_harness_files_manager("user")
 load_dotenv_values()
 async def main():
     orchestrator = await loader.build_default_orchestrator()
@@ -26,6 +28,13 @@ async def main():
 asyncio.run(main())
 `;
 
+function isolatedPythonEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, PYTHONSAFEPATH: "1" };
+  delete env.PYTHONPATH;
+  delete env.PYTHONSTARTUP;
+  return env;
+}
+
 /**
  * Reads Vibe's effective model configuration through its installed Python interpreter, with
  * timeout/abort and subprocess cleanup. Unsupported installations or malformed output reject.
@@ -36,14 +45,18 @@ export async function probeVibeEffectiveModels(options: {
   signal?: AbortSignal;
   runCommandImpl?: typeof runCommand;
 }): Promise<unknown> {
+  if (!isAbsolute(options.executable)) {
+    throw new Error("Installed Vibe executable path must be absolute.");
+  }
   const firstLine = readFileSync(options.executable, "utf8").split("\n")[0] ?? "";
   const interpreter = firstLine.match(/^#!(\/[^\r\n]+)\r?$/)?.[1];
   if (!interpreter)
     throw new Error("Installed Vibe does not expose a Python configuration reader.");
   const child = (options.runCommandImpl ?? runCommand)({
     executable: interpreter,
-    args: ["-c", VIBE_MODEL_PROBE],
-    cwd: options.cwd,
+    args: ["-I", "-c", VIBE_MODEL_PROBE],
+    cwd: tmpdir(),
+    env: isolatedPythonEnv(),
     signal: options.signal,
     timeoutMs: 10_000,
   });

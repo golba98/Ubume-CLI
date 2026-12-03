@@ -11,9 +11,18 @@ import { join } from "node:path";
 import { spawn } from "child_process";
 import { platform } from "os";
 
+function clipboardChildEnv(): NodeJS.ProcessEnv | undefined {
+  return process.platform === "win32"
+    ? { ...process.env, NoDefaultCurrentDirectoryInExePath: "1" }
+    : undefined;
+}
+
 function trySpawn(cmd: string, args: string[], text: string): Promise<boolean> {
   return new Promise((resolve) => {
-    const proc = spawn(cmd, args, { stdio: ["pipe", "ignore", "ignore"] });
+    const proc = spawn(cmd, args, {
+      stdio: ["pipe", "ignore", "ignore"],
+      env: clipboardChildEnv(),
+    });
     proc.on("error", () => resolve(false));
     proc.on("close", (code) => resolve(code === 0));
     proc.stdin?.on("error", () => undefined);
@@ -123,7 +132,11 @@ function runBuffer(file: string, args: string[]): Promise<Buffer> {
     execFile(
       file,
       args,
-      { encoding: "buffer", maxBuffer: MAX_CLIPBOARD_IMAGE_BYTES + 1024 },
+      {
+        encoding: "buffer",
+        maxBuffer: MAX_CLIPBOARD_IMAGE_BYTES + 1024,
+        env: clipboardChildEnv(),
+      },
       (error, stdout) => {
         if (error) reject(error);
         else resolve(Buffer.from(stdout));

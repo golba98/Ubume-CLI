@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { createTestEnvironment } from "../test/environment.js";
 
 function scenarios(steps: string[]) {
-  const root = mkdtempSync(join(tmpdir(), "ubume-app-resume-"));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "ubume-app-resume-")));
   const workspace = join(root, "project");
   mkdirSync(workspace);
   const script = fileURLToPath(new URL("../test/fixtures/workbenchApp.tsx", import.meta.url));

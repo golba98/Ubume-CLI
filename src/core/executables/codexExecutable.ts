@@ -143,6 +143,7 @@ export function captureCodexProcessOutput(
       return;
     }
 
+    const MAX_PROBE_STREAM_CHARS = 8 * 1024 * 1024;
     let stdout = "";
     let stderr = "";
     let settled = false;
@@ -164,11 +165,23 @@ export function captureCodexProcessOutput(
     }, timeoutMs);
 
     proc.stdout?.on("data", (chunk: Buffer) => {
-      stdout += chunk.toString();
+      const text = chunk.toString();
+      if (stdout.length + text.length > MAX_PROBE_STREAM_CHARS) {
+        proc.kill();
+        finish(() => reject(new Error("Codex probe stdout exceeded 8 MiB limit.")));
+        return;
+      }
+      stdout += text;
     });
 
     proc.stderr?.on("data", (chunk: Buffer) => {
-      stderr += chunk.toString();
+      const text = chunk.toString();
+      if (stderr.length + text.length > MAX_PROBE_STREAM_CHARS) {
+        proc.kill();
+        finish(() => reject(new Error("Codex probe stderr exceeded 8 MiB limit.")));
+        return;
+      }
+      stderr += text;
     });
 
     proc.on("error", (error) => {

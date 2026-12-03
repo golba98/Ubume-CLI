@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -13,7 +21,7 @@ const fixtureSource = fileURLToPath(
   new URL("../test/fixtures/antigravityProvider.mjs", import.meta.url),
 );
 function fixture() {
-  const root = mkdtempSync(join(tmpdir(), "ubume-google-regression-"));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "ubume-google-regression-")));
   const workspace = join(root, "workspace");
   mkdirSync(workspace);
   const key = createHash("sha256").update(workspace).digest("hex").slice(0, 16);

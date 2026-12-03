@@ -5,7 +5,7 @@
  * runner and shows the requests reaching Ubume's approval handler instead.
  */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { RunToolActivity } from "../../session/types.js";
@@ -149,7 +149,7 @@ let acp: FakeExecutable | null = null;
 let headless: FakeExecutable | null = null;
 
 beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), "ubume vibe acp "));
+  root = realpathSync(mkdtempSync(join(tmpdir(), "ubume vibe acp ")));
   workspace = join(root, "23-Ubume Minecraft tester", "4-Mistral");
   mkdirSync(workspace, { recursive: true });
 });

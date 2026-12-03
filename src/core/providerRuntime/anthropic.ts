@@ -155,6 +155,13 @@ export function buildClaudeStdinPrompt(request: ProviderChatRequest): string {
   })}\n`;
 }
 
+function assertSafeClaudeCliArg(value: string, label: string): string {
+  if (!value || value.startsWith("-") || /[\s\u0000-\u001f\u007f]/.test(value)) {
+    throw new Error(`Invalid Claude ${label} argument.`);
+  }
+  return value;
+}
+
 function buildClaudeCodeBaseArgs(request: ProviderChatRequest, hostApprovals: boolean): string[] {
   const effort = mapReasoningToEffort(request.route.reasoning ?? null);
   const models = request.modelDescriptor ? [request.modelDescriptor] : getActiveAnthropicModels();
@@ -164,12 +171,16 @@ function buildClaudeCodeBaseArgs(request: ProviderChatRequest, hostApprovals: bo
     throw new Error(
       `Claude model ${request.route.modelId} does not advertise effort "${effort}". Refresh Claude models and select a supported effort or provider-managed reasoning.`,
     );
+  const modelArg = request.route.modelId
+    ? assertSafeClaudeCliArg(mapModelIdToClaudeArg(request.route.modelId), "model")
+    : null;
+  const effortArg = supportedEffort ? assertSafeClaudeCliArg(supportedEffort, "effort") : null;
   return [
     ...(nativeContinuation(request, "claude")
       ? ["--resume", nativeContinuation(request, "claude")!.sessionId]
       : []),
-    ...(request.route.modelId ? ["--model", mapModelIdToClaudeArg(request.route.modelId)] : []),
-    ...(supportedEffort ? ["--effort", supportedEffort] : []),
+    ...(modelArg ? ["--model", modelArg] : []),
+    ...(effortArg ? ["--effort", effortArg] : []),
     "--permission-mode",
     claudePermissionModeFor(request).mode,
     // Host approvals route prompts to Ubume over stdin; without a surface, say so explicitly
@@ -179,7 +190,7 @@ function buildClaudeCodeBaseArgs(request: ProviderChatRequest, hostApprovals: bo
       : claudeCapabilityDiscovery?.diagnostics?.permissionPromptsSupported === true
         ? ["--permission-prompts", "none"]
         : []),
-    ...(hostApprovals ? [] : [claudePromptText(request)]),
+    ...(hostApprovals ? [] : ["--", claudePromptText(request)]),
   ];
 }
 
@@ -271,6 +282,7 @@ async function requestAnthropicMessage(
 ): Promise<string> {
   const response = await fetch(`${anthropicApiBase(request.providerConfig)}/messages`, {
     method: "POST",
+    redirect: "manual",
     signal,
     headers: {
       "Content-Type": "application/json",

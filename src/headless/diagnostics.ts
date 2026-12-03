@@ -271,12 +271,27 @@ async function providerChecks(
   return checks;
 }
 
+const SAFE_GIT_FLAGS = [
+  "-c",
+  "core.fsmonitor=false",
+  "-c",
+  "core.sshCommand=false",
+  "-c",
+  "protocol.ext.allow=never",
+  "-c",
+  "credential.helper=",
+] as const;
+
 /** Git repository state; when probing, also whether `origin` is reachable. Skipped if Git is absent. */
 async function gitChecks(workspace: string, probe: boolean): Promise<DiagnosticCheck[]> {
   const git = findExecutable("git", workspace);
   if (!git) return [];
 
-  const result = await diagnosticCommand(git, ["rev-parse", "--absolute-git-dir"], workspace);
+  const result = await diagnosticCommand(
+    git,
+    [...SAFE_GIT_FLAGS, "rev-parse", "--absolute-git-dir"],
+    workspace,
+  );
   if (result.exitCode !== 0) {
     return [{ name: "git", status: "warn", message: "Workspace is not a Git repository." }];
   }
@@ -293,7 +308,11 @@ async function gitChecks(workspace: string, probe: boolean): Promise<DiagnosticC
     },
   ];
   if (probe) {
-    const remote = await diagnosticCommand(git, ["ls-remote", "origin", "HEAD"], workspace);
+    const remote = await diagnosticCommand(
+      git,
+      [...SAFE_GIT_FLAGS, "ls-remote", "origin", "HEAD"],
+      workspace,
+    );
     checks.push({
       name: "git:remote",
       status: remote.exitCode === 0 ? "pass" : "warn",

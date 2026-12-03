@@ -8,13 +8,32 @@ import type { ProviderWorkspaceOverride } from "../providerLauncher/types.js";
 import { isRecord } from "../shared/values.js";
 import type { ProviderModel, ProviderModelDiscoveryResult } from "./types.js";
 
-/** Resolves the configured/environment API base and appends /v1 when missing. */
+function isLoopbackHostname(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  return lower === "localhost" || lower === "[::1]" || /^127\.(?:\d{1,3}\.){2}\d{1,3}$/.test(lower);
+}
+
+/** Resolves the configured/environment API base (HTTPS or loopback HTTP) and appends /v1 when missing. */
 export function anthropicApiBase(config?: ProviderWorkspaceOverride): string {
-  const base = (
+  const candidate = (
     config?.baseUrl ||
     process.env.ANTHROPIC_BASE_URL ||
     "https://api.anthropic.com"
   ).replace(/\/+$/, "");
+  let base = "https://api.anthropic.com";
+  try {
+    const parsed = new URL(candidate);
+    if (
+      !parsed.username &&
+      !parsed.password &&
+      (parsed.protocol === "https:" ||
+        (parsed.protocol === "http:" && isLoopbackHostname(parsed.hostname)))
+    ) {
+      base = candidate;
+    }
+  } catch {
+    // Keep default HTTPS endpoint.
+  }
   return base.endsWith("/v1") ? base : `${base}/v1`;
 }
 
@@ -120,6 +139,7 @@ export async function fetchAnthropicModels(options: {
       if (cursor) url.searchParams.set("after_id", cursor);
       const response = await (options.fetchImpl ?? fetch)(url, {
         headers: { "x-api-key": key, "anthropic-version": "2023-06-01" },
+        redirect: "manual",
         signal: options.signal ?? AbortSignal.timeout(15_000),
       });
       if (!response.ok)

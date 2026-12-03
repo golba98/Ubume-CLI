@@ -17,6 +17,7 @@ import type { CodexAuthProbeResult } from "../../core/codex/codexAuth.js";
 import { getAuthStateLabel } from "../../core/codex/codexAuth.js";
 import type { BackendProvider } from "../../core/providers/types.js";
 import { clampVisualText } from "../../core/shared/text.js";
+import { sanitizeTerminalOutput } from "../../core/terminal/terminalSanitize.js";
 import { usePanelLayout } from "../layout.js";
 import { useTheme } from "../theme.js";
 
@@ -97,13 +98,13 @@ export function AuthPanel({
         </Text>
         <Text color={theme.textMuted} wrap="truncate">
           {clampVisualText(
-            `${provider.label} · ${provider.authLabel} · ${authStateLabel}`,
+            sanitizeTerminalOutput(`${provider.label} · ${provider.authLabel} · ${authStateLabel}`),
             contentWidth,
           )}
         </Text>
         <Text color={theme.textDim} wrap="truncate">
           {clampVisualText(
-            `Probe: ${authStatus.rawSummary || "No probe output yet"}`,
+            sanitizeTerminalOutput(`Probe: ${authStatus.rawSummary || "No probe output yet"}`),
             contentWidth,
           )}
         </Text>
@@ -118,7 +119,10 @@ export function AuthPanel({
         {authStatusBusy && <Text color={theme.warning}>Checking auth status...</Text>}
         {authStatus.recommendedAction && (
           <Text color={theme.textDim} wrap="truncate">
-            {clampVisualText(`Next: ${authStatus.recommendedAction}`, contentWidth)}
+            {clampVisualText(
+              sanitizeTerminalOutput(`Next: ${authStatus.recommendedAction}`),
+              contentWidth,
+            )}
           </Text>
         )}
       </Box>
@@ -138,21 +142,21 @@ export function AuthPanel({
       <Text color={theme.accent} bold>
         Auth and subscription guidance
       </Text>
-      <Text color={theme.textMuted}>Current backend: {provider.label}</Text>
+      <Text color={theme.textMuted}>Current backend: {sanitizeTerminalOutput(provider.label)}</Text>
       <Text color={theme.textMuted}>
         Current preference: {formatAuthPreferenceLabel(authPreference)}
       </Text>
-      <Text color={theme.info}>Backend auth: {provider.authLabel}</Text>
+      <Text color={theme.info}>Backend auth: {sanitizeTerminalOutput(provider.authLabel)}</Text>
       <Text color={authStateColor}>Runtime auth state: {authStateLabel}</Text>
       <Text color={theme.textDim}>Last checked: {checkedAtLabel}</Text>
       <Text color={theme.textDim}>
-        Probe summary: {authStatus.rawSummary || "No probe output yet"}
+        Probe summary: {sanitizeTerminalOutput(authStatus.rawSummary || "No probe output yet")}
       </Text>
       <Text color={theme.text}>
         This UI securely bridges to the Ubume neural network. It does not collect or store your
         ChatGPT credentials.
       </Text>
-      <Text color={theme.text}>{provider.statusMessage}</Text>
+      <Text color={theme.text}>{sanitizeTerminalOutput(provider.statusMessage)}</Text>
       <Box flexDirection="column" marginTop={1}>
         <Text color={theme.info}>Commands:</Text>
         <Text color={theme.text}> /login guided ChatGPT sign-in steps</Text>
@@ -178,7 +182,9 @@ export function AuthPanel({
       )}
       {authStatus.recommendedAction && (
         <Box marginTop={1}>
-          <Text color={theme.textDim}>Next step: {authStatus.recommendedAction}</Text>
+          <Text color={theme.textDim}>
+            Next step: {sanitizeTerminalOutput(authStatus.recommendedAction)}
+          </Text>
         </Box>
       )}
     </Box>

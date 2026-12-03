@@ -319,12 +319,13 @@ export class CheckpointStore {
       return;
     }
     const bytes = await this.bytes(target);
+    const safeMode = target.mode & 0o777;
     await mkdir(dirname(absolute), { recursive: true });
     const temp = `${absolute}.ubume-restore-${randomUUID()}`;
     try {
-      await writeFile(temp, bytes, { flag: "wx", mode: target.mode });
+      await writeFile(temp, bytes, { flag: "wx", mode: safeMode });
+      await chmod(temp, safeMode);
       await rename(temp, absolute);
-      await chmod(absolute, target.mode);
     } finally {
       await unlink(temp).catch(() => undefined);
     }
@@ -341,8 +342,17 @@ export class CheckpointStore {
     }
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
     const journal = join(this.directory, "restore.json");
-    await writeFile(`${journal}.tmp`, JSON.stringify({ version: 1, operations }), { mode: 0o600 });
-    await rename(`${journal}.tmp`, journal);
+    const journalTemp = `${journal}.${randomUUID()}.tmp`;
+    try {
+      await writeFile(journalTemp, JSON.stringify({ version: 1, operations }), {
+        flag: "wx",
+        mode: 0o600,
+      });
+      await chmod(journalTemp, 0o600);
+      await rename(journalTemp, journal);
+    } finally {
+      await unlink(journalTemp).catch(() => undefined);
+    }
     try {
       for (const op of operations) {
         await this.verify([op]);

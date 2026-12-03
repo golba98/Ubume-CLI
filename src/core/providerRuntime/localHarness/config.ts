@@ -52,7 +52,9 @@ export function resolveHarnessReasoningEffort(
   request: ProviderChatRequest,
   model: string,
 ): HarnessReasoningEffort | null {
-  if (request.localConfig?.models?.[model]?.supportsReasoningEffort !== true) return null;
+  const models = request.localConfig?.models;
+  if (!models || !Object.hasOwn(models, model) || models[model]?.supportsReasoningEffort !== true)
+    return null;
   const level = (request.runtime as { reasoningLevel?: unknown }).reasoningLevel;
   return level === "low" || level === "medium" || level === "high" ? level : null;
 }
@@ -157,7 +159,8 @@ export function resolveHarnessConfig(request: ProviderChatRequest): HarnessConfi
       local?.defaultModel ||
       "");
   if (!model) throw new Error("Local agent request failed: no Local model is selected.");
-  const modelConfig = local?.models?.[model];
+  const modelConfig =
+    local?.models && Object.hasOwn(local.models, model) ? local.models[model] : undefined;
   if (resolved?.supportsToolCalls === false || modelConfig?.supportsToolCalls === false) {
     throw new Error(
       `Local agent request failed.\n\nModel: ${model}\n\nThe selected model is configured without tool/function-calling support required by the Local agent harness.`,

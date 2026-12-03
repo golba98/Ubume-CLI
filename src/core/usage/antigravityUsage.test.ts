@@ -139,6 +139,34 @@ test("credits keep zero as a real value and reject non-https upgrade links", () 
       link: undefined,
     },
   );
+  assert.deepEqual(
+    parseAgyCreditsData({
+      remaining_credits: 10,
+      upgrade_uri: `https://antigravity.google/${"a".repeat(2100)}`,
+    }),
+    {
+      fact: { id: "agy.credits", label: "G1 credits remaining", value: "10" },
+      link: undefined,
+    },
+  );
+  assert.deepEqual(
+    parseAgyCreditsData({
+      remaining_credits: 10,
+      upgrade_uri: "https://user:pass@antigravity.google/upgrade",
+    }),
+    {
+      fact: { id: "agy.credits", label: "G1 credits remaining", value: "10" },
+      link: undefined,
+    },
+  );
+  const badStatus = parseAgyCommandOutput(
+    JSON.stringify({ status: "FAIL\u001b[31m_BAD" }),
+    "usage",
+  );
+  assert.equal(badStatus.ok, false);
+  if (!badStatus.ok) {
+    assert.equal(badStatus.error.includes("\u001b"), false);
+  }
 });
 
 test("adapter reads quotas and credits through print-mode commands", async () => {
