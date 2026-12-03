@@ -14,7 +14,15 @@
 
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, isAbsolute as nodeIsAbsolute, relative, resolve, sep } from "node:path";
+import {
+  basename,
+  dirname,
+  join,
+  isAbsolute as nodeIsAbsolute,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
 import { errorMessage, isRecord } from "../core/shared/values.js";
 import { normalizeWorkspaceRoot } from "../core/workspace/workspaceRoot.js";
 import type { LaunchArgs } from "./launchArgs.js";
@@ -124,11 +132,21 @@ function isSafeConfigKey(key: string): boolean {
 }
 
 function canonicalizePathForContainment(pathValue: string): string {
-  const normalized = normalizeWorkspaceRoot(pathValue);
-  try {
-    return normalizeWorkspaceRoot(realpathSync(normalized));
-  } catch {
-    return normalized;
+  let current = normalizeWorkspaceRoot(pathValue);
+  const tail: string[] = [];
+  while (true) {
+    try {
+      const real = normalizeWorkspaceRoot(realpathSync(current));
+      return normalizeWorkspaceRoot(tail.length > 0 ? join(real, ...tail) : real);
+    } catch {
+      const parent = dirname(current);
+      if (parent === current) {
+        return normalizeWorkspaceRoot(pathValue);
+      }
+      const leaf = basename(current);
+      if (leaf) tail.unshift(leaf);
+      current = parent;
+    }
   }
 }
 

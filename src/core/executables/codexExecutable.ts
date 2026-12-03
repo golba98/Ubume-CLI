@@ -5,6 +5,7 @@
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 import type { runCommand } from "../process/commandRunner.js";
+import { validateExecutableForSpawn } from "../process/processValidation.js";
 import { buildSpawnSpec, resolveExecutable } from "./executableResolver.js";
 
 type CommandRunner = typeof runCommand;
@@ -122,7 +123,16 @@ export function spawnCodexProcess(
 ): ReturnType<typeof spawn> {
   const spec = buildSpawnSpec(executable, args);
   if (!spec.executable) throw new Error("Codex executable path is empty.");
-  return spawn(spec.executable, spec.args, { ...options, shell: false });
+  const validatedExecutable = validateExecutableForSpawn(spec.executable, {
+    label: "Codex command executable",
+    cwd: options.cwd,
+  });
+  return spawn(validatedExecutable, spec.args, {
+    cwd: options.cwd,
+    detached: options.detached,
+    shell: false,
+    stdio: options.stdio,
+  });
 }
 
 /**

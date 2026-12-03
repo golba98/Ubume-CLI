@@ -231,7 +231,10 @@ test("renders theme feedback in a replaceable row without adding transcript even
       notice: "Theme switched to Monochrome.",
     }),
   );
-  await sleep();
+  await waitFor(() => /Theme switched to Monochrome\./.test(stripAnsi(getOutput())), {
+    label: "theme feedback notice",
+    diagnostics: () => stripAnsi(getOutput()),
+  });
 
   const output = stripAnsi(getOutput());
   assert.match(output, /Theme switched to Monochrome\./);
@@ -491,7 +494,10 @@ test("reflows the current running turn when the terminal becomes wider", async (
     cols: 60,
     rows: 30,
   });
-  await sleep();
+  await waitFor(() => stripAnsi(getOutput()).includes("Update the README structure"), {
+    label: "initial narrow turn render",
+    diagnostics: () => stripAnsi(getOutput()),
+  });
 
   const narrowFrame = stripAnsi(getOutput());
   assert.doesNotMatch(narrowFrame, new RegExp(prompt));
@@ -507,7 +513,10 @@ test("reflows the current running turn when the terminal becomes wider", async (
       rows: 30,
     }),
   );
-  await sleep();
+  await waitFor(() => new RegExp(prompt).test(stripAnsi(getOutput().slice(beforeResizeLength))), {
+    label: "wide resized turn render",
+    diagnostics: () => stripAnsi(getOutput().slice(beforeResizeLength)),
+  });
 
   const wideFrame = stripAnsi(getOutput().slice(beforeResizeLength));
   assert.match(wideFrame, new RegExp(prompt));
@@ -588,7 +597,7 @@ test("tail-windows a long streaming turn so it never overflows the terminal or c
     cols: 100,
     rows,
   });
-  await sleep();
+  await instance.waitUntilRenderFlush();
 
   const streamingStart = getOutput().length;
   for (const [toolCount, tail] of [
@@ -604,7 +613,7 @@ test("tail-windows a long streaming turn so it never overflows the terminal or c
         rows,
       }),
     );
-    await sleep();
+    await instance.waitUntilRenderFlush();
   }
 
   const streamingOutput = getOutput().slice(streamingStart);
@@ -644,7 +653,7 @@ test("tail-windows a long streaming turn so it never overflows the terminal or c
       rows,
     }),
   );
-  await sleep();
+  await instance.waitUntilRenderFlush();
   instance.cleanup();
 
   const finalizeOutput = getOutput().slice(beforeFinalize);
@@ -688,11 +697,11 @@ test("re-rendering with a new composer element does not rebuild finalized turns"
     ...Array.from({ length: 20 }, (_, index) => finalizedTurnEvents(index + 1)).flat(),
   ];
   const { instance, getOutput } = renderTranscript(staticEvents, { rows: 40 });
-  await sleep();
+  await instance.waitUntilRenderFlush();
 
   __resetNativeTurnBuildCountForTests();
   instance.rerender(transcriptNode({ staticEvents, prompt: "UPDATED PROMPT" }));
-  await sleep();
+  await instance.waitUntilRenderFlush();
   assert.equal(
     __getNativeTurnBuildCountForTests(),
     0,
@@ -710,7 +719,7 @@ test("re-rendering with a new composer element does not rebuild finalized turns"
       prompt: "UPDATED PROMPT",
     }),
   );
-  await sleep();
+  await instance.waitUntilRenderFlush();
   assert.equal(__getNativeTurnBuildCountForTests(), 1, "only the running turn is built");
   instance.cleanup();
 });
@@ -719,7 +728,7 @@ test("hides transcript input during overlay mode and restores the owned viewport
   const initialEvents = [launchEvent(199), systemEvent(200, "visible history")];
   const hiddenEvents = [...initialEvents, systemEvent(201, "queued while overlay is visible")];
   const { instance, getOutput } = renderTranscript(initialEvents);
-  await sleep();
+  await instance.waitUntilRenderFlush();
 
   instance.rerender(
     transcriptNode({
@@ -728,7 +737,7 @@ test("hides transcript input during overlay mode and restores the owned viewport
       prompt: "HIDDEN PROMPT",
     }),
   );
-  await sleep();
+  await instance.waitUntilRenderFlush();
   const hiddenOutput = getOutput();
   assert.doesNotMatch(stripAnsi(hiddenOutput), /HIDDEN PROMPT/);
 
@@ -739,7 +748,7 @@ test("hides transcript input during overlay mode and restores the owned viewport
       prompt: "STILL HIDDEN",
     }),
   );
-  await sleep();
+  await instance.waitUntilRenderFlush();
   assert.doesNotMatch(stripAnsi(getOutput()), /queued while overlay is visible/);
 
   instance.rerender(
@@ -749,7 +758,7 @@ test("hides transcript input during overlay mode and restores the owned viewport
       prompt: "RESTORED PROMPT",
     }),
   );
-  await sleep();
+  await instance.waitUntilRenderFlush();
   instance.cleanup();
 
   const output = getOutput();
@@ -762,7 +771,7 @@ test("clear rerender shows fresh banner and launch text once without stale messa
   const beforeClearEvents = [launchEvent(300), systemEvent(301, "old message before clear")];
   const afterClearEvents = [launchEvent(400)];
   const { instance, getOutput } = renderTranscript(beforeClearEvents);
-  await sleep();
+  await instance.waitUntilRenderFlush();
   const beforeClearLength = getOutput().length;
 
   instance.rerender(
@@ -772,7 +781,7 @@ test("clear rerender shows fresh banner and launch text once without stale messa
       prompt: "PROMPT AFTER CLEAR\nLocal / qwen/qwen3.6-35b-a3b (High)\nContext: 115 / 262K",
     }),
   );
-  await sleep();
+  await instance.waitUntilRenderFlush();
   instance.cleanup();
 
   const postClearOutput = stripAnsi(getOutput().slice(beforeClearLength));
@@ -814,7 +823,7 @@ for (const testCase of CLEAR_HOME_SCREEN_CASES) {
       rows: testCase.rows,
       prompt,
     });
-    await sleep();
+    await instance.waitUntilRenderFlush();
 
     const freshOutput = stripAnsi(getOutput());
     assertHomeScreenFrame(freshOutput, testCase, testCase.expectedTier);
@@ -830,7 +839,7 @@ for (const testCase of CLEAR_HOME_SCREEN_CASES) {
         rows: testCase.rows,
       }),
     );
-    await sleep();
+    await instance.waitUntilRenderFlush();
     instance.cleanup();
 
     const postClearOutput = stripAnsi(getOutput());
@@ -862,7 +871,7 @@ test("Markdown streaming and width changes preserve the live composer/footer and
     rows: 32,
     prompt: composer,
   });
-  await sleep();
+  await instance.waitUntilRenderFlush();
   const afterInitial = getOutput().length;
   for (const width of [40, 60, 80, 100, 120, 160, 40]) {
     stdout.columns = width;
@@ -876,7 +885,7 @@ test("Markdown streaming and width changes preserve the live composer/footer and
         prompt: composer,
       }),
     );
-    await sleep();
+    await instance.waitUntilRenderFlush();
     const frame = stripAnsi(getFrame());
     assert.equal(countOccurrences(frame, "COMPOSER_SENTINEL"), 1);
     assert.equal(countOccurrences(frame, "STATUS_SENTINEL"), 1);
@@ -909,7 +918,7 @@ test("Markdown streaming and width changes preserve the live composer/footer and
       prompt: composer,
     }),
   );
-  await sleep();
+  await instance.waitUntilRenderFlush();
   const committed = stripAnsi(getOutput());
   for (let index = 0; index < 12; index += 1) assert.match(committed, new RegExp(`alpha ${index}`));
   instance.unmount();
@@ -921,7 +930,7 @@ test("startup logo styles render the selected branding at the shell level", asyn
   // Compact styles use one live, three-row header before conversation begins.
   const minimal = renderTranscript(events, { cols: 120, rows: 30, logoStyle: "minimal" });
   try {
-    await sleep();
+    await minimal.instance.waitUntilRenderFlush();
     const output = stripAnsi(minimal.getOutput());
     assert.match(output, /Ubume CLI v/);
     assert.match(output, /Local/);
@@ -933,7 +942,7 @@ test("startup logo styles render the selected branding at the shell level", asyn
 
   const simple = renderTranscript(events, { cols: 120, rows: 30, logoStyle: "simple" });
   try {
-    await sleep();
+    await simple.instance.waitUntilRenderFlush();
     const output = stripAnsi(simple.getOutput());
     assert.match(output, /Ubume CLI v/);
     assert.match(output, /Local/);
@@ -948,7 +957,7 @@ test("normal startup logo keeps the classic large banner", async () => {
   const events: TimelineEvent[] = [launchEvent(910)];
   const harness = renderTranscript(events, { cols: 120, rows: 40, logoStyle: "normal" });
   try {
-    await sleep();
+    await harness.instance.waitUntilRenderFlush();
     const output = stripAnsi(harness.getOutput());
     assert.ok(countOccurrences(output, "██████") > 0, "normal must keep the ASCII banner");
   } finally {
