@@ -160,9 +160,15 @@ test("cancel waits for an ignoring descendant even after the group leader closes
   const { join } = await import("node:path");
   const root = mkdtempSync(join(tmpdir(), "ubume-group-"));
   const marker = join(root, "writes");
-  const descendant = `const fs=require('fs');process.on('SIGTERM',()=>{});setInterval(()=>fs.writeFileSync(${JSON.stringify(marker)},String(Date.now())),20)`;
-  const parent = `require('child_process').spawn('node',['-e',${JSON.stringify(descendant)}],{stdio:'ignore'});process.on('SIGTERM',()=>process.exit(0));setInterval(()=>{},1000)`;
-  const runner = runCommand({ executable: "node", args: ["-e", parent], cwd: root });
+  const descendantScript =
+    "const fs=require('fs');process.on('SIGTERM',()=>{});setInterval(()=>fs.writeFileSync(process.argv[1],String(Date.now())),20)";
+  const parentScript =
+    "require('child_process').spawn(process.execPath,['-e',process.argv[1],process.argv[2]],{stdio:'ignore'});process.on('SIGTERM',()=>process.exit(0));setInterval(()=>{},1000)";
+  const runner = runCommand({
+    executable: "node",
+    args: ["-e", parentScript, descendantScript, marker],
+    cwd: root,
+  });
   try {
     const deadline = Date.now() + 5000;
     while (!existsSync(marker)) {
@@ -193,9 +199,12 @@ const UTF8_SAMPLE = "é漢字👩🏽‍💻ñ€";
 const SPLIT_UTF8_WRITER = `const b=Buffer.from(${JSON.stringify(UTF8_SAMPLE)}.repeat(200));let o=0;const next=()=>{if(o>=b.length)return;process.stdout.write(b.subarray(o,o+7));process.stderr.write(b.subarray(o,o+7));o+=7;setTimeout(next,0)};next();`;
 const STRESS = process.env.UBUME_STRESS_TESTS === "1";
 
-/** Writes `megabytes` MiB honoring backpressure, then `tail` once every block is queued. */
-function writer(megabytes: number, tail = ""): string {
-  return `const block="x".repeat(65535)+"\\n";let left=${megabytes}*16;const w=()=>{while(left>0){left--;if(!process.stdout.write(block)){process.stdout.once("drain",w);return}}process.stdout.write(${JSON.stringify(tail)})};w();`;
+const WRITER_SCRIPT =
+  'const block="x".repeat(65535)+"\\n";let left=Number(process.argv[1])*16;const tail=process.argv[2]??"";const w=()=>{while(left>0){left--;if(!process.stdout.write(block)){process.stdout.once("drain",w);return}}process.stdout.write(tail)};w();';
+
+/** Builds `node` args that write `megabytes` MiB honoring backpressure, then `tail`. */
+function writerArgs(megabytes: number, tail = ""): string[] {
+  return ["-e", WRITER_SCRIPT, String(megabytes), tail];
 }
 
 test("multibyte characters split across reads are decoded exactly", async () => {
@@ -217,7 +226,7 @@ test("multibyte characters split across reads are decoded exactly", async () => 
 test("full capture returns 10 MB of streamed output intact and in order", async () => {
   let streamed = 0;
   const runner = runCommand(
-    { executable: "node", args: ["-e", writer(10)], cwd: process.cwd() },
+    { executable: "node", args: writerArgs(10), cwd: process.cwd() },
     { onStdout: (text) => (streamed += text.length) },
   );
   const result = await runner.result;
@@ -232,7 +241,7 @@ test("bounded capture streams everything but retains only head and tail", async 
   const runner = runCommand(
     {
       executable: "node",
-      args: ["-e", writer(STRESS ? 100 : 10, "TAIL-MARKER")],
+      args: writerArgs(STRESS ? 100 : 10, "TAIL-MARKER"),
       cwd: process.cwd(),
       capture: { maxChars: 64 * 1024 },
     },

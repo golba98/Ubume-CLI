@@ -3,7 +3,7 @@
  * Local requests to the Harness adapter, and reports diagnostics.
  */
 
-import { createHash } from "node:crypto";
+import { pbkdf2Sync, randomBytes } from "node:crypto";
 import { resolveBrowserCapability } from "../computerUse/capability.js";
 import type { LocalBackendId, ProviderWorkspaceOverride } from "../providerLauncher/types.js";
 import { createRunControl } from "../providers/runControl.js";
@@ -38,6 +38,21 @@ import type {
 const DEFAULT_LOCAL_BASE_URL = "http://localhost:1234/v1";
 const DEFAULT_LOCAL_API_KEY = "lm-studio";
 const LOCAL_TIMEOUT_MS = Number(process.env.UBUME_LOCAL_TIMEOUT_MS?.trim()) || 15_000;
+const CACHE_TOKEN_SALT = randomBytes(16);
+const cacheTokenMemo = new Map<string, string>();
+const MAX_CACHE_TOKEN_MEMO_ENTRIES = 256;
+
+function deriveCacheToken(value: string): string {
+  const cached = cacheTokenMemo.get(value);
+  if (cached !== undefined) return cached;
+  const derived = pbkdf2Sync(value, CACHE_TOKEN_SALT, 100_000, 32, "sha256").toString("hex");
+  if (cacheTokenMemo.size >= MAX_CACHE_TOKEN_MEMO_ENTRIES) {
+    const oldestKey = cacheTokenMemo.keys().next().value;
+    if (oldestKey !== undefined) cacheTokenMemo.delete(oldestKey);
+  }
+  cacheTokenMemo.set(value, derived);
+  return derived;
+}
 const LOCAL_ROUTE_SETUP_MESSAGE = [
   "Local provider unavailable",
   `Could not reach ${DEFAULT_LOCAL_BASE_URL}`,
@@ -148,7 +163,7 @@ function localConfigKey(config: LocalProviderConfig): string {
     enabled: config.enabled,
     type: config.type,
     baseUrl: config.baseUrl,
-    apiKeyHash: createHash("sha256").update(config.apiKey).digest("hex"),
+    apiKeyHash: deriveCacheToken(config.apiKey),
     pinnedModel: config.pinnedModel,
     currentModel: config.currentModel,
     defaultModel: config.defaultModel,
@@ -374,15 +389,13 @@ export function validateLocalProvider(
     process.env,
     backend,
   );
-  const key = createHash("sha256")
-    .update(
-      JSON.stringify({
-        config,
-        url: process.env.UNSLOTH_STUDIO_URL,
-        key: process.env.UNSLOTH_API_KEY,
-      }),
-    )
-    .digest("hex");
+  const key = deriveCacheToken(
+    JSON.stringify({
+      config,
+      url: process.env.UNSLOTH_STUDIO_URL,
+      key: process.env.UNSLOTH_API_KEY,
+    }),
+  );
   if (!force && !options.signal && !options.fetchImpl) {
     const cached = warmValidations.get(key);
     if (cached && Date.now() - cached.checkedAt < 5_000) return Promise.resolve(cached.result);

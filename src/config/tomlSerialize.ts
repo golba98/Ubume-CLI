@@ -60,7 +60,7 @@ function formatTomlPrimitive(value: string | number | boolean | Date): string {
     return value ? "true" : "false";
   }
   if (value instanceof Date) {
-    return Number.isNaN(value.getTime()) ? "nan" : value.toISOString();
+    return Number.isNaN(value.getTime()) ? "nan" : JSON.stringify(value.toISOString());
   }
   if (Number.isNaN(value)) {
     return "nan";
