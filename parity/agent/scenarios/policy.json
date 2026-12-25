@@ -1,0 +1,23 @@
+{
+  "about": "Calls that Ubume denies, or lets the person decide.",
+  "files": {
+    "a.txt": "one\ntwo\nthree\n",
+    "src/x.js": "const needle = 1;\n"
+  },
+  "responses": [
+    {"calls": [["read", {"file_path": "a.txt"}], ["bash", {"command": "echo asked", "description": "d"}], ["bash", {"command": "echo refused", "description": "d"}], ["write", {"file_path": "n.txt", "content": "x"}]]},
+    {"text": "Done."}
+  ],
+  "policy": [
+    {"tool": "write", "answer": {"kind": "deny", "reason": "No writing today."}},
+    {"tool": "bash", "answer": {"kind": "ask", "reason": "Allow?"}}
+  ],
+  "approvals": [
+    {"contains": "call_1_3", "answer": {"outcome": "denied"}}
+  ],
+  "steps": [
+    {"open": {"resume": false}},
+    {"prompt": "Work"},
+    {"call": ["session/flush", {"sessionId": "11111111-1111-4111-8111-111111111111"}]}
+  ]
+}

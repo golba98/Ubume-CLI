@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>document-reopened</title>
+<script type="application/json" id="probe">{"act": [["click", "#o"]]}</script>
+<script>
+addEventListener("load", () => setTimeout(() => {}, 0));
+window.rewrite = () => { document.open(); document.write('<button id="n">New</button><div id="veil" style="position:fixed;inset:0;display:none">veil</div>'); document.close(); };
+</script>
+<button id="o" onclick="rewrite()">Rewrite</button><script>
+window.log = [];
+for (const type of ["click", "input", "change", "keydown", "keyup", "focus", "blur", "mousedown", "mouseup", "submit"])
+  addEventListener(type, (e) => { log.push(type + ":" + (e.target.id || e.target.nodeName)); if (type === "submit") e.preventDefault(); }, true);
+</script>

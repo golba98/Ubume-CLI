@@ -1,0 +1,32 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>input-types</title>
+<script type="application/json" id="probe">{"act": [["fill", "#i-date", "2026-01-31"], ["fill", "#i-date", "nonsense"], ["fill", "#i-time", "10:30"], ["fill", "#i-color", "#ABCDEF"], ["fill", "#i-range", "70"], ["fill", "#i-number", " 12 "], ["fill", "#i-number", "abc"], ["fill", "#i-checkbox", "x"], ["fill", "#i-email", "a@b.c"], ["fill", "#i-bogus", "b"], ["fill", "#i-file", "x"], ["fill", "#i-text", ""], ["fill", "#i-month", "2026-02"], ["fill", "#i-week", "2026-W07"], ["fill", "#i-datetime-local", "2026-02-03T04:05"]]}</script>
+<label>text <input type="text" id="i-text"></label><br>
+<label>password <input type="password" id="i-password"></label><br>
+<label>email <input type="email" id="i-email"></label><br>
+<label>number <input type="number" id="i-number"></label><br>
+<label>search <input type="search" id="i-search"></label><br>
+<label>tel <input type="tel" id="i-tel"></label><br>
+<label>url <input type="url" id="i-url"></label><br>
+<label>date <input type="date" id="i-date"></label><br>
+<label>time <input type="time" id="i-time"></label><br>
+<label>datetime-local <input type="datetime-local" id="i-datetime-local"></label><br>
+<label>month <input type="month" id="i-month"></label><br>
+<label>week <input type="week" id="i-week"></label><br>
+<label>color <input type="color" id="i-color"></label><br>
+<label>range <input type="range" id="i-range"></label><br>
+<label>checkbox <input type="checkbox" id="i-checkbox"></label><br>
+<label>radio <input type="radio" id="i-radio"></label><br>
+<label>button <input type="button" id="i-button"></label><br>
+<label>submit <input type="submit" id="i-submit"></label><br>
+<label>reset <input type="reset" id="i-reset"></label><br>
+<label>file <input type="file" id="i-file"></label><br>
+<label>image <input type="image" id="i-image"></label><br>
+<label>hidden <input type="hidden" id="i-hidden"></label><br>
+<label>bogus <input type="bogus" id="i-bogus"></label><br>
+<script>
+window.log = [];
+for (const type of ["click", "input", "change", "keydown", "keyup", "focus", "blur", "mousedown", "mouseup", "submit"])
+  addEventListener(type, (e) => { log.push(type + ":" + (e.target.id || e.target.nodeName)); if (type === "submit") e.preventDefault(); }, true);
+</script>

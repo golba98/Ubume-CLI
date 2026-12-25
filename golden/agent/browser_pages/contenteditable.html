@@ -1,0 +1,12 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>contenteditable</title>
+<script type="application/json" id="probe">{"act": [["fill", "#a", "new content"], ["fill", "#b", "x"], ["fill", "#c", ""], ["fill", "#d", "x"], ["fill", "#e", "added"], ["type", "#a", "!"], ["selectText", "#a"], ["selectText", "#t"], ["selectText", "#other"], ["focus", "#b"], ["fill", "#t", "replaced\nlines"]]}</script>
+<div contenteditable id="a" aria-label="Editor">Hello <b>world</b></div><div contenteditable="true" id="b" role="textbox">role textbox</div><div contenteditable="plaintext-only" id="c">plain</div>
+<div contenteditable="false" id="d">not editable</div><p contenteditable id="e"></p><button id="other">other</button>
+<textarea id="t" aria-label="ta">existing text</textarea>
+<script>
+window.log = [];
+for (const type of ["click", "input", "change", "keydown", "keyup", "focus", "blur", "mousedown", "mouseup", "submit"])
+  addEventListener(type, (e) => { log.push(type + ":" + (e.target.id || e.target.nodeName)); if (type === "submit") e.preventDefault(); }, true);
+</script>

@@ -1,0 +1,10 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>embedded-listbox</title>
+<label>Size <div role="combobox" aria-owns="sizes">shown</div> please</label><input type="checkbox">
+<ul id="sizes" role="listbox"><li role="option">S</li><li role="option" aria-selected="true">M</li></ul>
+<label>Own <div role="listbox" aria-owns="more"></div></label><input type="checkbox"><div id="more" role="option" aria-selected="true">Owned directly</div>
+<label>Empty <select></select> list</label><input type="checkbox">
+<label>Unpicked <select multiple><option>first of many</option><option>second</option></select></label><input type="checkbox">
+<label>Typed <input role="combobox" value="typed text"></label><input type="checkbox">
+<button>Same</button><div role="button" aria-label="Twice">Twice</div>

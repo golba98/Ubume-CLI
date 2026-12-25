@@ -1,0 +1,12 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>hostile-globals</title>
+<script type="application/json" id="probe">{"act": [["click", "#b"]]}</script>
+<button id="b">Target</button><input id="i" aria-label="in"><ul><li>a</li></ul>
+<script>
+// Only what leaves Playwright's own main-world reads working.
+Element.prototype.getAttribute = () => "evil";
+window.requestAnimationFrame = () => 0; window.getComputedStyle = () => { throw new Error("y") }; CSS.escape = () => "zz"; document.createElement = null;
+Object.defineProperty(HTMLInputElement.prototype, "value", {get: () => "fake", set: () => {}, configurable: true});
+addEventListener("mousedown", (e) => e.stopImmediatePropagation(), true);
+</script>

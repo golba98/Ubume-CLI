@@ -1,0 +1,8 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>combobox</title>
+<label for="c">City</label><input id="c" list="cities"><datalist id="cities"><option value="Paris"><option value="Oslo"></datalist>
+<input type="search" list="cities" aria-label="searching"><input type="checkbox" list="cities"><input list="nothing" aria-label="no list">
+<div role="combobox" aria-expanded="true" aria-owns="pop" aria-label="Fruit">x</div><ul id="pop" role="listbox"><li role="option" aria-selected="true">Apple</li><li role="option">Pear</li></ul>
+<label>Fav <div role="combobox" aria-owns="pop2">ignored</div></label><input type="checkbox"><ul id="pop2" role="listbox"><li role="option" aria-selected="true">Kiwi</li></ul>
+<button aria-labelledby="cb">b</button><select id="cb"><option>first</option><option selected>chosen</option></select>

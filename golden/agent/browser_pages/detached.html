@@ -1,0 +1,10 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>detached</title>
+<script type="application/json" id="probe">{"act": [["click", "#a"]]}</script>
+<button id="a">remove me on hover</button><div id="b">x</div>
+<script>document.getElementById("a").addEventListener("mousedown", (e) => e.target.remove());</script><script>
+window.log = [];
+for (const type of ["click", "input", "change", "keydown", "keyup", "focus", "blur", "mousedown", "mouseup", "submit"])
+  addEventListener(type, (e) => { log.push(type + ":" + (e.target.id || e.target.nodeName)); if (type === "submit") e.preventDefault(); }, true);
+</script>

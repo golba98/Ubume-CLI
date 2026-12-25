@@ -1,0 +1,12 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>retargeting</title>
+<script type="application/json" id="probe">{"act": [["fill", "#l", "via label"], ["fill", "#s", "via span"], ["click", "#ws"], ["click", "#inbtn"], ["selectText", "#l"], ["focus", "#i"]]}</script>
+<label for="i" id="l">Label <span id="s">span</span></label><input id="i">
+<label id="w"><input type="checkbox" id="cb"><span id="ws">wrapped</span></label>
+<button><span id="inbtn">in button</span></button><a href="#"><em id="ina">in link</em></a><div role="checkbox" aria-checked="false"><span id="inchk">in checkbox</span></div>
+<script>
+window.log = [];
+for (const type of ["click", "input", "change", "keydown", "keyup", "focus", "blur", "mousedown", "mouseup", "submit"])
+  addEventListener(type, (e) => { log.push(type + ":" + (e.target.id || e.target.nodeName)); if (type === "submit") e.preventDefault(); }, true);
+</script>

@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>fieldsets</title>
+<script type="application/json" id="probe">{"act": [["fill", "#x", "y"], ["click", "#x"]]}</script>
+<fieldset><legend>Shipping <em>address</em></legend><input aria-label="Street"></fieldset>
+<fieldset disabled><legend>Off <input aria-label="In legend"></legend><input aria-label="In fieldset" id="x"><button>Btn</button><select><option>o</option></select><a href="/l">link</a><div role="button">div</div>
+<fieldset><input aria-label="Nested"></fieldset></fieldset>
+<fieldset title="Titled set"><input type="radio" name="a">A</fieldset>
+<fieldset aria-labelledby="h"><span id="h">By reference</span></fieldset>
+<script>
+window.log = [];
+for (const type of ["click", "input", "change", "keydown", "keyup", "focus", "blur", "mousedown", "mouseup", "submit"])
+  addEventListener(type, (e) => { log.push(type + ":" + (e.target.id || e.target.nodeName)); if (type === "submit") e.preventDefault(); }, true);
+</script>

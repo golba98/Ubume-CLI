@@ -1,0 +1,5 @@
+{
+  "about": "The runtime starts, refuses what it does not know and ends.",
+  "responses": [],
+  "steps": [{ "call": ["no/such/method", {}] }, "restart"]
+}

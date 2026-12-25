@@ -1,0 +1,12 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>hidden-ways</title>
+<script type="application/json" id="probe">{"css": [":visible", "p:visible", "div:visible >> nth=0", "p >> visible=false", "details p", "button:visible"]}</script>
+<p>seen</p><p hidden>hidden attr</p><p style="display:none">display none</p><p style="visibility:hidden">visibility hidden <span style="visibility:visible">visible child</span></p>
+<p aria-hidden="true">aria hidden <button>inside</button></p><p style="opacity:0">transparent</p><p style="width:0;height:0;overflow:hidden">zero</p>
+<p style="position:absolute;left:-9999px">offscreen</p><div style="content-visibility:hidden">cv hidden<button>cvb</button></div>
+<details><summary>Closed summary</summary><p>inside closed</p></details><details open><summary>Open summary</summary><p>inside open</p></details>
+<template><p>template</p></template><noscript>noscript</noscript><style>.q{color:red}</style><script>var s = "script text";</script>
+<div style="display:contents"><span>contents child</span></div><div style="display:contents"></div><div style="display:contents;visibility:hidden">c hidden</div>
+<div style="clip-path:inset(100%)">clipped</div><div inert><button>inert</button></div><div style="pointer-events:none"><button>no pointer</button><a href="#" style="pointer-events:auto">pointer again</a></div>
+<div aria-hidden="TRUE">upper</div><div aria-hidden="false" style="display:none">false but none</div>

@@ -1,0 +1,12 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>aria-disabled</title>
+<script type="application/json" id="probe">{"act": [["click", "#e"], ["fill", "#g", "x"]]}</script>
+<div aria-disabled="true"><button>a</button><div role="group"><div role="button">b</div></div><div aria-disabled="false"><button>c</button></div><span>plain</span><a href="#">d</a></div>
+<button aria-disabled="TRUE" id="e">e</button><input disabled aria-label="f"><textarea readonly aria-label="g" id="g"></textarea><input readonly aria-label="h"><div role="textbox" aria-readonly="true">i</div><div contenteditable="true">j</div>
+<div role="grid"><div role="row"><div role="gridcell" aria-readonly="true">k</div></div></div>
+<script>
+window.log = [];
+for (const type of ["click", "input", "change", "keydown", "keyup", "focus", "blur", "mousedown", "mouseup", "submit"])
+  addEventListener(type, (e) => { log.push(type + ":" + (e.target.id || e.target.nodeName)); if (type === "submit") e.preventDefault(); }, true);
+</script>

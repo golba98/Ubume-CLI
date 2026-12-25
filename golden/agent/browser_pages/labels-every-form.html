@@ -1,0 +1,27 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>labels-every-form</title>
+<label for="a">Explicit <b>bold</b> label</label><input id="a">
+<label>Wrapping <input id="b"> trailing</label>
+<span id="l1">From</span> <span id="l2">labelledby</span><input aria-labelledby="l1 l2 missing">
+<input aria-label="  Aria   label  ">
+<input title="Only a title">
+<input placeholder="Only a placeholder">
+<input placeholder="Both" title="Title wins">
+<textarea placeholder="Comment here"></textarea>
+<label for="c">First</label><label for="c">Second</label><input id="c">
+<label for="d">Hidden label</label><input id="d">
+<label for="e" style="display:none">Invisible label</label><input id="e">
+<label for="f" aria-hidden="true">Aria hidden label</label><input id="f">
+<label>Choose <select><option>One</option><option selected>Two</option></select> items</label><input type="checkbox">
+<label for="g">Set volume to <input type="range" value="40"> percent</label><input type="checkbox" id="g">
+<label for="h">Pay <input type="text" value="12"> dollars</label><input id="h" type="radio">
+<label><button id="btn">Inside label button</button> x</label>
+<label for="o">Out label</label><output id="o">42</output>
+<output title="titled output">7</output>
+<label for="m">Meter label</label><meter id="m" value="0.3">30%</meter>
+<progress value="3" max="10" title="Upload"></progress>
+<label>Pick <div role="listbox" tabindex="0"><div role="option" aria-selected="true">Red</div><div role="option">Blue</div></div></label><input type="checkbox">
+<label>Count <span role="spinbutton" aria-valuenow="5" aria-valuetext="five">x</span></label><input type="checkbox">
+<label>Note <span role="textbox">typed words</span></label><input type="checkbox">
+<label>Menu <span role="menu">ignored</span> here</label><input type="checkbox">

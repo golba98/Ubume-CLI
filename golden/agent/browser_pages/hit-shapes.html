@@ -1,0 +1,18 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>hit-shapes</title>
+<script type="application/json" id="probe">{"act": [["click", "#a"], ["click", "#b"], ["click", "#c"], ["click", "#d"]]}</script>
+<style>div{margin:8px}</style>
+<div id="host"></div>
+<div style="position:relative;width:200px;height:30px"><button id="a" style="width:200px;height:30px">A</button><div style="position:absolute;inset:0"><span style="display:contents">contents text over the button, wide enough to cover</span></div></div>
+<div style="position:relative;width:200px;height:30px"><button id="b" style="width:200px;height:30px">B</button><div style="position:absolute;inset:0;background:red" data-a="long-attribute-value-long-attribute-value-long-attribute-value-long-attribute-value-long-attribute-value-long-attribute-value-long-attribute-value-long-attribute-value-long-attribute-value-long-attribute-value-long-attribute-value-long-attribute-value-long-attribute-value-long-attribute-value-long-attribute-value-long-attribute-value-long-attribute-value-long-attribute-value-long-attribute-value-long-attribute-value-" data-b="xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx">a very long text that will be cut in the description a very long text that will be cut in the description a very long text that will be cut in the description a very long text that will be cut in the description </div></div>
+<div id="slot-host" style="width:200px"><span>slotted over</span></div>
+<script>
+const r = document.getElementById("host").attachShadow({mode:"open"});
+r.innerHTML = '<button id="c" style="width:200px;height:30px"><span style="display:contents">inside contents</span></button>';
+document.getElementById("slot-host").attachShadow({mode:"open"}).innerHTML = '<button id="d" style="width:200px;height:30px"><slot></slot></button>';
+</script><script>
+window.log = [];
+for (const type of ["click", "input", "change", "keydown", "keyup", "focus", "blur", "mousedown", "mouseup", "submit"])
+  addEventListener(type, (e) => { log.push(type + ":" + (e.target.id || e.target.nodeName)); if (type === "submit") e.preventDefault(); }, true);
+</script>

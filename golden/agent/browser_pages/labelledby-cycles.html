@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>labelledby-cycles</title>
+<div id="a" role="button" aria-labelledby="b">A text</div><div id="b" role="button" aria-labelledby="a">B text</div>
+<button id="self" aria-labelledby="self other">Self</button><span id="other">and other</span>
+<button aria-labelledby="hid">x</button><span id="hid" style="display:none">From hidden <b>child</b></span>
+<button aria-labelledby="hid2">x</button><span id="hid2" aria-hidden="true">Aria hidden ref</span>
+<button aria-labelledby="chain">x</button><span id="chain" aria-labelledby="other">not used</span>
+<button aria-labelledby="">empty ref</button><button aria-labelledby="nope">missing ref</button>
+<button aria-labelledby="inp">x</button><input id="inp" value="from input">
+<button aria-describedby="other">described</button>

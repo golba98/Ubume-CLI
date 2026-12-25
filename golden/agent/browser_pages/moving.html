@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>moving</title>
+<script type="application/json" id="probe">{"act": [["click", "#a"], ["click", "#b"], ["click", "#c"]]}</script>
+<style>@keyframes slide{from{margin-left:0}to{margin-left:300px}} #a{animation:slide 1s linear infinite alternate} #b{animation:slide 100ms linear 1 forwards} div{height:30px}</style>
+<div><button id="a">Forever moving</button></div><div><button id="b">Stops</button></div><div><button id="c">Still</button></div>
+<script>
+window.log = [];
+for (const type of ["click", "input", "change", "keydown", "keyup", "focus", "blur", "mousedown", "mouseup", "submit"])
+  addEventListener(type, (e) => { log.push(type + ":" + (e.target.id || e.target.nodeName)); if (type === "submit") e.preventDefault(); }, true);
+</script>

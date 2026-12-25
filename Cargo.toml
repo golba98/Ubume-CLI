@@ -1,0 +1,105 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.89"
+publish = false
+
+[workspace.dependencies]
+ubume-text = { path = "crates/ubume-text" }
+ubume-json = { path = "crates/ubume-json" }
+ubume-term = { path = "crates/ubume-term" }
+ubume-layout = { path = "crates/ubume-layout" }
+ubume-core = { path = "crates/ubume-core" }
+ubume-agent = { path = "crates/ubume-agent" }
+ubume-ui = { path = "crates/ubume-ui" }
+ubume-testkit = { path = "crates/ubume-testkit" }
+
+# Data and serialization. `preserve_order` keeps JS object key order on disk.
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["preserve_order", "float_roundtrip"] }
+indexmap = { version = "2.14", features = ["serde"] }
+ryu-js = "1.0.4"
+
+# Text.
+unicode-segmentation = "1.13"
+regex = "1.13"
+icu = "2.4"
+
+# Hashing, identifiers, randomness.
+sha2 = "0.11"
+hmac = "0.13"
+scrypt = { version = "0.12", default-features = false }
+base64 = "0.23"
+uuid = { version = "1.29", features = ["v4"] }
+getrandom = "0.4"
+
+# The saved sessions of the local agent runtime.
+zstd = { version = "0.14", default-features = false }
+
+# Operating system.
+libc = "0.2"
+signal-hook = "0.4"
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_System_Console",
+  "Win32_System_Environment",
+  "Win32_System_JobObjects",
+  "Win32_System_Pipes",
+  "Win32_System_Time",
+  "Win32_System_Threading",
+  "Win32_Storage_FileSystem",
+  "Win32_System_SystemInformation",
+] }
+
+# HTTP stays behind a synchronous facade in ubume-core. The `ring` provider avoids
+# aws-lc's CMake/NASM requirements, which matter for the Windows cross build.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2", "charset", "stream"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio = { version = "1.54", features = ["rt", "time", "sync", "macros"] }
+
+# Storage formats owned by other tools (read-only) and workspace file matching.
+rusqlite = { version = "0.43", features = ["bundled"] }
+ignore = "0.4"
+globset = "0.4"
+grep-matcher = "0.1"
+grep-regex = "0.1"
+grep-searcher = "0.1"
+png = "0.18"
+
+# Pictures for the local agent runtime: decoding, color conversion, and lossy WebP, which
+# `image` cannot write.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+moxcms = "0.9"
+webp = { version = "0.3", default-features = false }
+
+# The archive Chromium is downloaded in.
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+# The headers of skill files, and the scripts of the `workflow` tool.
+yaml-rust2 = { version = "0.13", default-features = false }
+rquickjs = { version = "0.15", default-features = false, features = ["std"] }
+
+# Tests.
+portable-pty = "0.9"
+vt100 = "0.18"
+tempfile = "3.27"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+# Every dependency is declared up front so parallel packages never touch a manifest.
+# Re-enable once the last package lands.
+[workspace.lints.cargo]
+unused_dependencies = "allow"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

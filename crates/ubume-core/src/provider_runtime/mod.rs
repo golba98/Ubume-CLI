@@ -1,0 +1,31 @@
+//! One runtime per provider behind a shared contract, with routing, discovery and model metadata.
+
+pub mod anthropic;
+pub mod anthropic_discovery;
+pub mod antigravity;
+pub mod antigravity_stream;
+pub mod capability_profile;
+pub mod claude_code_discovery;
+pub mod claude_permissions;
+pub mod claude_stream;
+pub mod codexa_native;
+pub mod codexa_native_config;
+pub mod context_metadata;
+pub mod deployment;
+pub mod execution;
+pub mod failures;
+pub mod feature_capabilities;
+pub mod json_lines;
+pub mod local;
+pub mod local_backends;
+pub mod local_harness;
+pub mod local_interaction;
+pub mod mistral_discovery;
+pub mod mistral_vibe;
+pub mod models;
+pub mod native_continuation;
+pub mod provider_approval_queue;
+pub mod registry;
+pub mod types;
+pub mod vibe_acp;
+pub mod vibe_effective_models;

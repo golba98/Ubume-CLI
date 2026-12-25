@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.2.0] — 2026-12-25
+
+### Changed
+
+- Ubume is now one native program written in Rust. It needs neither Node nor Bun, and looks and behaves like the TypeScript app; the intentional differences are listed in `DIVERGENCES.md`.
+- The agent for local models, its tools and the browser tools are part of the program. The Node harness and its packages are gone.
+- Released as archives on GitHub for macOS (Apple Silicon and Intel) and x64 Linux. The npm package stays at 0.1.18, the TypeScript app.
+
+### Removed
+
+- Windows and ARM Linux are not supported in this release.
+- The TypeScript sources and their documentation. They remain in the Git history before this release.
+
+---
+
 ## Unreleased
 
 ### Changed

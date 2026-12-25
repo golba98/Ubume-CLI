@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>layout-shift</title>
+<script type="application/json" id="probe">{"act": [["click", "#a"]]}</script>
+<button id="a" style="position:absolute;left:10px;top:10px;width:100px;height:30px">Jumps</button>
+<div id="trap" style="position:absolute;left:10px;top:10px;width:100px;height:30px;display:none">trap</div>
+<script>document.getElementById("a").addEventListener("mousemove", () => document.getElementById("trap").style.display = "block");</script><script>
+window.log = [];
+for (const type of ["click", "input", "change", "keydown", "keyup", "focus", "blur", "mousedown", "mouseup", "submit"])
+  addEventListener(type, (e) => { log.push(type + ":" + (e.target.id || e.target.nodeName)); if (type === "submit") e.preventDefault(); }, true);
+</script>

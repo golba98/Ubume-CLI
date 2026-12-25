@@ -1,0 +1,8 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>frame-child</title>
+<button id="in">Inside frame</button><input aria-label="Frame field" id="f"><p>Frame text</p><a href="/x">frame link</a><script>
+window.log = [];
+for (const type of ["click", "input", "change", "keydown", "keyup", "focus", "blur", "mousedown", "mouseup", "submit"])
+  addEventListener(type, (e) => { log.push(type + ":" + (e.target.id || e.target.nodeName)); if (type === "submit") e.preventDefault(); }, true);
+</script>

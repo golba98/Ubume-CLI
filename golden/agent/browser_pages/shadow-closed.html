@@ -1,0 +1,8 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>shadow-closed</title>
+<div id="h"></div><my-el></my-el>
+<script>
+document.getElementById("h").attachShadow({mode:"closed"}).innerHTML = '<button>closed button</button>';
+customElements.define("my-el", class extends HTMLElement { connectedCallback() { this.attachShadow({mode:"open"}).innerHTML = '<label>In element <input></label><slot></slot>'; } });
+</script>

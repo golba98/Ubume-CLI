@@ -1,0 +1,30 @@
+//! Pickers and overlays.
+
+pub mod attachment_import_panel;
+pub mod auth_panel;
+pub mod codexa_settings_panel;
+pub mod external_session_viewer;
+pub mod logo_rendering_panel;
+pub mod model_picker_model;
+pub mod model_picker_screen;
+pub mod permissions_panel;
+pub mod plan_action_picker;
+pub mod preferences_panel;
+pub mod provider_picker;
+pub mod provider_picker_model;
+pub mod provider_setup_prompt;
+pub mod reasoning_budget_picker;
+pub mod responsive_picker_viewport;
+pub mod resume_picker;
+pub mod resume_picker_rows;
+pub mod selection_panel;
+pub mod settings_panel;
+pub mod simple_pickers;
+pub mod text_entry_panel;
+pub mod tool_approval_layout;
+pub mod tool_approval_panel;
+pub mod update_prompt_panel;
+pub mod usage_panel;
+pub mod usage_panel_rows;
+pub mod use_tool_approval_input;
+pub mod workbench_panel;

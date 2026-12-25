@@ -1,0 +1,36 @@
+{
+  "about": "The browser tools: what they are told, what they answer, who may use them, and a cancelled action.",
+  "vision": true,
+  "browser": true,
+  "browserAnswers": [
+    {"tool": "browser_open", "answer": {"ok": true, "value": {"summary": "Browser opened.", "url": "https://example.com/", "title": "Example"}}},
+    {"tool": "browser_click", "answer": {"ok": false, "error": {"code": "BROWSER_STALE_REFERENCE", "message": "Element reference is stale. Inspect the page again."}}},
+    {"tool": "browser_scroll", "answer": {"ok": false}},
+    {"tool": "browser_reload", "answer": {"ok": true}},
+    {"tool": "browser_wait", "answer": null}
+  ],
+  "policy": [
+    {"tool": "browser_press", "answer": {"kind": "deny", "reason": "No keys."}},
+    {"tool": "browser_select", "answer": {"kind": "ask", "reason": "It changes the page."}}
+  ],
+  "responses": [
+    {"calls": [["browser_open", {"url": "https://user:secret@example.com/?token=abc#x"}]]},
+    {"calls": [["browser_inspect", {}], ["browser_type", {"element": "e3", "text": "my secret text", "sensitive": true}], ["browser_click", {"element": "e9"}]]},
+    {"calls": [["browser_navigate", {}], ["browser_wait", {}], ["browser_press", {"key": "Enter"}], ["browser_select", {"element": "e4", "values": ["a"]}], ["browser_scroll", {"direction": "down"}], ["browser_reload", {}]]},
+    {"calls": [["subagent", {"description": "probe child", "prompt": "CHILDTASK look at the page", "run_in_background": false}]]},
+    {"calls": [["browser_inspect", {}]], "when": ["CHILDTASK"]},
+    {"text": "child finished"},
+    {"text": "Done."},
+    {"calls": [["browser_wait", {"text": "Ready"}]]},
+    {"calls": [["browser_close", {}]]},
+    {"text": "Closed."}
+  ],
+  "steps": [
+    {"open": {"resume": false}},
+    {"prompt": "Look at the page"},
+    {"wait": 300},
+    {"cancel": {"prompt": "Wait for it", "on": "tool/call", "after": 300}},
+    {"prompt": "Close it"},
+    {"call": ["session/flush", {"sessionId": "11111111-1111-4111-8111-111111111111"}]}
+  ]
+}

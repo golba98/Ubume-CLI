@@ -1,0 +1,6 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>duplicate-ids</title>
+<script type="application/json" id="probe">{"css": ["#d", "span#d", "#d, #i"]}</script>
+<span id="d">first</span><span id="d">second</span><button aria-labelledby="d">x</button><label for="i">dup</label><input id="i"><input id="i">
+<div role="group" aria-owns="d"></div><label for="d">for a span</label>

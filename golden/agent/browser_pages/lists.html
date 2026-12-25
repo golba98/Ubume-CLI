@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>lists</title>
+<script type="application/json" id="probe">{"css": ["ul li", "ul > li:nth-child(2)", "li li", ":is(ol, menu) li", "li:not(:has(a))", "li:nth-match(3)", "ul li >> nth=1", ":nth-match(li, 2)", "dl div > dt"]}</script>
+<ul><li>one</li><li>two <a href="/2">link</a></li><li aria-level="2">three</li></ul>
+<ol start="3"><li>x<ul><li>y</li></ul></li></ol>
+<menu><li>m</li></menu>
+<ul role="presentation"><li>stripped</li></ul>
+<ul role="none" tabindex="0"><li>kept</li></ul>
+<dl><dt>Term</dt><dd>Definition</dd><div><dt>T2</dt><dd>D2</dd></div></dl>
+<div role="list"><div role="listitem">aria item</div></div>
