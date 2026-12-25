@@ -1015,6 +1015,9 @@ fn a_runtime_that_is_killed_leaves_no_engine() {
 #[test]
 fn an_engine_killed_from_outside_fails_the_run_and_leaves_no_child() {
     use std::io::BufRead;
+    if !two_children_at_once() {
+        return;
+    }
     let folder = tempfile::tempdir().unwrap();
     let mut runtime = helper("agents", folder.path());
     let output = std::io::BufReader::new(runtime.stdout.take().unwrap());
@@ -1170,6 +1173,16 @@ fn records(agent: &Agent) -> Vec<(String, Value)> {
     })
 }
 
+/// Whether a workflow here runs two children at once: it keeps two processors free, so a
+/// computer with three or fewer runs them one after another.
+fn two_children_at_once() -> bool {
+    let enough = Limits::default().concurrent >= 2;
+    if !enough {
+        eprintln!("skipped: this computer has too few processors for two children at once");
+    }
+    enough
+}
+
 /// Lets `count` callers through together, and none before all of them are there.
 struct Meet {
     count: usize,
@@ -1198,6 +1211,9 @@ impl Meet {
 
 #[test]
 fn a_workflow_runs_children_side_by_side() {
+    if !two_children_at_once() {
+        return;
+    }
     let meet = Arc::new(Meet::new(2));
     let both = Arc::clone(&meet);
     let bench = Bench::new(move |request, _| {
@@ -1328,6 +1344,9 @@ fn stuck_children(
 
 #[test]
 fn cancelling_a_turn_ends_its_workflow_and_children() {
+    if !two_children_at_once() {
+        return;
+    }
     // The test is the third to arrive.
     let waiting = Arc::new(Meet::new(3));
     let script = "return await parallel([() => agent('t1'), () => agent('t2')])";

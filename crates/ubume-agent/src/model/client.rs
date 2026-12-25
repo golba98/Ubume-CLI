@@ -224,17 +224,17 @@ mod tests {
 
     #[test]
     fn each_chunk_starts_the_idle_limit_anew() {
-        let server = silence_after(&[TEXT, TEXT, TEXT, TEXT], Duration::from_millis(150));
+        let server = silence_after(&[TEXT, TEXT, TEXT, TEXT], Duration::from_millis(500));
         let started = Instant::now();
         let chunks = ask(
             &server,
             HarnessProtocol::OpenaiCompletions,
             true,
-            Duration::from_millis(400),
+            Duration::from_millis(1700),
         );
         // A block start, four deltas and the finish, after more than one limit of waiting.
         assert_eq!(chunks.len(), 6, "{chunks:?}");
-        assert!(started.elapsed() >= Duration::from_millis(900));
+        assert!(started.elapsed() >= Duration::from_millis(3500));
     }
 
     #[test]

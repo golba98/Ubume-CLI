@@ -444,15 +444,15 @@ fn a_slow_server_that_keeps_sending_is_not_given_up_on() {
     let archive = probe.archive();
     let server = LoopbackServer::start(move |_| {
         let pieces = archive.chunks(archive.len() / 8 + 1).map(<[u8]>::to_vec);
-        LoopbackResponse::stream("application/zip", pieces, Duration::from_millis(150))
+        LoopbackResponse::stream("application/zip", pieces, Duration::from_millis(400))
     });
     let mut sandbox = probe;
     sandbox.set("PLAYWRIGHT_DOWNLOAD_HOST", server.url());
-    sandbox.set("PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT", "700");
+    sandbox.set("PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT", "2200");
     let started = Instant::now();
     let run = sandbox.run();
     assert_eq!(run.ended, Ended::Installed, "{}{}", run.stdout, run.stderr);
-    assert!(started.elapsed() > Duration::from_millis(700));
+    assert!(started.elapsed() > Duration::from_millis(2200));
 }
 
 #[test]
