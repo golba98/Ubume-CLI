@@ -6,7 +6,7 @@ use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -204,16 +204,18 @@ fn reason(status: u16) -> &'static str {
     }
 }
 
-/// Sleeps for `total` in short steps; false when the server closed meanwhile.
+/// Sleeps for `total` in short steps; false when the server closed meanwhile. A step may take
+/// much longer than asked for, so the clock says when it is over, not the number of steps.
 fn pause(shared: &Shared, total: Duration) -> bool {
-    let mut left = total;
-    while !left.is_zero() {
+    let started = Instant::now();
+    while let Some(left) = total.checked_sub(started.elapsed()) {
+        if left.is_zero() {
+            break;
+        }
         if shared.closed.load(Ordering::SeqCst) {
             return false;
         }
-        let step = left.min(Duration::from_millis(10));
-        thread::sleep(step);
-        left -= step;
+        thread::sleep(left.min(Duration::from_millis(10)));
     }
     !shared.closed.load(Ordering::SeqCst)
 }

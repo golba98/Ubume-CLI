@@ -56,7 +56,10 @@ jobs:
             ~/.cargo/registry
             target
           key: ${{ steps.cache.outputs.cache-primary-key }}
+      # GitHub's Mac lets every timer run up to 75 ms late to save power, too late for tests that
+      # pace themselves by the clock.
+      - if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: sudo sysctl kern.timer.coalescing_enabled=0
       - if: ${{ !cancelled() }}
-        # GitHub's Mac has three slow processors: tests that pace themselves by the clock need
-        # it to themselves.
+        # It also has only three slow processors, so the tests run one at a time there.
         run: cargo test --locked --workspace --no-fail-fast ${{ runner.os == 'macOS' && '-- --test-threads=1' || '' }}
