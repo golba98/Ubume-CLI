@@ -357,6 +357,11 @@ pub fn view(
 }
 
 impl ToolApprovalPanelState {
+    /// Whether the request with this identity has been answered from this prompt.
+    pub fn has_answered(&self, request_id: &str) -> bool {
+        self.input.has_answered(request_id)
+    }
+
     /// Handles one key, as the prompt's input hook does. The prompt owns the keyboard while
     /// it is shown, whatever has focus.
     ///
