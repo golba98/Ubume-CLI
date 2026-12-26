@@ -31,6 +31,9 @@ use crate::providers::types::{
     BackendProgressUpdate, ProviderEvent, SharedRunHandlers, ToolApprovalAction,
     ToolApprovalDecision, ToolApprovalKind, ToolApprovalRequest,
 };
+use crate::session::tool_details::{
+    Changes, ToolChange, ToolDetails, ToolKind, search_target, target_text,
+};
 use crate::session::types::{RunProgressSource, RunToolActivity, ToolAuthorization, ToolStatus};
 
 crate::string_enum! {
@@ -446,6 +449,75 @@ fn tool_label(call: &AcpToolCall) -> String {
     }
 }
 
+/// What the row of a call shows, from the protocol's kind, the files it names and its input.
+fn tool_details(call: &AcpToolCall) -> ToolDetails {
+    let input = call.raw_input.as_ref().and_then(Value::as_object);
+    let text = |key: &str| input?.get(key)?.as_str().filter(|text| !text.is_empty());
+    let title = call
+        .title
+        .as_ref()
+        .and_then(Value::as_str)
+        .and_then(target_text)
+        .unwrap_or_else(|| "Vibe tool".to_string());
+    let path = || {
+        location_paths(call.locations.as_ref())
+            .into_iter()
+            .next()
+            .or_else(|| {
+                text("path")
+                    .or_else(|| text("file_path"))
+                    .map(str::to_string)
+            })
+            // A diff names the file it changes.
+            .or_else(|| location_paths(call.content.as_ref()).into_iter().next())
+    };
+    let command = text("command");
+    let (kind, target) = match call.kind.as_ref().and_then(Value::as_str) {
+        // The command text is this line, or the title, already.
+        Some("execute") => return ToolDetails::new(ToolKind::Command, None),
+        Some("read") => (ToolKind::Read, path()),
+        Some("edit") => (ToolKind::Edit, path()),
+        Some("delete") => (ToolKind::Delete, path()),
+        Some("search") => (
+            ToolKind::Search,
+            search_target(text("pattern").or_else(|| text("query")), text("path")),
+        ),
+        Some("fetch") => match text("url") {
+            Some(url) => (ToolKind::Fetch, Some(url.to_string())),
+            None => (ToolKind::WebSearch, text("query").map(str::to_string)),
+        },
+        _ if command.is_some() => return ToolDetails::new(ToolKind::Command, None),
+        _ => return ToolDetails::new(ToolKind::Tool, Some(title)),
+    };
+    ToolDetails::acting_on(kind, target.as_deref(), &title)
+}
+
+/// The changes in the `diff` blocks of a call's content.
+fn tool_changes(content: Option<&Value>) -> Vec<ToolChange> {
+    let mut changes = Changes::default();
+    let blocks = content.and_then(Value::as_array);
+    for block in blocks.into_iter().flatten().filter_map(Value::as_object) {
+        if block.get("type").and_then(Value::as_str) != Some("diff") {
+            continue;
+        }
+        let (Some(path), Some(new)) = (
+            block.get("path").and_then(Value::as_str),
+            block.get("newText").and_then(Value::as_str),
+        ) else {
+            continue;
+        };
+        // No old text means a new file; anything but text means nothing.
+        let old = match block.get("oldText") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(old)) => Some(old.as_str()),
+            Some(_) => continue,
+        };
+        let change = changes.compare(path, old, new);
+        changes.add(change);
+    }
+    changes.into_list()
+}
+
 fn error_text(error: &Value) -> String {
     const FALLBACK: &str = "Vibe ACP request failed.";
     let Some(record) = error.as_object() else {
@@ -673,6 +745,19 @@ impl Shared {
 
     fn emit_tool(&self, call: &AcpToolCall) {
         let status = call.status.as_ref().and_then(Value::as_str);
+        let mut details = tool_details(call);
+        // A call that failed or has not finished changed nothing yet.
+        if status == Some("completed") {
+            details.changes = tool_changes(call.content.as_ref());
+            let new_files = !details.changes.is_empty()
+                && details
+                    .changes
+                    .iter()
+                    .all(|change| change.kind == ToolKind::Create);
+            if new_files && details.kind == Some(ToolKind::Edit) {
+                details.kind = Some(ToolKind::Create);
+            }
+        }
         let activity = if let Some(status @ ("completed" | "failed")) = status {
             let output = tool_output(call);
             let summary = match js::slice(&output, 0, 200) {
@@ -694,7 +779,7 @@ impl Shared {
                 output: Some(output),
                 output_truncated: None,
                 stream_seq: None,
-                details: Default::default(),
+                details: details.into(),
             }
         } else {
             RunToolActivity {
@@ -712,7 +797,7 @@ impl Shared {
                 output: None,
                 output_truncated: None,
                 stream_seq: None,
-                details: Default::default(),
+                details: details.into(),
             }
         };
         self.options

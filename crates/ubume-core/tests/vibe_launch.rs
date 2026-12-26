@@ -30,6 +30,12 @@ struct Recorder {
     stopped: Mutex<Option<Latch>>,
 }
 
+/// The activity as the reference reports it: no golden knows the row details.
+fn recorded_tool(mut activity: ubume_core::session::types::RunToolActivity) -> Value {
+    activity.details = Default::default();
+    serde_json::to_value(&activity).unwrap()
+}
+
 impl RunHandlers for Recorder {
     fn event(&self, event: ProviderEvent) {
         let entry = match event {
@@ -38,7 +44,7 @@ impl RunHandlers for Recorder {
                 return;
             }
             ProviderEvent::Progress(update) => json!(["progress", update]),
-            ProviderEvent::ToolActivity(activity) => json!(["tool", activity]),
+            ProviderEvent::ToolActivity(activity) => json!(["tool", recorded_tool(activity)]),
             ProviderEvent::AssistantDelta(delta) => json!(["delta", delta]),
             ProviderEvent::FinalAnswerObserved(text) => json!(["final", text]),
             ProviderEvent::NativeSession(session) => json!(["native", session]),

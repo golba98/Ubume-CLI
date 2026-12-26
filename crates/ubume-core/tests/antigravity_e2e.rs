@@ -192,6 +192,16 @@ fn normalized(value: &Value, fake_dir: &str, sandbox: &Sandbox) -> Value {
     }
 }
 
+/// The activity as the reference reports it: no golden knows the row details.
+fn plain(
+    activity: &ubume_core::session::types::RunToolActivity,
+) -> ubume_core::session::types::RunToolActivity {
+    ubume_core::session::types::RunToolActivity {
+        details: Default::default(),
+        ..activity.clone()
+    }
+}
+
 /// A value as the reference holds it: numbers as JavaScript numbers.
 fn js_value<T: serde::Serialize>(value: &T) -> Value {
     let mut value = ubume_json::to_value(value).unwrap();
@@ -219,7 +229,7 @@ fn recorded(event: &ProviderEvent) -> Option<Value> {
             raw_output,
             failure.as_ref().map(|failure| js_value(failure.as_ref()))
         ]),
-        ProviderEvent::ToolActivity(tool) => json!(["tool", js_value(tool)]),
+        ProviderEvent::ToolActivity(tool) => json!(["tool", js_value(&plain(tool))]),
         ProviderEvent::NativeSession(reference) => json!(["nativeSession", js_value(reference)]),
         ProviderEvent::ContextUsage(usage) => json!(["usage", js_value(usage)]),
         other => json!(["unexpected", format!("{other:?}")]),

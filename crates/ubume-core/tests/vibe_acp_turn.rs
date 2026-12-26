@@ -97,6 +97,12 @@ impl RunHandlers for Approver {
     }
 }
 
+/// The activity as the reference reports it: no golden knows the row details.
+fn recorded_tool(mut activity: ubume_core::session::types::RunToolActivity) -> Value {
+    activity.details = Default::default();
+    serde_json::to_value(&activity).unwrap()
+}
+
 fn recorded(events: &[ProviderEvent]) -> Vec<Value> {
     events
         .iter()
@@ -105,7 +111,7 @@ fn recorded(events: &[ProviderEvent]) -> Vec<Value> {
                 Some(json!(["progress", serde_json::to_value(update).unwrap()]))
             }
             ProviderEvent::ToolActivity(activity) => {
-                Some(json!(["tool", serde_json::to_value(activity).unwrap()]))
+                Some(json!(["tool", recorded_tool(activity.clone())]))
             }
             ProviderEvent::AssistantDelta(delta) => Some(json!(["delta", delta])),
             _ => None,
