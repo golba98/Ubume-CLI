@@ -29,9 +29,9 @@ use self::transport::{HarnessTransport, LineTransport, RequestOptions, request_b
 use super::bridge_policy::{action_signature, decide_tool_policy, normalized_args, paths_from};
 use super::config::{
     HARNESS_MAX_RSS_BYTES, HARNESS_VERSION, HarnessConfig, INTERNAL_PROVIDER, build_harness_env,
-    hash_json, history_values, local_config, model_config, resolve_harness_config,
-    resolve_harness_sandbox_mode, route_fingerprint, sanitized_endpoint, secret_fingerprint,
-    transcript_hash,
+    hash_json, history_values, local_config, model_config, process_settings,
+    resolve_harness_config, resolve_harness_sandbox_mode, route_fingerprint, sanitized_endpoint,
+    secret_fingerprint, session_fits, transcript_hash,
 };
 use super::messages::{
     HarnessError, abort_error, describe_local_route, format_tokens, harness_memory_limit_message,
@@ -597,7 +597,8 @@ impl Inner {
         let fingerprint = route_fingerprint(&config, &request);
         let capability = resolve_browser_capability(&self.host.env, &self.host);
         let process_fingerprint = format!(
-            "{fingerprint}:{}:{}",
+            "{fingerprint}:{}:{}:{}",
+            process_settings(&config),
             secret_fingerprint(&config.api_key),
             capability.to_json()
         );
@@ -616,7 +617,7 @@ impl Inner {
         let history_length = request.conversation_history.as_ref().map_or(0, Vec::len) as u64;
         let mut resumed = metadata.as_ref().is_some_and(|metadata| {
             metadata.harness_version == HARNESS_VERSION
-                && metadata.route_fingerprint == fingerprint
+                && session_fits(&metadata.route_fingerprint, &config, &request)
                 && metadata.through_message_count == history_length
                 && metadata.transcript_hash == transcript_hash(&request)
         });

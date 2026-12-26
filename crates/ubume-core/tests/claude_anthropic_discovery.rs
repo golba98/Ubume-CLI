@@ -601,3 +601,19 @@ fn the_form_of_thinking_and_the_output_limit_are_what_the_api_reports() {
         assert_eq!(anthropic_output_limit(&models.unwrap()[0]), None, "{limit}");
     }
 }
+
+#[test]
+fn a_model_whose_thinking_cannot_be_switched_off_is_told_apart() {
+    let with = |adaptive: bool, disabled: Value| {
+        anthropic_thinking(&with_capabilities(json!({ "thinking": { "types": {
+            "adaptive": { "supported": adaptive },
+            "enabled": { "supported": false },
+            "disabled": { "supported": disabled },
+        } } })))
+    };
+    assert_eq!(with(true, json!(false)), HarnessThinking::AlwaysOn);
+    assert_eq!(with(true, json!(true)), HarnessThinking::Adaptive);
+    // Only the API's own word counts: nothing extra is sent on a guess.
+    assert_eq!(with(true, json!("no")), HarnessThinking::Adaptive);
+    assert_eq!(with(false, json!(false)), HarnessThinking::Unsupported);
+}

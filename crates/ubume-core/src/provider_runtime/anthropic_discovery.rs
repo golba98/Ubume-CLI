@@ -75,23 +75,31 @@ pub fn anthropic_output_limit(model: &ProviderModel) -> Option<u64> {
     valid_positive_integer(raw.get("max_tokens"))
 }
 
+/// What the API says about one form of thinking for `model`, where it says anything.
+fn thinking_type(model: &ProviderModel, kind: &str) -> Option<bool> {
+    model
+        .raw
+        .value()?
+        .get("capabilities")?
+        .get("thinking")?
+        .get("types")?
+        .get(kind)?
+        .get("supported")?
+        .as_bool()
+}
+
+/// Whether the API says outright that `model` takes adaptive thinking.
+pub fn anthropic_adaptive_thinking(model: &ProviderModel) -> bool {
+    thinking_type(model, "adaptive") == Some(true)
+}
+
 /// How the API says `model` is asked to think: adaptively unless it reports otherwise.
 pub fn anthropic_thinking(model: &ProviderModel) -> HarnessThinking {
-    let thinking = model
-        .raw
-        .value()
-        .and_then(|raw| raw.get("capabilities"))
-        .and_then(|capabilities| capabilities.get("thinking"));
-    let supported = |kind: &str| {
-        thinking
-            .and_then(|thinking| thinking.get("types"))
-            .and_then(|types| types.get(kind))
-            .and_then(|kind| kind.get("supported"))
-            .and_then(Value::as_bool)
-    };
+    let supported = |kind| thinking_type(model, kind);
     match (supported("adaptive"), supported("enabled")) {
         (Some(false), Some(true)) => HarnessThinking::Budget,
         (Some(false), _) => HarnessThinking::Unsupported,
+        (Some(true), _) if supported("disabled") == Some(false) => HarnessThinking::AlwaysOn,
         _ => HarnessThinking::Adaptive,
     }
 }

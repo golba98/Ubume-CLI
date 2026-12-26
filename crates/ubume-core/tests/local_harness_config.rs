@@ -11,10 +11,10 @@ use ubume_core::env::{Env, Platform};
 use ubume_core::provider_launcher::types::ProviderWorkspaceOverride;
 use ubume_core::provider_runtime::anthropic_discovery::parse_anthropic_models;
 use ubume_core::provider_runtime::local_harness::config::{
-    HarnessConfig, HarnessThinking, build_harness_env, hash_json,
+    HarnessConfig, HarnessThinking, build_harness_env, hash_json, process_settings,
     resolve_default_max_output_tokens, resolve_harness_config, resolve_harness_sandbox_mode,
     route_fingerprint, sanitized_endpoint, secret_fingerprint, secret_fingerprint_with_salt,
-    transcript_hash,
+    session_fits, transcript_hash,
 };
 use ubume_core::provider_runtime::local_harness::messages::{
     describe_local_route, format_model_request_failure, format_tokens, redact_stderr,
@@ -106,7 +106,7 @@ struct Golden {
 }
 
 /// The child environment entries the reference golden records.
-const HARNESS_ENV_KEYS: [&str; 16] = [
+const HARNESS_ENV_KEYS: [&str; 17] = [
     "NODE_OPTIONS",
     "UBUME_DSH_MAX_RSS_BYTES",
     "DSH_HOME",
@@ -123,6 +123,7 @@ const HARNESS_ENV_KEYS: [&str; 16] = [
     "UBUME_DSH_TOOLS",
     "UBUME_DSH_VISION",
     "UBUME_DSH_REASONING_EFFORT",
+    "UBUME_DSH_THINKING",
 ];
 
 /// The request of a case: the reference's default runtime with the case's policy applied.
@@ -225,6 +226,11 @@ fn configuration_and_messages_match_the_reference() {
                     if let Some(value) = harness_env.get(name) {
                         got.insert(name.to_string(), Value::from(value));
                     }
+                }
+                // The Messages API agent is also told how the model thinks, which the
+                // reference's runtime never was. Only that entry is taken out.
+                if config.protocol.is_some() {
+                    assert!(got.shift_remove("UBUME_DSH_THINKING").is_some());
                 }
                 let wanted = case.harness_env.clone().unwrap_or_default();
                 report.check(|| what("harness env"), got, wanted);
@@ -592,12 +598,18 @@ fn the_runtime_is_told_the_level_and_never_inherits_one() {
         build_harness_env(&request, &config, "/dsh", &outside)
     };
     assert_eq!(env(None).get("UBUME_DSH_REASONING_EFFORT"), None);
-    assert_eq!(env(None).get("UBUME_DSH_THINKING"), None);
+    // How the model thinks goes with every run: saved thinking is checked at Default too.
+    assert_eq!(env(None).get("UBUME_DSH_THINKING"), Some("adaptive"));
     assert_eq!(
         env(Some("low")).get("UBUME_DSH_REASONING_EFFORT"),
         Some("low")
     );
     assert_eq!(env(Some("low")).get("UBUME_DSH_THINKING"), Some("adaptive"));
+    // A local server is told nothing new.
+    let request = request("gpt-oss-20b");
+    let config = resolve_harness_config(&request, &outside).unwrap();
+    let local = build_harness_env(&request, &config, "/dsh", &outside);
+    assert_eq!(local.get("UBUME_DSH_THINKING"), None);
 }
 
 #[test]
@@ -614,4 +626,97 @@ fn the_fingerprint_holds_the_level_as_the_text_it_always_was() {
         route_fingerprint(&config, &req),
         route_fingerprint(&other, &req)
     );
+}
+
+fn fingerprint(request: &ProviderChatRequest) -> String {
+    route_fingerprint(
+        &resolve_harness_config(request, &no_env()).unwrap(),
+        request,
+    )
+}
+
+#[test]
+fn a_saved_claude_chat_resumes_whatever_the_level_and_the_models_limits() {
+    let adaptive = json!({ "types": { "adaptive": { "supported": true } } });
+    // What a version before the levels and limits hashed for the same chat.
+    let mut before = claude_request(None, adaptive.clone());
+    before.model_descriptor = None;
+    let mut old = resolve_harness_config(&before, &no_env()).unwrap();
+    assert_eq!(
+        (old.context_window, old.max_tokens, &old.reasoning_effort),
+        (32_768, 8192, &None)
+    );
+    let saved = route_fingerprint(&old, &before);
+    for level in [None, Some("low"), Some("max")] {
+        let request = claude_request(level, adaptive.clone());
+        assert_eq!(fingerprint(&request), saved, "{level:?}");
+        let config = resolve_harness_config(&request, &no_env()).unwrap();
+        assert!(session_fits(&saved, &config, &request), "{level:?}");
+    }
+    // The rest of the fingerprint still counts.
+    old.model = "claude-other".to_string();
+    assert_ne!(route_fingerprint(&old, &before), saved);
+}
+
+#[test]
+fn a_new_level_or_limit_starts_the_runtime_anew() {
+    let adaptive = json!({ "types": { "adaptive": { "supported": true } } });
+    let settings = |request: ProviderChatRequest| {
+        process_settings(&resolve_harness_config(&request, &no_env()).unwrap())
+    };
+    let low = settings(claude_request(Some("low"), adaptive.clone()));
+    assert_eq!(low, settings(claude_request(Some("low"), adaptive.clone())));
+    assert_ne!(low, settings(claude_request(Some("max"), adaptive.clone())));
+    assert_ne!(low, settings(claude_request(None, adaptive.clone())));
+    let mut undescribed = claude_request(Some("low"), adaptive.clone());
+    undescribed.model_descriptor = None;
+    assert_ne!(low, settings(undescribed));
+    let old = json!({ "types": {
+        "adaptive": { "supported": false }, "enabled": { "supported": true },
+    } });
+    assert_ne!(low, settings(claude_request(Some("low"), old)));
+}
+
+#[test]
+fn a_saved_local_chat_resumes_when_only_the_level_differs() {
+    let with = |level: Option<&str>, limit: u64| {
+        let mut value = ubume_json::to_value(&request("gpt-oss-20b")).unwrap();
+        let model = &mut value["localConfig"]["models"]["gpt-oss-20b"];
+        model["supportsReasoningEffort"] = json!(true);
+        model["maxOutputTokens"] = json!(limit);
+        if let Some(level) = level {
+            value["runtime"]["reasoningLevel"] = json!(level);
+        }
+        let request: ProviderChatRequest = serde_json::from_value(value).unwrap();
+        let config = resolve_harness_config(&request, &no_env()).unwrap();
+        (config, request)
+    };
+    let (config, request) = with(Some("medium"), 4096);
+    for saved in [None, Some("low"), Some("medium"), Some("high")] {
+        // The level is set by hand, since Default has no name a setting could hold.
+        let mut other = config.clone();
+        other.reasoning_effort = saved.map(str::to_string);
+        let saved_print = route_fingerprint(&other, &request);
+        assert!(session_fits(&saved_print, &config, &request), "{saved:?}");
+    }
+    let (other, changed) = with(Some("medium"), 2048);
+    assert!(!session_fits(
+        &route_fingerprint(&other, &changed),
+        &config,
+        &request
+    ));
+}
+
+#[test]
+fn a_context_length_set_for_the_model_is_the_window() {
+    let adaptive = json!({ "types": { "adaptive": { "supported": true } } });
+    let mut request = claude_request(None, adaptive);
+    request.local_config = Tri::Value(
+        serde_json::from_value(json!({
+            "models": { "claude-test": { "contextLength": 64_000 } },
+        }))
+        .unwrap(),
+    );
+    let config = resolve_harness_config(&request, &no_env()).unwrap();
+    assert_eq!(config.context_window, 64_000);
 }

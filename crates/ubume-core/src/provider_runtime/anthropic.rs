@@ -16,7 +16,7 @@ pub use super::claude_code_discovery::parse_claude_auth_status;
 pub use super::claude_stream::{ClaudeToolParser, StreamJsonDelta, try_parse_stream_json_delta};
 
 use super::anthropic_discovery::{
-    anthropic_api_base, anthropic_output_limit, fetch_anthropic_models,
+    anthropic_adaptive_thinking, anthropic_api_base, anthropic_output_limit, fetch_anthropic_models,
 };
 use super::claude_code_discovery::{
     ClaudeCodeCapabilityDiscovery, ClaudeCodeModelSource, DiscoverClaudeCodeOptions,
@@ -55,7 +55,7 @@ use crate::host::Host;
 use crate::http::{HttpClient, Request, SystemHttp};
 use crate::latch::Latch;
 use crate::models::model_catalog::{ModelCatalog, ModelStamp};
-use crate::models::reasoning_control::{reasoning_for_model, reconcile_reasoning};
+use crate::models::reasoning_control::{KnownReasoning, reconcile_reasoning};
 use crate::process::command_runner::{
     CommandResult, CommandSpec, CommandStatus, CommandStreamHandlers, RunningCommand, StdinHandle,
     run_command,
@@ -622,7 +622,8 @@ impl AnthropicRuntime {
         };
         let picked = map_reasoning_to_effort(request.route.reasoning.as_deref())?;
         let model = find_claude_model(&request.route.model_id, &models);
-        Some(reasoning_for_model(model, &picked)).filter(|level| !level.is_empty())
+        Some(KnownReasoning::from(model).settle(ProviderId::Anthropic, &picked))
+            .filter(|level| !level.is_empty())
     }
 
     /// `value` when it can be one argument of the Claude command line and not an option.
@@ -1481,6 +1482,17 @@ fn messages_body(request: &ProviderChatRequest) -> Value {
         .map(|picked| reconcile_reasoning(control, &picked))
         .filter(|effort| !effort.is_empty());
     if let Some(effort) = effort {
+        // On some models thinking is off without this field, and the level would do less
+        // than it says.
+        if request
+            .model_descriptor
+            .as_ref()
+            .is_some_and(anthropic_adaptive_thinking)
+        {
+            let mut thinking = Object::new();
+            thinking.insert("type".into(), "adaptive".into());
+            body.insert("thinking".into(), Value::Object(thinking));
+        }
         let mut output = Object::new();
         output.insert("effort".into(), Value::String(effort));
         body.insert("output_config".into(), Value::Object(output));
@@ -1949,7 +1961,13 @@ impl ClaudeRun {
                 }
                 return Ok(());
             }
-            let effort = map_reasoning_to_effort(request.route.reasoning.as_deref());
+            // The level on the command line, which can be lower than the one picked.
+            let effort = end
+                .args
+                .iter()
+                .position(|arg| arg == "--effort")
+                .and_then(|at| end.args.get(at + 1))
+                .cloned();
             let rejected = effort
                 .as_ref()
                 .filter(|_| is_invalid_effort_error(result))

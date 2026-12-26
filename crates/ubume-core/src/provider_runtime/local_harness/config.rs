@@ -12,7 +12,7 @@ use ubume_text::js;
 
 use crate::config::runtime_types::ResolvedSandboxMode;
 use crate::env::Env;
-use crate::models::reasoning_control::reasoning_for_model;
+use crate::models::reasoning_control::KnownReasoning;
 use crate::provider_launcher::types::{
     LocalBackendId, ProviderInteractionMode, ProviderModelWorkspaceOverride,
     ProviderWorkspaceOverride,
@@ -52,6 +52,7 @@ pub const MAX_DEFAULT_MAX_OUTPUT_TOKENS: u64 = 32_768;
 const LOCAL_LEVELS: [&str; 3] = ["low", "medium", "high"];
 
 /// The most of a Claude model's context window the agent fills before it summarizes.
+const DEFAULT_CONTEXT_WINDOW: u64 = 32_768;
 const MAX_ANTHROPIC_CONTEXT_WINDOW: u64 = 200_000;
 
 /// Whether `name` can be sent as a reasoning level: a short name of lower-case letters,
@@ -72,6 +73,8 @@ crate::string_enum! {
         Budget = "budget",
         /// A model that does not think.
         Unsupported = "unsupported",
+        /// Adaptive thinking that cannot be switched off.
+        AlwaysOn = "always",
     }
 }
 
@@ -153,7 +156,8 @@ pub fn resolve_harness_reasoning_effort(
             .reasoning
             .as_deref()
             .filter(|level| !level.is_empty())?;
-        let level = reasoning_for_model(request.model_descriptor.as_ref(), picked);
+        let level = KnownReasoning::from(request.model_descriptor.as_ref())
+            .settle(ProviderId::Anthropic, picked);
         return Some(level).filter(|level| is_level_name(level));
     }
     let opted_in = model_config(local_config(request), model)
@@ -251,6 +255,20 @@ fn route_local_backend(request: &ProviderChatRequest) -> &'static str {
         .map_or("lm-studio", LocalBackendId::id)
 }
 
+/// The window and output limit the person or a local server set for a model, where they did.
+fn set_limits(request: &ProviderChatRequest, model: &str) -> (Option<u64>, Option<u64>) {
+    let resolved = request.resolved_local_agent_config.as_ref();
+    let settings = model_config(local_config(request), model);
+    (
+        resolved
+            .map(|resolved| resolved.context_window)
+            .or_else(|| settings.and_then(|config| config.context_length)),
+        resolved
+            .map(|resolved| resolved.max_tokens)
+            .or_else(|| settings.and_then(|config| config.max_output_tokens)),
+    )
+}
+
 /// Hashes the execution settings and policy (never the credential) that decide whether saved
 /// harness state can be resumed.
 pub fn route_fingerprint(config: &HarnessConfig, request: &ProviderChatRequest) -> String {
@@ -267,18 +285,24 @@ pub fn route_fingerprint(config: &HarnessConfig, request: &ProviderChatRequest) 
     put("baseUrl", Value::from(sanitized_endpoint(&config.base_url)));
     put("localBackend", Value::from(route_local_backend(request)));
     put("model", Value::from(config.model.as_str()));
-    put("contextWindow", Value::from(config.context_window));
-    put("maxTokens", Value::from(config.max_tokens));
+    // A Claude model's limits and level follow what the API reports and what was picked, and a
+    // saved chat fits all of them: these three are hashed as before there was either.
+    let (context_window, max_tokens, level) = if is_claude(request) {
+        let (window, limit) = set_limits(request, &config.model);
+        let limit = limit.unwrap_or_else(|| {
+            resolve_default_max_output_tokens(window.map(|window| window as f64))
+        });
+        (window.unwrap_or(DEFAULT_CONTEXT_WINDOW), limit, None)
+    } else {
+        let level = config.reasoning_effort.as_deref();
+        (config.context_window, config.max_tokens, level)
+    };
+    put("contextWindow", Value::from(context_window));
+    put("maxTokens", Value::from(max_tokens));
     put("supportsVision", Value::from(config.supports_vision));
     put("streaming", Value::from(config.streaming));
     put("tools", Value::from(config.tools));
-    put(
-        "reasoningEffort",
-        config
-            .reasoning_effort
-            .as_deref()
-            .map_or(Value::Null, Value::from),
-    );
+    put("reasoningEffort", level.map_or(Value::Null, Value::from));
     put(
         "sandbox",
         Value::from(resolve_harness_sandbox_mode(request).id()),
@@ -296,6 +320,33 @@ pub fn route_fingerprint(config: &HarnessConfig, request: &ProviderChatRequest) 
         ),
     );
     hash_json(&Value::Object(object))
+}
+
+/// Whether a session saved under `saved` can go on with these settings. The level is left
+/// aside: chats saved before Default existed hold one, and picking another must not throw the
+/// history away.
+pub fn session_fits(saved: &str, config: &HarnessConfig, request: &ProviderChatRequest) -> bool {
+    if saved == route_fingerprint(config, request) {
+        return true;
+    }
+    let mut other = config.clone();
+    std::iter::once(None)
+        .chain(LOCAL_LEVELS.into_iter().map(Some))
+        .any(|level| {
+            other.reasoning_effort = level.map(str::to_string);
+            saved == route_fingerprint(&other, request)
+        })
+}
+
+/// What the runtime is started with and cannot change while it runs, beyond the fingerprint.
+pub fn process_settings(config: &HarnessConfig) -> String {
+    format!(
+        "{}:{}:{}:{}",
+        config.reasoning_effort.as_deref().unwrap_or_default(),
+        config.thinking.id(),
+        config.context_window,
+        config.max_tokens
+    )
 }
 
 /// The salt of this process's credential fingerprints, drawn once per process.
@@ -415,18 +466,14 @@ pub fn resolve_harness_config(
         .model_descriptor
         .as_ref()
         .filter(|_| is_claude(request));
-    let window = resolved
-        .map(|resolved| resolved.context_window)
-        .or_else(|| model_settings.and_then(|config| config.context_length))
-        .or_else(|| {
-            claude?
-                .context_window
-                .value()
-                .map(|window| (*window).min(MAX_ANTHROPIC_CONTEXT_WINDOW))
-        });
-    let max_tokens = resolved
-        .map(|resolved| resolved.max_tokens)
-        .or_else(|| model_settings.and_then(|config| config.max_output_tokens))
+    let (set_window, set_limit) = set_limits(request, &model);
+    let window = set_window.or_else(|| {
+        claude?
+            .context_window
+            .value()
+            .map(|window| (*window).min(MAX_ANTHROPIC_CONTEXT_WINDOW))
+    });
+    let max_tokens = set_limit
         .or_else(|| {
             anthropic_output_limit(claude?).map(|limit| limit.min(MAX_DEFAULT_MAX_OUTPUT_TOKENS))
         })
@@ -443,7 +490,7 @@ pub fn resolve_harness_config(
         reasoning_effort: resolve_harness_reasoning_effort(request, &model),
         thinking: claude.map_or(HarnessThinking::Adaptive, anthropic_thinking),
         model,
-        context_window: window.unwrap_or(32_768),
+        context_window: window.unwrap_or(DEFAULT_CONTEXT_WINDOW),
         max_tokens,
         supports_vision,
         streaming,
@@ -499,9 +546,12 @@ pub fn build_harness_env(
     for (name, value) in pairs {
         env.set(name, &value);
     }
+    // The Messages API agent checks saved thinking by how the model thinks, at Default too.
+    if config.protocol.is_some() {
+        env.set("UBUME_DSH_THINKING", config.thinking.id());
+    }
     if let Some(effort) = &config.reasoning_effort {
         env.set("UBUME_DSH_REASONING_EFFORT", effort);
-        env.set("UBUME_DSH_THINKING", config.thinking.id());
     }
     env
 }

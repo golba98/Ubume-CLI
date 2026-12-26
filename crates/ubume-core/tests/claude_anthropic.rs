@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use ubume_core::models::reasoning_control::{reasoning_for_model, reconcile_reasoning};
+use ubume_core::models::reasoning_control::KnownReasoning;
 use ubume_core::provider_runtime::claude_code_discovery::find_claude_model;
 use ubume_core::usage::normalize::build_usage_scope_key;
 
@@ -351,18 +351,33 @@ fn settled_level(request: &ProviderChatRequest, listed: &[ProviderModel]) -> Str
         None => listed,
     };
     let picked = request.route.reasoning.as_deref().unwrap_or_default();
-    reasoning_for_model(find_claude_model(&request.route.model_id, models), picked)
+    KnownReasoning::from(find_claude_model(&request.route.model_id, models))
+        .settle(ProviderId::Anthropic, picked)
 }
 
-/// What the direct API is now sent for this request's level, when it sends one at all.
-fn lowered_effort(request: &ProviderChatRequest) -> Option<String> {
-    let control = request
-        .model_descriptor
-        .as_ref()?
-        .reasoning_control
-        .as_ref();
-    let picked = map_reasoning_to_effort(request.route.reasoning.as_deref())?;
-    Some(reconcile_reasoning(control, &picked)).filter(|effort| !effort.is_empty())
+/// The API cases whose model does not offer the level they name (`xhigh`, or `high` with spaces
+/// around it): the reference sends no effort for them, and `high` is sent now.
+const SENT_HIGH: [&str; 13] = [
+    "random 3",
+    "random 9",
+    "random 12",
+    "random 51",
+    "random 63",
+    "random 80",
+    "random 88",
+    "random 91",
+    "random 102",
+    "random 106",
+    "random 107",
+    "random 117",
+    "random 119",
+];
+
+/// The command lines without the level: its flag, its value and the variable that repeats it.
+fn without_effort(args: &mut Vec<Value>) {
+    if let Some(at) = args.iter().position(|arg| arg == "--effort") {
+        args.drain(at..(at + 2).min(args.len()));
+    }
 }
 
 /// `body` with `output_config.effort` where the request writes it, after the token limit.
@@ -503,7 +518,7 @@ fn validation_and_its_consequences_match_the_reference() {
                     .id()
             })
             .collect();
-            let got = json!({
+            let mut got = json!({
                 "overrides": overrides,
                 "streaming": args(runtime.build_claude_code_args(&request)),
                 "plain": args(runtime.build_claude_code_plain_text_args(&request)),
@@ -512,20 +527,35 @@ fn validation_and_its_consequences_match_the_reference() {
                 "permission": { "mode": permission.mode.id(), "requested": permission.requested.id() },
                 "backends": backends,
             });
-            // Where the reference refuses, the command line is the one built for the level
-            // the model does take.
+            // Where the reference refuses it holds no command line. Ours is held against the
+            // one with no level picked, which other cases hold against the reference.
             let mut want = described.clone();
-            let mut settled = request.clone();
-            settled.route.reasoning = Some(settled_level(&request, &runtime.active_models()));
+            let level = settled_level(&request, &runtime.active_models());
+            let mut unpicked = request.clone();
+            unpicked.route.reasoning = None;
             for (key, built) in [
-                ("streaming", args(runtime.build_claude_code_args(&settled))),
+                ("streaming", args(runtime.build_claude_code_args(&unpicked))),
                 (
                     "plain",
-                    args(runtime.build_claude_code_plain_text_args(&settled)),
+                    args(runtime.build_claude_code_plain_text_args(&unpicked)),
                 ),
             ] {
-                if is_effort_refusal(&want[key]["error"]) {
-                    want[key] = sandbox.mask(&built);
+                if !is_effort_refusal(&want[key]["error"]) {
+                    continue;
+                }
+                want[key] = sandbox.mask(&built);
+                if let Some(line) = got[key]["args"].as_array_mut() {
+                    let named = line
+                        .iter()
+                        .position(|arg| arg == "--effort")
+                        .and_then(|at| line.get(at + 1))
+                        .and_then(Value::as_str);
+                    assert_eq!(
+                        named,
+                        Some(level.as_str()).filter(|level| !level.is_empty()),
+                        "{name}: {overrides}"
+                    );
+                    without_effort(line);
                 }
             }
             report.check(
@@ -550,61 +580,86 @@ fn claude_code_runs_match_the_reference() {
         let sandbox = Sandbox::new();
         // The reference's runs finish within a millisecond, so their elapsed times read zero;
         // a clock that stands still keeps that true however slowly this machine starts threads.
-        let mut options = AnthropicRuntimeOptions::new(sandbox.host(Some(&scenario["env"])));
-        options.clock = Some(Arc::new(ManualClock::new(now)));
-        options.execution_clock = Some(Arc::new(ManualTimers::new()));
-        options.discovery_paths = ClaudeDiscoveryPaths {
-            metadata_paths: None,
-            managed_settings_path: Some(format!("{}/managed/managed-settings.json", sandbox.root)),
+        let options = || {
+            let mut options = AnthropicRuntimeOptions::new(sandbox.host(Some(&scenario["env"])));
+            options.clock = Some(Arc::new(ManualClock::new(now)));
+            options.execution_clock = Some(Arc::new(ManualTimers::new()));
+            options.discovery_paths = ClaudeDiscoveryPaths {
+                metadata_paths: None,
+                managed_settings_path: Some(format!(
+                    "{}/managed/managed-settings.json",
+                    sandbox.root
+                )),
+            };
+            options
         };
-        let runtime = AnthropicRuntime::new(options);
+        let runtime = AnthropicRuntime::new(options());
         runtime.reset_for_tests(models(&scenario["models"]));
         let request = request(&sandbox, &scenario["overrides"]);
         let level = settled_level(&request, &runtime.active_models());
         // The reference also records the request's route afterwards, to show a rejected
         // effort is not lowered in place; here the run owns its request, so the caller's
         // route cannot change and there is nothing to compare.
-        let specs = Arc::new(Mutex::new(Vec::new()));
-        let recorder = Arc::new(Recorder::default());
         let executable = match &scenario["executable"] {
             Value::Null if scenario.as_object().unwrap().contains_key("executable") => None,
             Value::String(path) => Some(path.clone()),
             _ => Some("claude".to_string()),
         };
-        runtime.run_claude_code_with_runner(
-            request,
-            Arc::clone(&recorder) as SharedRunHandlers,
-            Some(scripted_launcher(
-                scenario["attempts"].as_array().unwrap().clone(),
-                Arc::clone(&specs),
-            )),
-            executable,
-        );
-        let events = Value::Array(recorder.finished());
-        let specs = Value::Array(specs.lock().unwrap().clone());
+        let run = |runtime: &AnthropicRuntime, request: ProviderChatRequest| {
+            let specs = Arc::new(Mutex::new(Vec::new()));
+            let recorder = Arc::new(Recorder::default());
+            runtime.run_claude_code_with_runner(
+                request,
+                Arc::clone(&recorder) as SharedRunHandlers,
+                Some(scripted_launcher(
+                    scenario["attempts"].as_array().unwrap().clone(),
+                    Arc::clone(&specs),
+                )),
+                executable.clone(),
+            );
+            let events = Value::Array(recorder.finished());
+            let specs = specs.lock().unwrap().clone();
+            (specs, events)
+        };
+        let mut unpicked = request.clone();
+        unpicked.route.reasoning = None;
+        let (mut specs, events) = run(&runtime, request);
         if is_effort_refusal(&case["events"][0][1]) {
-            // The reference starts nothing, so it recorded no command to compare with: the run
-            // goes ahead and every attempt names the level the model takes, or none.
-            let attempts = specs.as_array().unwrap();
+            // The reference starts nothing, so it recorded no command. Ours are held against
+            // the run of the same scenario with no level picked, which goes the way other
+            // cases hold against the reference: the number of attempts, the arguments, the
+            // prompt and what goes to standard input are the same, `--effort` aside.
+            let other = AnthropicRuntime::new(options());
+            other.reset_for_tests(models(&scenario["models"]));
+            let (mut baseline, _) = run(&other, unpicked);
             let want = Some(level.as_str()).filter(|level| !level.is_empty());
-            let named = attempts.iter().all(|spec| {
+            let named = specs.iter().all(|spec| {
                 let args: Vec<String> = serde_json::from_value(spec["args"].clone()).unwrap();
                 spec["effortEnv"].as_str() == want && value_after(&args, "--effort") == want
             });
+            for spec in specs.iter_mut().chain(&mut baseline) {
+                without_effort(spec["args"].as_array_mut().unwrap());
+                spec["effortEnv"] = Value::Null;
+            }
             let refused = events
                 .as_array()
                 .unwrap()
                 .iter()
                 .any(|event| is_effort_refusal(&event[1]));
             report.check(
-                || format!("{name}: runs without a level"),
-                (attempts.is_empty(), named, refused),
+                || format!("{name}: level"),
+                (specs.is_empty(), named, refused),
                 (false, true, false),
+            );
+            report.check(
+                || format!("{name}: specs but for the level"),
+                text(&sandbox.mask(&Value::Array(specs))),
+                text(&sandbox.mask(&Value::Array(baseline))),
             );
         } else {
             report.check(
                 || format!("{name}: specs"),
-                text(&sandbox.mask(&specs)),
+                text(&sandbox.mask(&Value::Array(specs))),
                 text(&case["specs"]),
             );
             report.check(
@@ -697,7 +752,6 @@ fn api_runs_match_the_reference() {
             },
             request.provider_config.as_ref(),
         );
-        let effort = lowered_effort(&request);
         let recorder = Arc::new(Recorder::default());
         runtime.run(request, Arc::clone(&recorder) as SharedRunHandlers);
         let events = recorder.finished();
@@ -725,10 +779,9 @@ fn api_runs_match_the_reference() {
             if request["body"]["max_tokens"] == 1024 {
                 request["body"]["max_tokens"] = 8192.into();
             }
-            if let Some(effort) = &effort
-                && request["body"].get("output_config").is_none()
-            {
-                request["body"] = with_effort(&request["body"], effort);
+            if SENT_HIGH.contains(&name.as_str()) {
+                assert_eq!(request["body"].get("output_config"), None, "{name}");
+                request["body"] = with_effort(&request["body"], "high");
             }
         }
         report.check(
@@ -2403,7 +2456,8 @@ fn an_explicit_max_survives_an_inherited_effort_and_the_compatibility_retry() {
 fn a_level_the_model_does_not_offer_is_left_out_of_the_run() {
     let sandbox = Sandbox::new();
     let runtime = sandbox.runtime(sandbox.host(None), 0.0);
-    let mut descriptor = serde_json::to_value(&verified()[0]).unwrap();
+    // The model of the request's route, so that the description is found.
+    let mut descriptor = serde_json::to_value(&verified()[2]).unwrap();
     descriptor["supportedReasoningLevels"] = json!([]);
     descriptor["reasoningControl"] = json!({ "kind": "unsupported" });
     let request = request(&sandbox, &json!({ "modelDescriptor": descriptor }));
@@ -2726,9 +2780,10 @@ fn validation_stores_what_later_runs_use_and_auth_alone_verifies_no_effort() {
         &sandbox,
         &json!({ "route": claude_route("claude-sonnet-4-20250514", Some("medium")), "prompt": "Hello" }),
     );
-    // Signing in alone verifies no level, so none is named.
+    // Signing in alone describes no model, and Claude Code judges a level itself: the pick goes
+    // as it is. The reference sends none.
     let args = runtime.build_claude_code_args(&request).unwrap();
-    assert!(!args.iter().any(|arg| arg == "--effort"), "{args:?}");
+    assert_eq!(value_after(&args, "--effort"), Some("medium"), "{args:?}");
     let mut plain = request.clone();
     plain.route.reasoning = None;
     let args = runtime.build_claude_code_args(&plain).unwrap();
@@ -3082,4 +3137,104 @@ fn an_answer_lost_to_the_output_limit_is_named_as_such() {
         outcome[1].as_str().unwrap().contains("output limit"),
         "{outcome}"
     );
+}
+
+/// A descriptor of `verified()` offering only `levels`, with the API's word on thinking.
+fn offering(levels: &[&str], adaptive: Option<bool>) -> ProviderModel {
+    let mut descriptor = verified().remove(0);
+    let options: Vec<Value> = levels
+        .iter()
+        .map(|level| json!({ "id": level, "label": level, "description": null }))
+        .collect();
+    descriptor.supported_reasoning_levels =
+        Some(serde_json::from_value(Value::Array(options.clone())).unwrap());
+    descriptor.reasoning_control = Some(
+        serde_json::from_value(json!({
+            "kind": "levels", "default": "", "transport": "parameter", "levels": options,
+        }))
+        .unwrap(),
+    );
+    if let Some(adaptive) = adaptive {
+        descriptor.raw = ubume_json::Tri::Value(ubume_json::json!({
+            "capabilities": { "thinking": { "types": { "adaptive": { "supported": adaptive } } } },
+        }));
+    }
+    descriptor
+}
+
+fn chat_body(level: Option<&str>, descriptor: ProviderModel) -> Value {
+    let reply = json!({ "content": [{ "type": "text", "text": "ok" }] });
+    let server = LoopbackServer::start(move |_| LoopbackResponse::json(200, &reply));
+    let sandbox = Sandbox::new();
+    let runtime = sandbox.runtime(sandbox.host(None), 0.0);
+    let mut request = api_request(&sandbox, server.url(), None);
+    request.model_descriptor = Some(descriptor);
+    request.route.reasoning = level.map(str::to_string);
+    let recorder = Arc::new(Recorder::default());
+    runtime.run(request, Arc::clone(&recorder) as SharedRunHandlers);
+    recorder.finished();
+    serde_json::from_slice(&server.requests()[0].body).unwrap()
+}
+
+#[test]
+fn a_chat_level_switches_adaptive_thinking_on_where_the_model_has_it() {
+    let sent = chat_body(Some("low"), offering(&["low"], Some(true)));
+    assert_eq!(sent["thinking"], json!({ "type": "adaptive" }));
+    assert_eq!(sent["output_config"], json!({ "effort": "low" }));
+    // Not at Default, and not on a model the API does not call adaptive.
+    for (level, adaptive) in [
+        (None, Some(true)),
+        (Some("low"), Some(false)),
+        (Some("low"), None),
+    ] {
+        let sent = chat_body(level, offering(&["low"], adaptive));
+        assert_eq!(sent.get("thinking"), None, "{level:?} {adaptive:?}");
+    }
+}
+
+#[test]
+fn a_claude_code_run_is_told_the_lowered_level() {
+    let sandbox = Sandbox::new();
+    let runtime = sandbox.runtime(sandbox.host(None), 0.0);
+    let request = sonnet_max_request(&sandbox, &offering(&["low", "high"], None));
+    let specs = Arc::new(Mutex::new(Vec::new()));
+    run_claude(
+        &runtime,
+        request,
+        mock_launcher(&specs, |_| json!({ "stdout": "" })),
+    );
+    let specs = specs.lock().unwrap();
+    assert!(!specs.is_empty());
+    for spec in specs.iter() {
+        assert_eq!(value_after(&spec.args, "--effort"), Some("high"));
+        let env = spec.env.as_ref();
+        assert_eq!(
+            env.and_then(|env| env.get("CLAUDE_CODE_EFFORT_LEVEL")),
+            Some("high")
+        );
+    }
+}
+
+#[test]
+fn a_refused_level_is_the_one_that_was_sent() {
+    let sandbox = Sandbox::new();
+    let runtime = sandbox.runtime(sandbox.host(None), 0.0);
+    let descriptor = offering(&["low", "high"], None);
+    runtime.reset_for_tests(Some(vec![descriptor.clone()]));
+    let request = sonnet_max_request(&sandbox, &descriptor);
+    let events = run_claude(
+        &runtime,
+        request,
+        mock_launcher(&Arc::new(Mutex::new(Vec::new())), |_| {
+            json!({
+                "status": "failed",
+                "exitCode": 2,
+                "stderr": "Invalid effort high",
+                "userMessage": "Invalid effort high",
+            })
+        }),
+    );
+    let error = outcome(&events)[1].as_str().unwrap().to_string();
+    assert!(error.contains("rejected effort \"high\""), "{error}");
+    assert_eq!(effort_levels(&runtime.discover_models().models[0]), ["low"]);
 }
