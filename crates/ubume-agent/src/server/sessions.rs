@@ -146,6 +146,7 @@ impl Sessions {
         let capabilities = params.get("capabilities").and_then(Value::as_array);
         launch.tool_details =
             capabilities.is_some_and(|names| names.iter().any(|name| name == "tool-details"));
+        self.link.set_tool_details(launch.tool_details);
         json!({ "serverInfo": { "name": "ubume-local-harness-runtime", "version": "1" } })
     }
 

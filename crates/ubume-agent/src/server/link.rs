@@ -2,6 +2,7 @@
 //! asked. Reference: `ubume-local-harness-bridge.js` (`wireHarnessEvents`).
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 
 use ubume_core::CancelToken;
@@ -13,7 +14,7 @@ use ubume_json::{Object, Value, json};
 
 use super::projection::{policy_arguments, project};
 use crate::agent::{Decision, Front};
-use crate::event::Event;
+use crate::event::{Event, SurfaceOp};
 use crate::runtime::child::StopReason;
 use crate::sandbox::{ApprovalOutcome, Approver};
 use crate::tools::browser::AskBrowser;
@@ -24,6 +25,8 @@ pub struct Link {
     transport: Arc<dyn HarnessTransport>,
     /// The session of Ubume's that each session belongs to.
     owners: Mutex<HashMap<String, String>>,
+    /// Whether Ubume asked for what tool rows show, and so draws every result it is told.
+    tool_details: AtomicBool,
 }
 
 impl Link {
@@ -31,7 +34,12 @@ impl Link {
         Link {
             transport,
             owners: Mutex::default(),
+            tool_details: AtomicBool::new(false),
         }
+    }
+
+    pub fn set_tool_details(&self, wanted: bool) {
+        self.tool_details.store(wanted, Ordering::Relaxed);
     }
 
     fn owners(&self) -> MutexGuard<'_, HashMap<String, String>> {
@@ -78,6 +86,14 @@ impl Link {
 
 impl Front for Link {
     fn event(&self, session: &str, event: &Event) {
+        // A result shortened for the model is not a new one, and its row has the whole. The
+        // reference sends it all the same, so only an Ubume that asks for details is spared.
+        if event.kind == "tool/result"
+            && matches!(event.surface_op, Some(SurfaceOp::Replace { .. }))
+            && self.tool_details.load(Ordering::Relaxed)
+        {
+            return;
+        }
         let Some(projected) = project(&event.kind, event.seq, &event.data) else {
             return;
         };

@@ -575,8 +575,6 @@ impl Manager {
         }
         let slot = Arc::default();
         let mut blueprint = runtime.child_blueprint(route);
-        let details = parent.tools().logs_details();
-        blueprint.tools = blueprint.tools.with_details(details);
         blueprint
             .companions
             .push(Arc::new(Watch(Arc::clone(&slot))));

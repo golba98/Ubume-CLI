@@ -104,6 +104,18 @@ impl Served {
         capabilities: &[&str],
         answers: Answers,
     ) -> Served {
+        Served::start_window(env, vision, "131072", script, capabilities, answers)
+    }
+
+    /// The same with a model whose context holds `window` tokens.
+    fn start_window(
+        env: IsolatedEnv,
+        vision: &str,
+        window: &str,
+        script: Script,
+        capabilities: &[&str],
+        answers: Answers,
+    ) -> Served {
         let slow = Arc::new(AtomicBool::new(false));
         let model = model(script, Arc::clone(&slow));
         let mut child = Command::new(env!("CARGO_BIN_EXE_ubume-agent"))
@@ -115,7 +127,7 @@ impl Served {
                 ("UBUME_DSH_PROTOCOL", "openai-completions"),
                 ("UBUME_DSH_API_KEY", "test-key"),
                 ("UBUME_DSH_MODEL", "fixture"),
-                ("UBUME_DSH_CONTEXT_WINDOW", "131072"),
+                ("UBUME_DSH_CONTEXT_WINDOW", window),
                 ("UBUME_DSH_MAX_TOKENS", "4096"),
                 ("UBUME_DSH_STREAMING", "1"),
                 ("UBUME_DSH_TOOLS", "1"),
@@ -557,7 +569,13 @@ fn an_ubume_that_does_not_ask_for_details_gets_and_keeps_none() {
 
 #[test]
 fn the_calls_of_a_subagent_have_details_too() {
-    let script: Script = Box::new(|body| {
+    for background in [true, false] {
+        subagent_call_has_details(background);
+    }
+}
+
+fn subagent_call_has_details(background: bool) {
+    let script: Script = Box::new(move |body| {
         let made = body.contains("\"role\":\"tool\"");
         // Only a child is told that it is one.
         let child = body.contains("You are a delegated subagent");
@@ -567,7 +585,11 @@ fn the_calls_of_a_subagent_have_details_too() {
             (false, false) => Some((
                 "parent-call".into(),
                 "subagent",
-                json!({ "description": "Look around", "prompt": "the child task" }),
+                json!({
+                    "description": "Look around",
+                    "prompt": "the child task",
+                    "run_in_background": background,
+                }),
             )),
         }
     });
@@ -588,6 +610,38 @@ fn the_calls_of_a_subagent_have_details_too() {
     let child = served.until(call("child-call"));
     assert_eq!(
         child["params"]["event"]["data"]["details"],
-        json!({ "kind": "list", "target": "*.none" })
+        json!({ "kind": "list", "target": "*.none" }),
+        "in the background: {background}"
     );
+}
+
+/// A result that is shortened for the model later is sent again, which Ubume would draw as a
+/// call of its own: the reference does send it, so only an Ubume that asks for details is spared.
+#[test]
+fn a_result_shortened_for_the_model_is_not_sent_to_ubume_again() {
+    for (capabilities, sent) in [(&["tool-details"][..], 2), (&[][..], 4)] {
+        let env = IsolatedEnv::new();
+        let long = format!("{}\n", "x".repeat(99)).repeat(400);
+        std::fs::write(env.project().join("long.txt"), long).unwrap();
+        let read = ("read", json!({ "file_path": "long.txt" }));
+        let allow: Answers = |_| json!({ "kind": "allow" });
+        let script = in_turn(vec![read.clone(), read]);
+        let mut served = Served::start_window(env, "0", "24000", script, capabilities, allow);
+        let mut results = 0;
+        loop {
+            let message = served.until(|message| message["method"] == "session.event");
+            match message["params"]["event"]["type"].as_str() {
+                Some("tool/result") => results += 1,
+                Some("turn/end") => break,
+                _ => {}
+            }
+        }
+        let requests = served.model.requests();
+        let last = requests.last().unwrap().body_text();
+        assert!(
+            last.contains("tool result middle pruned"),
+            "nothing was shortened"
+        );
+        assert_eq!(results, sent, "{capabilities:?}");
+    }
 }
