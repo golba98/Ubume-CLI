@@ -1,6 +1,8 @@
 //! A run whose provider names the file it edited but not the lines: the row gets them from the
 //! run's checkpoint before the finished turn is written.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -9,9 +11,9 @@ use ubume_cli::app::run::prompt_run_prep::PromptRunLifecycle;
 use ubume_cli::app::run::provider_run_session::{
     ProviderRunPlan, ProviderSessions, handle_event, start_provider_run_session,
 };
-use ubume_cli::app::run::use_run_lifecycle::cancel_active_run;
+use ubume_cli::app::run::use_run_lifecycle::{cancel_active_run, handle_cancel, handle_quit};
 use ubume_cli::app::state::app_state::{ActiveRunTiming, RunCapture};
-use ubume_cli::runtime::event_loop::Poster;
+use ubume_cli::runtime::event_loop::{Cx, Poster};
 use ubume_core::cancel::CancelToken;
 use ubume_core::config::runtime_config::{default_runtime_config, resolve_runtime_config};
 use ubume_core::config::settings::Mode;
@@ -25,7 +27,9 @@ use ubume_core::session::app_session::SessionAction;
 use ubume_core::session::chat_lifecycle::{RunEventParams, create_run_event};
 use ubume_core::session::prompt_run_timing::create_prompt_run_timing;
 use ubume_core::session::tool_details::{ToolChange, ToolDetails, ToolKind};
-use ubume_core::session::types::{RunToolActivity, TimelineEvent, ToolStatus, UserPromptEvent};
+use ubume_core::session::types::{
+    RunEvent, RunStatus, RunToolActivity, TimelineEvent, ToolStatus, UserPromptEvent,
+};
 use ubume_core::workspace::conversation_store::ConversationRoute;
 use ubume_testkit::IsolatedEnv;
 
@@ -35,29 +39,50 @@ use app_support::{app_at, host, run_app, start_time, write};
 const RUN_ID: i64 = 7001;
 const TURN_ID: i64 = 7002;
 
-/// What follows the reported edit.
-#[derive(Clone, Copy, PartialEq)]
-enum End {
-    Answer,
-    Failure,
-    /// Cancelled before the comparison can report.
-    Cancel,
-    /// A second report of the edit once it is compared, then the answer.
-    LaterReport,
+/// What a provider does with its turn: edit files and report it.
+type Script = Box<dyn Fn(&Turn) + Send + Sync>;
+
+/// What a script works with.
+struct Turn<'a> {
+    project: &'a str,
+    handlers: &'a SharedRunHandlers,
+    /// Queues work behind everything reported so far, ahead of any thread's result.
+    later: &'a Poster<App>,
 }
 
-/// A provider that edits one file and names it without the lines, only while the edit runs.
+impl Turn<'_> {
+    fn write(&self, name: &str, text: &str) {
+        write(&format!("{}/{name}", self.project), text);
+    }
+
+    fn report(&self, id: &str, status: ToolStatus, changes: Vec<ToolChange>) {
+        self.handlers.event(report(id, status, changes));
+    }
+
+    fn answer(&self) {
+        self.handlers
+            .event(ProviderEvent::Response("Done.".to_string()));
+    }
+
+    /// Changes one line of `a.txt`, naming the file only while the edit runs.
+    fn edit(&self) {
+        self.report("edit-1", ToolStatus::Running, said("a.txt"));
+        self.write("a.txt", "one\nTWO\n");
+        self.report("edit-1", ToolStatus::Completed, Vec::new());
+    }
+}
+
 struct Editor {
-    file: String,
-    end: End,
+    project: String,
+    script: Script,
     later: Poster<App>,
 }
 
-fn report(status: ToolStatus, changes: Vec<ToolChange>) -> ProviderEvent {
+fn report(id: &str, status: ToolStatus, changes: Vec<ToolChange>) -> ProviderEvent {
     ProviderEvent::ToolActivity(RunToolActivity {
         authorization: None,
-        id: "edit-1".to_string(),
-        command: "Edit a.txt".to_string(),
+        id: id.to_string(),
+        command: "Edit".to_string(),
         status,
         started_at: 0.0,
         completed_at: ubume_json::Tri::Absent,
@@ -72,8 +97,8 @@ fn report(status: ToolStatus, changes: Vec<ToolChange>) -> ProviderEvent {
     })
 }
 
-fn said() -> Vec<ToolChange> {
-    vec![ToolChange::unknown("a.txt", ToolKind::Edit)]
+fn said(path: &str) -> Vec<ToolChange> {
+    vec![ToolChange::unknown(path, ToolKind::Edit)]
 }
 
 fn route() -> ProviderRoute {
@@ -114,45 +139,37 @@ impl BackendProvider for Editor {
         _options: BackendRunOptions,
         handlers: SharedRunHandlers,
     ) -> Option<CancelToken> {
-        handlers.event(report(ToolStatus::Running, said()));
-        write(&self.file, "one\nTWO\n");
-        handlers.event(report(ToolStatus::Completed, Vec::new()));
-        match self.end {
-            End::Answer => handlers.event(ProviderEvent::Response("Done.".to_string())),
-            End::Failure => handlers.event(ProviderEvent::Error {
-                message: "It broke.".to_string(),
-                raw_output: None,
-                failure: None,
-            }),
-            // Queued before the comparison's own result can be.
-            End::Cancel => self.later.post(|app, cx| {
-                cancel_active_run(app, cx, true);
-            }),
-            // A timer fires only once no thread is comparing.
-            End::LaterReport => self.later.post(|_, cx| {
-                cx.set_timeout(Duration::from_secs(1), |app, cx| {
-                    for event in [
-                        report(ToolStatus::Completed, said()),
-                        ProviderEvent::Response("Done.".to_string()),
-                    ] {
-                        handle_event(app, cx, RUN_ID, &route(), event);
-                    }
-                });
-            }),
-        }
+        (self.script)(&Turn {
+            project: &self.project,
+            handlers: &handlers,
+            later: &self.later,
+        });
         Some(CancelToken::new())
     }
 }
 
-/// Starts a turn that ends as `end` says.
-fn start(end: End) -> (IsolatedEnv, App) {
+/// Takes a comparison in place of its thread.
+type Hold = Rc<dyn Fn(Comparison)>;
+type Comparison = Box<dyn FnOnce(&mut App, &mut Cx<App>)>;
+
+/// Runs one turn of a provider that does what `script` says.
+fn start(script: impl Fn(&Turn) + Send + Sync + 'static) -> (IsolatedEnv, App) {
+    start_holding(None, script)
+}
+
+fn start_holding(
+    hold: Option<Hold>,
+    script: impl Fn(&Turn) + Send + Sync + 'static,
+) -> (IsolatedEnv, App) {
     let sandbox = IsolatedEnv::new();
     let host = host(&sandbox);
-    let file = format!("{}/project/a.txt", sandbox.root().display());
-    write(&file, "one\ntwo\n");
+    let project = format!("{}/project", sandbox.root().display());
+    write(&format!("{project}/a.txt"), "one\ntwo\n");
+    write(&format!("{project}/b.txt"), "one\n");
     let time = start_time();
     let mut app = app_at(&host, &[], &time);
     run_app(&mut app, move |app, cx| {
+        app.hooks.plan_flow.run.hold_comparisons = hold;
         let timing = create_prompt_run_timing(&*app.services.clock);
         let runtime = resolve_runtime_config(&default_runtime_config(), Platform::current());
         let conversation = app
@@ -202,8 +219,8 @@ fn start(end: End) -> (IsolatedEnv, App) {
             ],
         });
         let provider: Arc<dyn BackendProvider> = Arc::new(Editor {
-            file,
-            end,
+            project,
+            script: Box::new(script),
             later: cx.poster(),
         });
         start_provider_run_session(
@@ -235,40 +252,159 @@ fn start(end: End) -> (IsolatedEnv, App) {
     (sandbox, app)
 }
 
-/// The edit's change as the finished turn holds it.
-fn finished_change(app: &App) -> ToolChange {
+fn finished_run(app: &App) -> RunEvent {
     assert_eq!(app.state.active_run_id, None, "the run has ended");
-    let run = app
-        .session
-        .latest()
-        .static_events
-        .iter()
-        .find_map(|event| match event {
-            TimelineEvent::Run(run) => Some(run.clone()),
-            _ => None,
-        })
-        .expect("a finished run");
-    run.tool_activities[0].details.changes[0].clone()
+    let events = &app.session.latest().static_events;
+    let run = events.iter().find_map(|event| match event {
+        TimelineEvent::Run(run) => Some((**run).clone()),
+        _ => None,
+    });
+    run.expect("a finished run")
+}
+
+/// The changes of each call as the finished turn holds them.
+fn changes(app: &App) -> Vec<Vec<ToolChange>> {
+    let calls = finished_run(app).tool_activities;
+    calls.into_iter().map(|call| call.details.changes).collect()
+}
+
+fn counts(change: &ToolChange) -> (Option<u64>, Option<u64>) {
+    (change.added, change.removed)
 }
 
 #[test]
 fn the_finished_turn_shows_the_lines_an_edit_changed() {
-    for end in [End::Answer, End::Failure] {
-        let (_sandbox, app) = start(end);
-        let change = finished_change(&app);
-        assert_eq!((change.added, change.removed), (Some(1), Some(1)));
+    for fails in [false, true] {
+        let (_sandbox, app) = start(move |turn| {
+            turn.edit();
+            if fails {
+                turn.handlers.event(ProviderEvent::Error {
+                    message: "It broke.".to_string(),
+                    raw_output: None,
+                    failure: None,
+                });
+            } else {
+                turn.answer();
+            }
+        });
+        let change = &changes(&app)[0][0];
+        assert_eq!(counts(change), (Some(1), Some(1)));
         assert_eq!(change.lines.len(), 3);
     }
 }
 
 #[test]
+fn two_edits_of_one_file_reported_together_count_its_lines_once() {
+    let (_sandbox, app) = start(|turn| {
+        turn.write("a.txt", "ONE\ntwo\n");
+        turn.write("a.txt", "ONE\nTWO\n");
+        turn.report("edit-1", ToolStatus::Completed, said("a.txt"));
+        turn.report("edit-2", ToolStatus::Completed, said("a.txt"));
+        turn.answer();
+    });
+    let calls = changes(&app);
+    assert_eq!(calls[0], said("a.txt"));
+    assert_eq!(counts(&calls[1][0]), (Some(2), Some(2)));
+}
+
+#[test]
+fn two_edits_that_said_their_lines_keep_them_when_reported_together() {
+    let told = |text: &str| {
+        let change = ToolChange::between("a.txt", Some("old"), Some(text));
+        vec![change.without_numbers()]
+    };
+    let (_sandbox, app) = start(move |turn| {
+        turn.write("a.txt", "ONE\nTWO\n");
+        turn.report("edit-1", ToolStatus::Completed, told("first"));
+        turn.report("edit-2", ToolStatus::Completed, told("second"));
+        turn.answer();
+    });
+    assert_eq!(changes(&app), [told("first"), told("second")]);
+}
+
+#[test]
 fn a_later_report_of_the_edit_keeps_the_lines_found() {
-    let (_sandbox, app) = start(End::LaterReport);
-    assert_eq!(finished_change(&app).added, Some(1));
+    let (_sandbox, app) = start(|turn| {
+        turn.edit();
+        turn.write("b.txt", "two\n");
+        // A timer fires only once no thread is comparing.
+        turn.later.post(|_, cx| {
+            cx.set_timeout(Duration::from_secs(1), |app, cx| {
+                let both = [said("a.txt"), said("b.txt")].concat();
+                for event in [
+                    report("edit-1", ToolStatus::Completed, both),
+                    ProviderEvent::Response("Done.".to_string()),
+                ] {
+                    handle_event(app, cx, RUN_ID, &route(), event);
+                }
+            });
+        });
+    });
+    let call = &changes(&app)[0];
+    assert_eq!(call.len(), 2);
+    assert_eq!(counts(&call[0]), (Some(1), Some(1)));
+    assert_eq!(call[1], said("b.txt")[0]);
+}
+
+#[test]
+fn a_second_report_with_more_files_during_the_comparison_keeps_them_all() {
+    let (_sandbox, app) = start(|turn| {
+        turn.edit();
+        let both = [said("a.txt"), said("b.txt")].concat();
+        turn.report("edit-1", ToolStatus::Completed, both);
+        turn.answer();
+    });
+    let call = &changes(&app)[0];
+    assert_eq!(call.len(), 2);
+    assert_eq!(counts(&call[0]), (Some(1), Some(1)));
+}
+
+#[test]
+fn escape_or_quit_while_the_end_waits_for_a_comparison_keeps_the_answer() {
+    for quit in [false, true] {
+        let (_sandbox, app) = start(move |turn| {
+            turn.edit();
+            turn.answer();
+            turn.later.post(move |app, cx| {
+                if quit {
+                    handle_quit(app, cx);
+                } else {
+                    handle_cancel(app, cx);
+                }
+            });
+        });
+        assert_eq!(finished_run(&app).status, RunStatus::Completed, "{quit}");
+    }
 }
 
 #[test]
 fn a_cancelled_run_gets_no_late_change() {
-    let (_sandbox, app) = start(End::Cancel);
-    assert_eq!(finished_change(&app), said()[0]);
+    let (_sandbox, app) = start(|turn| {
+        turn.edit();
+        turn.later.post(|app, cx| {
+            cancel_active_run(app, cx, true);
+        });
+    });
+    assert_eq!(changes(&app)[0], said("a.txt"));
+}
+
+#[test]
+fn a_comparison_that_never_comes_back_holds_the_end_for_five_seconds() {
+    let held: Rc<RefCell<Vec<Comparison>>> = Rc::default();
+    let taken = Rc::clone(&held);
+    let hold: Hold = Rc::new(move |comparison| taken.borrow_mut().push(comparison));
+    let (_sandbox, mut app) = start_holding(Some(hold), |turn| {
+        turn.edit();
+        turn.answer();
+    });
+    let run = finished_run(&app);
+    assert_eq!(run.status, RunStatus::Completed);
+    let waited = run.duration_ms.unwrap_or(0.0);
+    assert!((5000.0..6000.0).contains(&waited), "{waited}");
+    assert_eq!(changes(&app)[0], said("a.txt"));
+
+    // It comes back after all: the written turn stays as it is.
+    let late = held.borrow_mut().pop().expect("a comparison");
+    run_app(&mut app, move |app, cx| late(app, cx));
+    assert_eq!(changes(&app)[0], said("a.txt"));
 }

@@ -59,7 +59,7 @@ use ubume_core::providers::types::{
 };
 use ubume_core::session::app_session::SessionAction;
 use ubume_core::session::chat_lifecycle::is_current_run;
-use ubume_core::session::file_versions::FileVersions;
+use ubume_core::session::file_versions::{self, FileVersions, Found, Reading};
 use ubume_core::session::live_render_scheduler::{LiveRenderScheduler, LiveRenderUpdate};
 use ubume_core::session::persisted_response::PersistedFileActivity;
 use ubume_core::session::prompt_run_timing::PromptRunTiming;
@@ -216,6 +216,9 @@ pub struct RunSession {
 /// How long the end of a run waits for its edits to be compared.
 const COMPARE_WAIT: Duration = Duration::from_secs(5);
 
+/// What ends a run once its edits are compared.
+pub type Ending = Box<dyn FnOnce(&mut App, &mut Cx<App>)>;
+
 /// The comparing of edited files with what they held before, one tool call after another on a
 /// thread of its own, so that an edit's row shows what really changed.
 #[derive(Default)]
@@ -225,11 +228,10 @@ struct Comparisons {
     working: bool,
     /// The calls still to compare.
     queue: VecDeque<(String, Vec<ToolChange>)>,
-    /// Every call that was queued, with what comparing found where that differs from what
-    /// the provider said.
-    calls: HashMap<String, Option<Vec<ToolChange>>>,
-    /// Waits for the queue to empty.
-    idle: Vec<Later<App, ()>>,
+    /// Every call that was queued, with what comparing replaced of what the provider said.
+    calls: HashMap<String, Found>,
+    /// The end of the run while it waits for the queue to empty, and the limit's timer.
+    ending: Option<(TimerId, Ending)>,
 }
 
 /// A run's state, shared by everything that works for it.
@@ -256,6 +258,9 @@ pub struct RunHook {
     pub tap: Option<ActionTap>,
     /// Ends runs in place of `finalize_prompt_run`. For tests of this module alone.
     pub finalizer: Option<Finalizer>,
+    /// Takes each comparison instead of a thread running it. For tests: one that never comes
+    /// back.
+    pub hold_comparisons: Option<Rc<dyn Fn(Ending)>>,
 }
 
 impl RunHook {
@@ -843,10 +848,8 @@ fn on_tool_activity(app: &mut App, cx: &mut Cx<App>, run_id: i64, mut activity: 
     let bounded = {
         let mut guard = session.borrow_mut();
         // A later report of a compared call must not bring the provider's lines back.
-        if let Some(Some(changes)) = guard.comparisons.calls.get(&activity.id)
-            && !activity.details.changes.is_empty()
-        {
-            activity.details.changes.clone_from(changes);
+        if let Some(found) = guard.comparisons.calls.get(&activity.id) {
+            file_versions::apply(found, &mut activity.details.changes);
         }
         if guard.is_plan_presentation && guard.plan_seen_tool_ids.insert(activity.id.clone()) {
             // First sight of a tool: mirrors the reducer's insert-only demotion.
@@ -952,56 +955,56 @@ fn queue_comparison(app: &mut App, cx: &mut Cx<App>, session: &SharedSession, id
                 app.services.host.flavor(),
             ));
         }
-        guard.comparisons.calls.insert(id.to_string(), None);
+        guard.comparisons.calls.insert(id.to_string(), Found::new());
         guard.comparisons.queue.push_back((id.to_string(), changes));
     }
-    compare_next(cx, session);
+    compare_next(app, cx, session);
 }
 
-fn compare_next(cx: &mut Cx<App>, session: &SharedSession) {
-    let (run_id, id, changes, mut versions) = {
+fn compare_next(app: &mut App, cx: &mut Cx<App>, session: &SharedSession) {
+    let next = {
         let mut guard = session.borrow_mut();
-        let run_id = guard.plan.run_id;
         let comparisons = &mut guard.comparisons;
         if comparisons.working {
             return;
         }
-        let Some((id, changes)) = comparisons.queue.pop_front() else {
-            for idle in std::mem::take(&mut comparisons.idle) {
-                idle.settle(cx, ());
-            }
-            return;
-        };
-        let Some(versions) = comparisons.versions.take() else {
-            return;
-        };
-        comparisons.working = true;
-        (run_id, id, changes, versions)
+        match comparisons.queue.pop_front() {
+            Some((id, changes)) => comparisons.versions.take().map(|versions| {
+                comparisons.working = true;
+                (id, changes, versions)
+            }),
+            None => None,
+        }
+    };
+    let Some((id, changes, versions)) = next else {
+        stop_comparing(app, cx, session, true);
+        return;
     };
     let handle = Rc::clone(session);
-    cx.spawn(
-        "file-versions",
-        move || {
-            let better = versions.compare(&changes);
-            let better = (better != changes).then_some(better);
-            (versions, better)
-        },
-        move |app, cx, (versions, better)| {
-            {
-                let mut guard = handle.borrow_mut();
-                guard.comparisons.working = false;
-                guard.comparisons.versions = Some(versions);
-            }
-            // A run that has ended takes no late update.
-            if current_session(app, run_id).is_none() {
-                return;
-            }
-            if let Some(changes) = better {
-                show_changes(app, cx, &handle, id, changes);
-            }
-            compare_next(cx, &handle);
-        },
-    );
+    let work = move || {
+        let reading = versions.read(&changes);
+        (versions, reading)
+    };
+    let done = move |app: &mut App, cx: &mut Cx<App>, result: (FileVersions, Reading)| {
+        let (mut versions, reading) = result;
+        let found = {
+            let mut guard = handle.borrow_mut();
+            let comparisons = &mut guard.comparisons;
+            let later = comparisons.queue.iter().flat_map(|(_, changes)| changes);
+            let found = versions.settle(reading, later);
+            comparisons.working = false;
+            comparisons.versions = Some(versions);
+            found
+        };
+        if !found.is_empty() {
+            show_changes(app, cx, &handle, id, found);
+        }
+        compare_next(app, cx, &handle);
+    };
+    match app.hooks.plan_flow.run.hold_comparisons.clone() {
+        Some(hold) => hold(Box::new(move |app, cx| done(app, cx, work()))),
+        None => cx.spawn("file-versions", work, done),
+    }
 }
 
 /// Sends a compared call again with its true changes.
@@ -1010,7 +1013,7 @@ fn show_changes(
     cx: &mut Cx<App>,
     session: &SharedSession,
     id: String,
-    changes: Vec<ToolChange>,
+    found: Found,
 ) {
     let activity = {
         let mut guard = session.borrow_mut();
@@ -1019,10 +1022,10 @@ fn show_changes(
             .get_mut(&id)
             .filter(|activity| activity.status == ToolStatus::Completed)
             .map(|activity| {
-                activity.details.changes.clone_from(&changes);
+                file_versions::apply(&found, &mut activity.details.changes);
                 activity.clone()
             });
-        guard.comparisons.calls.insert(id, Some(changes));
+        guard.comparisons.calls.insert(id, found);
         activity
     };
     if let Some(activity) = activity {
@@ -1030,25 +1033,52 @@ fn show_changes(
     }
 }
 
-/// Runs `then` once the run's edits are compared, at once when none are being compared. The
-/// finished turn is written to the scrollback once, so its rows have to be right by then.
-fn after_comparisons(
+/// Flushes the run's live updates and runs `end` once its edits are compared, at once when
+/// none are being compared. The finished turn is written to the scrollback once, so its rows
+/// have to be right by then.
+fn end_after_comparisons(
     app: &mut App,
     cx: &mut Cx<App>,
     session: &SharedSession,
-    then: impl FnOnce(&mut App, &mut Cx<App>) + 'static,
+    end: impl FnOnce(&mut App, &mut Cx<App>) + 'static,
 ) {
     if !session.borrow().comparisons.working {
-        return then(app, cx);
+        let flushed = flush_live_updates(app, cx, session);
+        return finish_after_live_flush(app, cx, flushed, end);
     }
-    let released: Later<App, ()> = Later::new();
-    session.borrow_mut().comparisons.idle.push(released.clone());
-    let timed = released.clone();
-    let timer = cx.set_timeout(COMPARE_WAIT, move |_, cx| timed.settle(cx, ()));
-    released.then(cx, move |app, cx, ()| {
-        cx.clear_timer(timer);
-        then(app, cx);
+    let timed = Rc::clone(session);
+    let timer = cx.set_timeout(COMPARE_WAIT, move |app, cx| {
+        stop_comparing(app, cx, &timed, true);
     });
+    session.borrow_mut().comparisons.ending = Some((timer, Box::new(end)));
+}
+
+/// Ends a run that was waiting for its comparisons; with `draw_first` the last live updates
+/// are drawn before. Returns whether one was waiting.
+fn stop_comparing(
+    app: &mut App,
+    cx: &mut Cx<App>,
+    session: &SharedSession,
+    draw_first: bool,
+) -> bool {
+    let ending = session.borrow_mut().comparisons.ending.take();
+    let Some((timer, end)) = ending else {
+        return false;
+    };
+    cx.clear_timer(timer);
+    let flushed = flush_live_updates(app, cx, session);
+    finish_after_live_flush(app, cx, flushed && draw_first, end);
+    true
+}
+
+/// Ends the current run at once, as the provider left it, if only comparisons hold it up.
+/// Esc and /quit then have a finished run, not one to cancel.
+pub fn end_waiting_run(app: &mut App, cx: &mut Cx<App>) -> bool {
+    let session = app
+        .state
+        .active_run_id
+        .and_then(|run_id| current_session(app, run_id));
+    session.is_some_and(|session| stop_comparing(app, cx, &session, false))
 }
 
 /// Reports a run's end to the lifecycle.
@@ -1325,16 +1355,12 @@ fn on_response(app: &mut App, cx: &mut Cx<App>, run_id: i64, response: String) {
     profiler::mark("response_cb_start");
     let handle = Rc::clone(&session);
     poll_late_workspace_activity(app, cx, &session, move |app, cx| {
-        let waited = Rc::clone(&handle);
-        after_comparisons(app, cx, &waited, move |app, cx| {
-            // Both took time; the run may have ended meanwhile.
-            if current_session(app, run_id).is_none() {
-                return;
-            }
-            let flushed = flush_live_updates(app, cx, &handle);
-            finish_after_live_flush(app, cx, flushed, move |app, cx| {
-                finalize_response(app, cx, run_id, &response);
-            });
+        // The late poll took time; the run may have ended meanwhile.
+        if current_session(app, run_id).is_none() {
+            return;
+        }
+        end_after_comparisons(app, cx, &handle, move |app, cx| {
+            finalize_response(app, cx, run_id, &response);
         });
     });
 }
@@ -1354,15 +1380,8 @@ fn on_error(
     let message = message.to_string();
     let raw_output = raw_output.map(str::to_string);
     let evidence = evidence.cloned();
-    let handle = Rc::clone(&session);
-    after_comparisons(app, cx, &session, move |app, cx| {
-        if current_session(app, run_id).is_none() {
-            return;
-        }
-        let flushed = flush_live_updates(app, cx, &handle);
-        finish_after_live_flush(app, cx, flushed, move |app, cx| {
-            fail_run(app, cx, run_id, message, raw_output, evidence);
-        });
+    end_after_comparisons(app, cx, &session, move |app, cx| {
+        fail_run(app, cx, run_id, message, raw_output, evidence);
     });
 }
 
@@ -2095,7 +2114,6 @@ fn cleanup(app: &mut App, cx: &mut Cx<App>, session: &SharedSession) {
         let mut guard = session.borrow_mut();
         guard.scheduler.cancel();
         guard.comparisons.queue.clear();
-        guard.comparisons.idle.clear();
         (
             guard.activity_tracker.take(),
             guard.stop_provider_run.take(),

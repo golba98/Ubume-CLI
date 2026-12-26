@@ -2,10 +2,10 @@
 //! before: at the start of the run, or after the edit of it that was compared last. Providers
 //! say which files they changed but not always how.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, Read as _};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use super::tool_details::ToolChange;
@@ -26,6 +26,27 @@ const RUN_BYTES: usize = 32 * FILE_TEXT_LIMIT;
 /// What a file holds: `Some(None)` when it is not there, `None` when that is not known.
 type Content = Option<Option<String>>;
 
+/// The entries of a call's changes that comparing replaces, by the name the provider gave:
+/// with the true change, or with nothing for another name of a file replaced already.
+pub type Found = Vec<(String, Option<ToolChange>)>;
+
+/// The files of one call as they were read, before anything is made of them.
+#[derive(Debug)]
+pub struct Reading(Vec<FileRead>);
+
+#[derive(Debug)]
+struct FileRead {
+    path: String,
+    /// The provider's names for the file in this call.
+    names: Vec<String>,
+    /// Whether the provider said anything about its lines.
+    said: bool,
+    /// Whether what it said is exact: both counts, and a number on every line.
+    exact: bool,
+    change: Option<ToolChange>,
+    now: Content,
+}
+
 /// The files one run has edited, as they were when last compared.
 #[derive(Debug)]
 pub struct FileVersions {
@@ -33,8 +54,13 @@ pub struct FileVersions {
     /// The workspace's files at the start of the run.
     before: FileBoundary,
     flavor: Flavor,
+    /// The folder the workspace's links lead to.
+    real_root: OnceLock<Option<String>>,
     seen: HashMap<String, Content>,
     held: usize,
+    /// Files of calls left as the provider had them because a later call edited them too,
+    /// with whether one of those said anything about its lines.
+    left: HashMap<String, bool>,
 }
 
 impl FileVersions {
@@ -44,60 +70,124 @@ impl FileVersions {
             store,
             before,
             flavor,
+            real_root: OnceLock::new(),
             seen: HashMap::new(),
             held: 0,
+            left: HashMap::new(),
         }
     }
 
-    /// The changes of one tool call that has ended, with the true lines wherever a file's
-    /// content before and now is known and differs. The provider's change is kept elsewhere.
-    pub fn compare(&mut self, changes: &[ToolChange]) -> Vec<ToolChange> {
+    /// Reads and compares the files of one tool call that has ended. It takes time, so it
+    /// is for a thread of its own; [`FileVersions::settle`] says what comes of it.
+    pub fn read(&self, changes: &[ToolChange]) -> Reading {
         let started = Instant::now();
-        let mut compared = Vec::new();
-        let mut result = Vec::new();
-        for (index, change) in changes.iter().enumerate() {
-            let path = (index < CALL_FILES && started.elapsed() < CALL_TIME)
-                .then(|| self.relative(&change.path))
-                .flatten();
-            let Some(path) = path else {
-                result.push(change.clone());
+        let mut reads: Vec<FileRead> = Vec::new();
+        // The folder without Git is listed once for the call.
+        let mut walked = None;
+        for change in changes.iter().take(CALL_FILES) {
+            if started.elapsed() >= CALL_TIME {
+                break;
+            }
+            let Some(path) = self.relative(&change.path) else {
                 continue;
             };
-            // A second entry for the same file would count its lines twice.
-            if compared.contains(&path) {
+            let counted = [change.added, change.removed];
+            let said = counted.iter().any(Option::is_some) || !change.lines.is_empty();
+            let exact = counted.iter().all(Option::is_some)
+                && change.lines.iter().all(|line| line.number.is_some());
+            if let Some(read) = reads.iter_mut().find(|read| read.path == path) {
+                read.names.push(change.path.clone());
+                read.said |= said;
+                read.exact &= exact;
                 continue;
             }
-            match self.compare_file(&path, &change.path) {
-                Some(better) => {
-                    result.push(better);
-                    compared.push(path);
+            if !self.seen.contains_key(&path) && self.seen.len() + reads.len() >= RUN_FILES {
+                continue;
+            }
+            let now = self.current(&path);
+            // Nothing is made of an exact change but that its file has been seen.
+            let better = (!exact)
+                .then(|| self.compare(&path, &change.path, &now, &mut walked))
+                .flatten();
+            reads.push(FileRead {
+                path,
+                names: vec![change.path.clone()],
+                said,
+                exact,
+                change: better,
+                now,
+            });
+        }
+        Reading(reads)
+    }
+
+    /// What `reading` changes in its call. `later` holds the changes of the calls that have
+    /// ended since and are still to be compared: their edits may be on disk already, so a
+    /// file they name is left to the last of them.
+    ///
+    /// An edit that is on disk but not reported yet shows in the lines of the call before it.
+    pub fn settle<'a>(
+        &mut self,
+        reading: Reading,
+        later: impl IntoIterator<Item = &'a ToolChange>,
+    ) -> Found {
+        let later: HashSet<String> = later
+            .into_iter()
+            .filter_map(|change| self.relative(&change.path))
+            .collect();
+        let mut found = Found::new();
+        for read in reading.0 {
+            if later.contains(&read.path) {
+                *self.left.entry(read.path).or_default() |= read.said;
+                continue;
+            }
+            // The lines since calls that were left out are theirs too: they are only this
+            // call's to show when none of them said its own.
+            let wanted = match self.left.remove(&read.path) {
+                Some(earlier) => !earlier && !read.said,
+                None => !read.exact,
+            };
+            self.remember(read.path, read.now);
+            if let Some(change) = read.change.filter(|_| wanted) {
+                let first = &read.names[0];
+                for name in read.names.iter().filter(|name| *name != first) {
+                    found.push((name.clone(), None));
                 }
-                None => result.push(change.clone()),
+                found.push((first.clone(), Some(change)));
             }
         }
-        result
+        found
     }
 
     /// The change of the file at `path` since it was last seen, under the name the provider
     /// gives it.
-    fn compare_file(&mut self, path: &str, name: &str) -> Option<ToolChange> {
-        if !self.seen.contains_key(path) && self.seen.len() >= RUN_FILES {
-            return None;
-        }
-        let now = self.current(path);
-        let before = match self.seen.remove(path) {
-            Some(seen) => {
-                self.held -= size(&seen);
-                seen
+    fn compare(
+        &self,
+        path: &str,
+        name: &str,
+        now: &Content,
+        walked: &mut Option<Vec<String>>,
+    ) -> Option<ToolChange> {
+        let start;
+        let before = match self.seen.get(path) {
+            Some(seen) => seen,
+            None => {
+                start = self.store.content_at(&self.before, path, walked);
+                &start
             }
-            None => self.store.content_at(&self.before, path),
         };
-        let change = match (&before, &now) {
+        let change = match (before, now) {
             (Some(before), Some(now)) if before != now => {
-                Some(ToolChange::between(name, before.as_deref(), now.as_deref()))
+                ToolChange::between(name, before.as_deref(), now.as_deref())
             }
-            _ => None,
+            _ => return None,
         };
+        // Counts are missing where the comparison ran out of time.
+        change.added.is_some().then_some(change)
+    }
+
+    fn remember(&mut self, path: String, now: Content) {
+        self.held -= self.seen.get(&path).map_or(0, size);
         // What is not remembered is unknown from here on: the start of the run would show
         // the earlier edits again.
         let kept = if self.held + size(&now) > RUN_BYTES {
@@ -106,9 +196,7 @@ impl FileVersions {
             now
         };
         self.held += size(&kept);
-        self.seen.insert(path.to_string(), kept);
-        // Counts are missing where the comparison ran out of time.
-        change.filter(|change| change.added.is_some())
+        self.seen.insert(path, kept);
     }
 
     /// `path`, as a provider names it, within the workspace and written with `/`.
@@ -116,9 +204,11 @@ impl FileVersions {
         let root = &self.store.workspace;
         let absolute = self.flavor.resolve(root, &[root, path]);
         // A provider may name the folder the workspace's links lead to.
-        let real = fs::canonicalize(root)
-            .ok()
-            .map(|real| strip_verbatim_prefix(&real.to_string_lossy()));
+        let real = self.real_root.get_or_init(|| {
+            fs::canonicalize(root)
+                .ok()
+                .map(|real| strip_verbatim_prefix(&real.to_string_lossy()))
+        });
         std::iter::once(root.as_str())
             .chain(real.as_deref())
             .map(|base| self.flavor.relative(root, base, &absolute))
@@ -157,6 +247,25 @@ impl FileVersions {
         }
         String::from_utf8(bytes).ok().map(Some)
     }
+}
+
+/// Puts what comparing found in place of what the provider said.
+pub fn apply(found: &Found, changes: &mut Vec<ToolChange>) {
+    let mut placed: HashSet<String> = HashSet::new();
+    changes.retain_mut(|change| {
+        match found.iter().find(|(name, _)| *name == change.path) {
+            None => true,
+            Some((_, None)) => false,
+            // A name said twice stands for its file once.
+            Some((_, Some(better))) => {
+                let first = placed.insert(change.path.clone());
+                if first {
+                    change.clone_from(better);
+                }
+                first
+            }
+        }
+    });
 }
 
 fn size(content: &Content) -> usize {

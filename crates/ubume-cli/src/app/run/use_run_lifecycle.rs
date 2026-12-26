@@ -26,7 +26,7 @@ use ubume_text::sanitize::sanitize_terminal_output;
 use ubume_ui::input::focus::FocusTargetId;
 
 use super::prompt_run_prep::{PromptRunLifecycle, RunEnd};
-use super::provider_run_session::latch_to_later;
+use super::provider_run_session::{end_waiting_run, latch_to_later};
 use super::run_finalize::{
     parse_final_response, sanitize_response_text, should_pause_queue_after_run,
 };
@@ -281,6 +281,9 @@ pub fn cancel_active_run(app: &mut App, cx: &mut Cx<App>, retain_history: bool) 
     let Some(run_id) = app.state.active_run_id else {
         return false;
     };
+    if retain_history && end_waiting_run(app, cx) {
+        return true;
+    }
     if let Some(resolver) = app.state.tool_approval_resolver.take() {
         resolver(ubume_core::providers::types::ToolApprovalResult::Decision(
             ubume_core::providers::types::ToolApprovalDecision::Deny,

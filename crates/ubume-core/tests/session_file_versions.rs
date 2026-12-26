@@ -4,7 +4,7 @@ use std::fs;
 use std::process::Command;
 use std::sync::Arc;
 
-use ubume_core::session::file_versions::FileVersions;
+use ubume_core::session::file_versions::{FileVersions, apply};
 use ubume_core::session::tool_details::{ChangeLineKind, ToolChange, ToolKind};
 use ubume_core::workspace::checkpoints::{CheckpointStore, FileBoundary};
 use ubume_core::{Env, Host, Platform};
@@ -26,6 +26,8 @@ impl Place {
         let platform = Platform::current();
         let mut env = Env::new(platform);
         env.set("HOME", &root);
+        // Where the store finds Git.
+        env.set("PATH", &std::env::var("PATH").unwrap_or_default());
         let host = Host::new(platform, env, &root, &workspace);
         Place {
             _folder: folder,
@@ -68,8 +70,15 @@ fn said(path: &str) -> ToolChange {
     ToolChange::unknown(path, ToolKind::Write)
 }
 
+/// The changes of one call that no other call follows.
+fn call(versions: &mut FileVersions, mut changes: Vec<ToolChange>) -> Vec<ToolChange> {
+    let reading = versions.read(&changes);
+    apply(&versions.settle(reading, []), &mut changes);
+    changes
+}
+
 fn compare(versions: &mut FileVersions, path: &str) -> ToolChange {
-    let mut changes = versions.compare(&[said(path)]);
+    let mut changes = call(versions, vec![said(path)]);
     assert_eq!(changes.len(), 1);
     changes.remove(0)
 }
@@ -200,6 +209,23 @@ fn a_file_the_checkpoint_left_out_is_not_called_new() {
         }
         place.write("made.txt", "new\n");
         assert_eq!(compare(&mut versions, "made.txt").kind, ToolKind::Create);
+        // Git quotes names like this one unless told not to.
+        place.write("é.txt", "new\n");
+        assert_eq!(compare(&mut versions, "é.txt").kind, ToolKind::Create);
+        // The files of a repository within are not Git's to list here; the walk would.
+        if git.is_some() {
+            let done = Command::new("git")
+                .args(["init", "-q", "nested"])
+                .current_dir(&place.workspace)
+                .status()
+                .unwrap();
+            assert!(done.success());
+            place.write("nested/in.txt", "new\n");
+            assert_eq!(
+                compare(&mut versions, "nested/in.txt"),
+                said("nested/in.txt")
+            );
+        }
     }
 }
 
@@ -271,13 +297,98 @@ fn one_call_compares_twenty_files_and_counts_each_once() {
         place.write(&format!("{number}.txt"), "two\n");
     }
     let changes: Vec<ToolChange> = (0..25).map(|n| said(&format!("{n}.txt"))).collect();
-    let compared = versions.compare(&changes);
+    let compared = call(&mut versions, changes.clone());
     assert_eq!(compared.len(), 25);
     let counted = |change: &&ToolChange| change.added.is_some();
     assert_eq!(compared.iter().filter(counted).count(), 20);
     assert_eq!(compared[24], changes[24]);
 
     place.write("0.txt", "three\n");
-    let twice = versions.compare(&[said("0.txt"), said("./0.txt")]);
+    let twice = call(&mut versions, vec![said("0.txt"), said("./0.txt")]);
     assert_eq!(twice.len(), 1);
+}
+
+#[test]
+fn a_providers_exact_lines_are_kept_and_the_next_edit_starts_from_the_file() {
+    let place = Place::new();
+    place.write("a.txt", "one\ntwo\nthree\n");
+    let mut versions = place.start();
+    // A command changes line 1, then an edit changes line 3 and says so exactly.
+    place.write("a.txt", "ONE\ntwo\nTHREE\n");
+    let exact = ToolChange::between(
+        "a.txt",
+        Some("ONE\ntwo\nthree\n"),
+        Some("ONE\ntwo\nTHREE\n"),
+    );
+    assert_eq!(call(&mut versions, vec![exact.clone()]), [exact]);
+    place.write("a.txt", "ONE\nTWO\nTHREE\n");
+    assert_eq!(compare(&mut versions, "a.txt").added, Some(1));
+}
+
+/// Long enough for a later creation time to show on every file system.
+fn pause() {
+    std::thread::sleep(std::time::Duration::from_millis(100));
+}
+
+#[test]
+fn a_file_that_was_ignored_when_the_run_began_is_not_called_new() {
+    for git in [Some("git"), None] {
+        let place = Place::new();
+        if git.is_some() {
+            let done = Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(&place.workspace)
+                .status()
+                .unwrap();
+            assert!(done.success());
+        }
+        place.write(".gitignore", "old.txt\n");
+        place.write("old.txt", "old\n");
+        // Where no creation time is kept there is nothing to tell the two apart by.
+        let made = fs::metadata(format!("{}/old.txt", place.workspace)).and_then(|m| m.created());
+        if made.is_err() {
+            return;
+        }
+        pause();
+        let mut versions = place.start_with(git);
+        place.write(".gitignore", "");
+        place.write("old.txt", "new\n");
+        assert_eq!(
+            compare(&mut versions, "old.txt"),
+            said("old.txt"),
+            "{git:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_git_that_hangs_does_not_hold_up_the_comparison() {
+    let place = Place::new();
+    let git = format!("{}/git", place.root);
+    // Capture falls back to walking the folder; asking about one file hangs.
+    fs::write(
+        &git,
+        "#!/bin/sh\ncase \"$*\" in *--literal-pathspecs*) exec sleep 30;; esac\nexit 1\n",
+    )
+    .unwrap();
+    ubume_testkit::make_executable(&git);
+    let mut versions = place.start_with(Some(&git));
+    place.write("a.txt", "new\n");
+    let started = std::time::Instant::now();
+    assert_eq!(compare(&mut versions, "a.txt"), said("a.txt"));
+    assert!(started.elapsed() < std::time::Duration::from_secs(15));
+}
+
+#[test]
+fn the_folder_without_git_is_listed_once_for_a_call() {
+    let place = Place::new();
+    let store = place.store(None);
+    let before = store.capture().unwrap();
+    let mut walked = None;
+    place.write("a.txt", "new\n");
+    assert_eq!(store.content_at(&before, "a.txt", &mut walked), Some(None));
+    place.write("b.txt", "new\n");
+    assert_eq!(store.content_at(&before, "b.txt", &mut walked), None);
+    assert_eq!(store.content_at(&before, "b.txt", &mut None), Some(None));
 }
