@@ -37,12 +37,15 @@ use crate::executables::executable_resolver::{VibeResolveOptions, resolve_vibe_e
 use crate::external_sessions::types::ExternalSessionSource;
 use crate::host::Host;
 use crate::latch::Latch;
+use crate::models::codex_model_capabilities::ReasoningEffortCapability;
 use crate::models::model_selection::resolve_catalog_model;
+use crate::models::reasoning_control::KnownReasoning;
 use crate::process::command_runner::{
     CommandResult, CommandSpec, CommandStatus, CommandStreamHandlers, RunningCommand, StdinHandle,
     run_command,
 };
 use crate::process::process_validation::RealFiles;
+use crate::provider_launcher::types::ProviderId;
 use crate::providers::run_control::RunControl;
 use crate::providers::types::{BackendProgressUpdate, ProviderEvent, SharedRunHandlers};
 use crate::session::conversation::format_conversation_history;
@@ -155,6 +158,17 @@ fn text_field<'a>(record: Option<&'a Object>, key: &str) -> Option<&'a str> {
         .and_then(Value::as_str)
 }
 
+fn entry_levels(ids: &[Value]) -> Vec<ReasoningEffortCapability> {
+    ids.iter()
+        .filter_map(Value::as_str)
+        .map(|id| ReasoningEffortCapability {
+            id: id.to_string(),
+            label: id.to_string(),
+            description: None,
+        })
+        .collect()
+}
+
 /// The child environment that selects the routed model and reasoning without touching the
 /// user's Vibe configuration; shared by the headless and protocol launches. `env` is the
 /// environment to start from; `host` locates the configuration.
@@ -164,11 +178,22 @@ pub fn build_vibe_spawn_env(
     host: &Host,
     effective: Option<&VibeEffectiveModels>,
 ) -> Result<Env, String> {
+    vibe_spawn(request, env, host, effective).map(|(env, _)| env)
+}
+
+/// [`build_vibe_spawn_env`], and what to tell the user when Vibe gets another reasoning level
+/// than was picked.
+fn vibe_spawn(
+    request: &ProviderChatRequest,
+    env: &Env,
+    host: &Host,
+    effective: Option<&VibeEffectiveModels>,
+) -> Result<(Env, Option<String>), String> {
     let workspace_root = &request.workspace_root;
     let model_id = js::trim(&request.route.model_id);
     let mut spawn_env = env.clone();
     if model_id.is_empty() || model_id == VIBE_DEFAULT_MODEL_LABEL {
-        return Ok(spawn_env);
+        return Ok((spawn_env, None));
     }
     let lookup_host = Host {
         env: env.clone(),
@@ -190,23 +215,10 @@ pub fn build_vibe_spawn_env(
             "The selected Mistral Vibe model {model_id} is not present in the current Vibe configuration or authenticated Mistral chat catalogue. Refresh models and select a supported model."
         ));
     };
-    let selected = request
-        .route
-        .reasoning
-        .as_deref()
-        .filter(|selected| !selected.is_empty());
     let levels = discovered
         .supported_reasoning_levels
         .as_deref()
         .unwrap_or_default();
-    if let Some(selected) = selected
-        && !levels.is_empty()
-        && !levels.iter().any(|level| level.id == selected)
-    {
-        return Err(format!(
-            "Unsupported Mistral reasoning setting: {selected}."
-        ));
-    }
     let connection = resolve_mistral_connection(
         workspace_root,
         request.provider_config.as_ref(),
@@ -238,20 +250,47 @@ pub fn build_vibe_spawn_env(
         item.as_object()
             .filter(|item| item.get("alias").and_then(Value::as_str) == Some(model_id))
     });
-    let inherited_thinking = text_field(vibe_config, "thinking")
-        .or_else(|| text_field(configured_model, "thinking"))
-        .unwrap_or("off")
-        .to_string();
-    let thinking = if vibe_config.is_some() {
-        selected.map_or(inherited_thinking, str::to_string)
-    } else if !levels.is_empty() {
-        if selected == Some("none") {
-            "low".to_string()
-        } else {
-            "high".to_string()
-        }
+    let configured_levels = vibe_config
+        .and_then(|config| config.get("thinkingLevels"))
+        .filter(|levels| levels.is_array());
+    // A level the model does not take never ends the run. The entry's own levels are what
+    // Vibe gets, so they decide; a saved model list may name them nowhere else.
+    let own_levels = match configured_levels {
+        Some(Value::Array(ids)) => Some(crate::provider_runtime::types::ProviderModel {
+            reasoning_control: None,
+            supported_reasoning_levels: Some(entry_levels(ids)),
+            ..discovered.clone()
+        }),
+        _ => None,
+    };
+    let known = KnownReasoning::from(Some(own_levels.as_ref().unwrap_or(&discovered)));
+    let picked = request.route.reasoning.as_deref().unwrap_or_default();
+    let used = if picked.is_empty() {
+        String::new()
     } else {
-        inherited_thinking
+        known.settle(ProviderId::Mistral, picked)
+    };
+    let notice = known.moved_notice(model_id, picked, &used);
+    let selected = Some(used).filter(|level| !level.is_empty());
+    let inherited_thinking =
+        text_field(vibe_config, "thinking").or_else(|| text_field(configured_model, "thinking"));
+    // Nothing picked leaves Vibe's own setting. A model Vibe has no entry for and that is
+    // listed without levels is declared as one that does not think.
+    let declared_off = selected.is_none()
+        && inherited_thinking.is_none()
+        && vibe_config.is_none()
+        && levels.is_empty();
+    // The API's two levels, under the names Vibe has for them. Vibe resets a setting that is
+    // not in the list sent with it, so the list goes only with a level picked from them.
+    let api_levels =
+        selected.is_some() && levels.iter().map(|level| &level.id).eq(["none", "high"]);
+    let thinking = match selected {
+        // For the API's levels, `none` is what Vibe calls `low`.
+        Some(level) if configured_levels.is_none() && level == "none" => Some("low".to_string()),
+        Some(level) => Some(level),
+        None => inherited_thinking
+            .or(declared_off.then_some("off"))
+            .map(str::to_string),
     };
 
     // A key set to `None` is left out, as `JSON.stringify` leaves out `undefined`, but keeps
@@ -273,15 +312,11 @@ pub fn build_vibe_spawn_env(
         "provider".to_string(),
         Some(Value::String(model_provider.clone())),
     );
-    entry.insert("thinking".to_string(), Some(Value::String(thinking)));
-    let configured_levels = vibe_config
-        .and_then(|config| config.get("thinkingLevels"))
-        .filter(|levels| levels.is_array());
+    entry.insert("thinking".to_string(), thinking.clone().map(Value::String));
     let thinking_levels = match configured_levels {
         Some(levels) => Some(levels.clone()),
-        None if !levels.is_empty() => Some(json!(["low", "high"])),
-        None if vibe_config.is_some() => None,
-        None => Some(json!(["off"])),
+        None if api_levels => Some(json!(["low", "high"])),
+        None => declared_off.then(|| json!(["off"])),
     };
     entry.insert("thinking_levels".to_string(), thinking_levels);
     let supports_images = match vibe_config.and_then(|config| config.get("supportsImages")) {
@@ -341,7 +376,7 @@ pub fn build_vibe_spawn_env(
         );
     }
     spawn_env.set("VIBE_ACTIVE_MODEL", model_id);
-    Ok(spawn_env)
+    Ok((spawn_env, notice))
 }
 
 // ─── Running ─────────────────────────────────────────────────────────────────────────────
@@ -634,12 +669,16 @@ impl VibeRun {
     }
 
     fn spawn_env(&self) -> Result<Env, String> {
-        build_vibe_spawn_env(
+        let (env, notice) = vibe_spawn(
             &self.request,
             &self.deps.host.env,
             &self.deps.host,
             self.deps.effective.as_ref(),
-        )
+        )?;
+        if let Some(notice) = notice {
+            self.progress("reasoning-level", RunProgressSource::Stderr, notice);
+        }
+        Ok(env)
     }
 
     /// One headless `vibe -p` attempt, through its result.

@@ -37,6 +37,8 @@ struct Fake {
     refreshes: AtomicUsize,
     handlers: Mutex<Option<SharedRunHandlers>>,
     requests: Mutex<Vec<(ProviderRoute, Option<ProviderModel>)>>,
+    /// The level in each run's runtime configuration.
+    runtime_levels: Mutex<Vec<String>>,
 }
 
 impl Fake {
@@ -50,6 +52,7 @@ impl Fake {
             refreshes: AtomicUsize::new(0),
             handlers: Mutex::new(None),
             requests: Mutex::new(Vec::new()),
+            runtime_levels: Mutex::new(Vec::new()),
         })
     }
 
@@ -135,6 +138,10 @@ impl ProviderRuntime for Fake {
             .lock()
             .expect("lock")
             .push((request.route, request.model_descriptor));
+        self.runtime_levels
+            .lock()
+            .expect("lock")
+            .push(request.runtime.reasoning_level);
         Some(CancelToken::new())
     }
 }
@@ -818,6 +825,71 @@ fn anthropic_routing_brings_a_level_to_what_the_model_offers_now() {
     }
     assert_eq!(send("", None), quiet);
     assert_eq!(sent(), (9, None));
+}
+
+/// The level a local run gets in its route and in its runtime configuration, on a model
+/// with the levels `low` and `medium`, while Codex's own configuration says `high`.
+fn local_run_levels(picked: Option<&str>) -> (Option<String>, String) {
+    let (_sandbox, host, registry) = setup();
+    let levels: Vec<Json> = ["low", "medium"]
+        .iter()
+        .map(|id| json!({ "id": id, "label": id, "description": null }))
+        .collect();
+    let fake = Fake::new(
+        ProviderId::Local,
+        ProviderBackendKind::LocalOpenaiCompatible,
+        vec![model(json!({
+            "id": "local-test", "modelId": "local-test", "label": "Local Test",
+            "reasoningControl": { "kind": "levels", "levels": levels, "default": "low", "transport": "parameter" }
+        }))],
+    );
+    let mut options = run_options();
+    options.runtime.reasoning_level = "high".into();
+    registry.catalog().invalidate(ProviderId::Local);
+    registry.replace_runtime(fake.clone());
+    registry.catalog().refresh(
+        fake.clone(),
+        &host,
+        &CatalogContext {
+            cwd: options.workspace_root.clone(),
+            local_backend: Some(LocalBackendId::LmStudio),
+            ..CatalogContext::default()
+        },
+    );
+    registry
+        .create_routed_provider(
+            ProviderRoute {
+                reasoning: picked.map(str::to_string),
+                ..ProviderRoute {
+                    local_backend: Some(LocalBackendId::LmStudio),
+                    ..route(
+                        ProviderId::Local,
+                        "local-test",
+                        ProviderBackendKind::LocalOpenaiCompatible,
+                    )
+                }
+            },
+            Arc::new(Fixture),
+            ProviderWorkspaceConfig::default(),
+            None,
+            None,
+        )
+        .run("Task", options, RecordingHandlers::new());
+    let route = fake.sent()[0].0.reasoning.clone();
+    let runtime = fake.runtime_levels.lock().expect("lock")[0].clone();
+    (route, runtime)
+}
+
+#[test]
+fn a_local_run_is_configured_with_the_settled_level_not_the_requested_one() {
+    let (route, runtime) = local_run_levels(Some("max"));
+    assert_eq!(route.as_deref(), Some("medium"));
+    assert_eq!(runtime, "medium");
+}
+
+#[test]
+fn a_local_run_without_a_level_does_not_take_codex_s_own() {
+    assert_eq!(local_run_levels(None), (None, String::new()));
 }
 
 fn verified_empty(

@@ -188,10 +188,15 @@ for (let index = 0; index < 400; index++) {
   const saved = { ...process.env };
   Object.assign(process.env, env, { HOME: join(base, "home"), USERPROFILE: join(base, "home") });
   const built = vibe.buildVibeSpawnEnv(request, env);
+  // The reference ends a run for a level its list does not have; Ubume starts it. What the
+  // reference builds with no level picked is what the rest of that run is compared with.
+  const unpicked = built.error?.startsWith("Unsupported Mistral reasoning setting")
+    ? vibe.buildVibeSpawnEnv({ ...request, route: { ...request.route, reasoning: undefined } }, env)
+    : undefined;
   for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
   Object.assign(process.env, saved);
   const { runtime: _runtime, ...partial } = request;
-  spawnCases.push(rel(base, { configText, env, request: partial, built }));
+  spawnCases.push(rel(base, { configText, env, request: partial, built, ...(unpicked ? { unpicked } : {}) }));
 }
 
 // ── Agent arguments, plan composition and todo steps ─────────────────────────────────────

@@ -454,7 +454,8 @@ pub fn parse_mistral_models(body: &Value) -> Result<Vec<ProviderModel>, String> 
         let reasoning_control = match &levels {
             Some(levels) => ReasoningControl::Levels {
                 levels: levels.clone(),
-                r#default: "high".to_string(),
+                // Nothing is sent without a pick, and what Vibe then does is its own.
+                r#default: String::new(),
                 transport: ReasoningTransport::Parameter,
             },
             None if capabilities.get("reasoning") == Some(&Value::Bool(false)) => {
@@ -483,7 +484,7 @@ pub fn parse_mistral_models(body: &Value) -> Result<Vec<ProviderModel>, String> 
                 model_id: native.to_string(),
                 label,
                 description: None,
-                default_reasoning_level: levels.as_ref().map(|_| "high".to_string()),
+                default_reasoning_level: None,
                 supported_reasoning_levels: levels,
                 source: Some(ProviderModelSource::Discovered),
                 canonical_id: None,

@@ -14,9 +14,12 @@ use crate::executables::executable_resolver::build_spawn_spec;
 use crate::external_sessions::types::ExternalSessionSource;
 use crate::host::Host;
 use crate::latch::Latch;
+use crate::models::model_selection::resolve_catalog_model;
+use crate::models::reasoning_control::KnownReasoning;
 use crate::process::command_runner::{
     CommandResult, CommandSpec, CommandStatus, CommandStreamHandlers, RunningCommand, run_command,
 };
+use crate::provider_launcher::types::ProviderId;
 use crate::provider_runtime::antigravity_stream::AntigravityStreamParser;
 use crate::provider_runtime::execution::{ExecutionClock, ExecutionRunner, ProviderExecution};
 use crate::provider_runtime::failures::pattern::JsRegex;
@@ -608,9 +611,25 @@ pub fn run_antigravity_with_runner(
         .reasoning
         .as_deref()
         .filter(|reasoning| !reasoning.is_empty());
-    let Some(selector) = get_agy_model_selector(&route.model_id, reasoning, &models)
-        .filter(|selector| !selector.is_empty())
-    else {
+    let select = |level: Option<&str>| {
+        get_agy_model_selector(&route.model_id, level, &models)
+            .filter(|selector| !selector.is_empty())
+    };
+    let selected = resolve_catalog_model(&models, &route.model_id);
+    // A level the model does not take falls away instead of ending the run.
+    let nearest;
+    let (level, selector) = match select(reasoning) {
+        Some(selector) => (reasoning, Some(selector)),
+        None => {
+            nearest = KnownReasoning::from(selected)
+                .settle(ProviderId::Google, reasoning.unwrap_or_default());
+            match select(Some(&nearest)) {
+                Some(selector) if !nearest.is_empty() => (Some(nearest.as_str()), Some(selector)),
+                _ => (None, select(None)),
+            }
+        }
+    };
+    let Some(selector) = selector else {
         let suffix = reasoning.map_or_else(String::new, |reasoning| format!(" / {reasoning}"));
         report_error(
             handlers.as_ref(),
@@ -623,12 +642,9 @@ pub fn run_antigravity_with_runner(
         );
         return Ok(token);
     };
-    let selected = models
-        .iter()
-        .find(|item| item.model_id == route.model_id || item.id == route.model_id);
     let effort = match (
         selected.and_then(|model| model.reasoning_control.as_ref()),
-        reasoning,
+        level,
     ) {
         (
             Some(ReasoningControl::Levels {
@@ -642,6 +658,18 @@ pub fn run_antigravity_with_runner(
         }
         _ => Vec::new(),
     };
+    if let Some(notice) = KnownReasoning::from(selected).moved_notice(
+        &route.model_id,
+        reasoning.unwrap_or_default(),
+        level.unwrap_or_default(),
+    ) {
+        progress(
+            handlers.as_ref(),
+            "reasoning-level",
+            RunProgressSource::Stderr,
+            notice,
+        );
+    }
     progress(
         handlers.as_ref(),
         "google-model",

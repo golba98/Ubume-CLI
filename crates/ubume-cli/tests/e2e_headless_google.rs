@@ -8,7 +8,8 @@
 //! `legacy_only_google_selections_block_execution_until_an_explicit_antigravity_selection`,
 //! `unavailable_models_expired_auth_and_missing_agy_fail_without_a_gemini_fallback` and
 //! `google_cancellation_stops_agy_and_saves_the_interrupted_session`. In the reference the fifth
-//! also has a level the model does not take, which no longer fails.
+//! also has a level the model does not take, which no longer fails:
+//! `a_level_the_model_does_not_take_is_not_sent_and_does_not_stop_the_run`.
 
 #![cfg(unix)]
 
@@ -248,6 +249,30 @@ fn legacy_only_google_selections_block_execution_until_an_explicit_antigravity_s
     ]);
     assert_eq!(explicit.code, Some(0), "{}", explicit.streams());
     assert!(!f.legacy_ran());
+}
+
+#[test]
+fn a_level_the_model_does_not_take_is_not_sent_and_does_not_stop_the_run() {
+    let f = fixture();
+    let result = f.run(&[
+        "exec",
+        "--provider",
+        "google",
+        "--model",
+        "gemini-fixture-high",
+        "--reasoning",
+        "ultra",
+        "hello",
+        "--json",
+    ]);
+    assert_eq!(result.code, Some(0), "{}", result.streams());
+    assert_eq!(
+        result.json()["data"]["text"],
+        "AGY_REPLY:gemini-fixture-high"
+    );
+    let sent = Value::Array(f.entries()).to_string();
+    assert!(sent.contains("gemini-fixture-high"), "{sent}");
+    assert!(!sent.contains("ultra"), "{sent}");
 }
 
 #[test]

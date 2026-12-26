@@ -31,13 +31,13 @@ use ubume_core::provider_runtime::mistral_vibe::{
     VibeModelSource, VibeProcess, VibeRunner, VibeStreamOptions, VibeStreamParser,
     build_vibe_agent_args, compose_vibe_plan, detect_vibe_active_model,
     discover_mistral_vibe_models, find_latest_vibe_session, launch_mistral_vibe_cli,
-    list_vibe_configured_models, merge_mistral_vibe_models, run_mistral_vibe,
-    validate_mistral_vibe_route, vibe_agent_for,
+    list_vibe_configured_models, merge_mistral_vibe_models, parse_vibe_effective_models,
+    run_mistral_vibe, validate_mistral_vibe_route, vibe_agent_for,
 };
 use ubume_core::provider_runtime::native_continuation::native_continuation;
 use ubume_core::provider_runtime::types::{
     DiagnosticValue, MistralExecutionClass, ProviderBackendKind, ProviderChatRequest,
-    ProviderModelSource, RouteReadiness,
+    ProviderModel, ProviderModelSource, ReasoningControl, RouteReadiness,
 };
 use ubume_core::providers::types::{
     BackendProgressUpdate, ProviderEvent, RecordingHandlers, RunHandlers, ToolApprovalDecision,
@@ -1632,4 +1632,225 @@ fn a_vibe_plans_session_stays_resumable_by_the_approved_execution_turn() {
             .as_deref(),
         Some("bb5733d2-5e9f-402a-72bc-8f433130b951")
     );
+}
+
+// ─── Reasoning levels ────────────────────────────────────────────────────────────────────
+
+/// A run on `descriptor` with `level` picked. It has to reach `vibe`: a level never ends it.
+fn run_picked(descriptor: &ProviderModel, level: Option<&str>) -> Outcome {
+    let dir = tempfile::tempdir().unwrap();
+    let host = isolated_host(&dir);
+    let request = build_request(json!({
+        "route": {
+            "providerId": "mistral",
+            "modelId": descriptor.model_id,
+            "backendKind": "mistral-vibe-cli-auth",
+            "reasoning": level,
+        },
+        "modelDescriptor": ubume_json::to_value(descriptor).unwrap(),
+    }));
+    run_vibe_with(&host, request, vec![attempt(Vec::new(), completed(""))])
+}
+
+/// The model entry the fake `vibe` is started with when `level` is picked for `descriptor`.
+fn entry_vibe_gets(descriptor: &ProviderModel, level: Option<&str>) -> Value {
+    let outcome = run_picked(descriptor, level);
+    let env = outcome.specs[0].env.as_ref().expect("an environment");
+    let models = env.get("VIBE_MODELS").expect("VIBE_MODELS");
+    ubume_json::parse(models).unwrap()[0].clone()
+}
+
+/// The API's model `magistral` with these capabilities.
+fn api_model(capabilities: Value) -> ProviderModel {
+    parse_mistral_models(&json!({ "data": [{ "id": "magistral", "capabilities": capabilities }] }))
+        .unwrap()
+        .remove(0)
+}
+
+/// The model Vibe reports for `entry`, as the picker gets it.
+fn reported(entry: Value) -> ProviderModel {
+    parse_vibe_effective_models(&json!({ "models": [entry] }))
+        .unwrap()
+        .models
+        .remove(1)
+}
+
+#[test]
+fn vibe_gets_the_picked_level_of_the_ones_it_reports() {
+    let model = reported(json!({
+        "name": "devstral", "alias": "devstral", "provider": "mistral",
+        "thinking": "low", "thinking_levels": ["off", "low", "max"],
+    }));
+    for (picked, sent) in [(Some("max"), "max"), (Some("off"), "off"), (None, "low")] {
+        let entry = entry_vibe_gets(&model, picked);
+        assert_eq!(entry["thinking"], sent, "{picked:?}");
+        assert_eq!(entry["thinking_levels"], json!(["off", "low", "max"]));
+    }
+}
+
+#[test]
+fn a_level_vibe_no_longer_reports_does_not_stop_the_run() {
+    let model = reported(json!({
+        "name": "devstral", "alias": "devstral", "provider": "mistral",
+        "thinking": "low", "thinking_levels": ["low", "high"],
+    }));
+    assert_eq!(entry_vibe_gets(&model, Some("medium"))["thinking"], "low");
+}
+
+#[test]
+fn an_entry_without_levels_keeps_its_thinking_until_one_is_picked() {
+    let configured = reported(json!({
+        "name": "devstral", "alias": "devstral", "provider": "mistral", "thinking": "high",
+    }));
+    let bare = reported(json!({ "name": "devstral", "alias": "devstral", "provider": "mistral" }));
+    assert_eq!(entry_vibe_gets(&configured, None)["thinking"], "high");
+    assert_eq!(entry_vibe_gets(&bare, None).get("thinking"), None);
+    for model in [configured, bare] {
+        assert_eq!(entry_vibe_gets(&model, Some("max"))["thinking"], "high");
+        assert_eq!(entry_vibe_gets(&model, Some("low"))["thinking"], "low");
+    }
+}
+
+#[test]
+fn a_reasoning_model_from_the_api_gets_no_thinking_setting_by_default() {
+    let model = parse_mistral_models(&json!({ "data": [{
+        "id": "magistral", "capabilities": { "completion_chat": true, "reasoning": true }
+    }] }))
+    .unwrap()
+    .remove(0);
+    let entry = entry_vibe_gets(&model, None);
+    assert_eq!(entry.get("thinking"), None);
+    assert_eq!(entry.get("thinking_levels"), None);
+    // Vibe calls Mistral's `none` `low`.
+    for (picked, sent) in [("none", "low"), ("high", "high")] {
+        let entry = entry_vibe_gets(&model, Some(picked));
+        assert_eq!(entry["thinking"], sent);
+        assert_eq!(entry["thinking_levels"], json!(["low", "high"]));
+    }
+}
+
+/// The models of `VIBE_MODELS` as the static configuration gives them.
+fn configured_models(entries: Value) -> Vec<ProviderModel> {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = isolated_host(&dir);
+    host.env
+        .set("VIBE_MODELS", &ubume_json::stringify(&entries));
+    list_vibe_configured_models(&host.cwd, &host).models
+}
+
+#[test]
+fn an_entry_without_levels_gets_the_ones_vibe_takes() {
+    let models = configured_models(json!([{ "name": "devstral", "provider": "mistral" }]));
+    let ids: Vec<&str> = models[0]
+        .supported_reasoning_levels
+        .iter()
+        .flatten()
+        .map(|level| level.id.as_str())
+        .collect();
+    // No `max`: Vibe before 2.7.6 refuses a configuration that has it.
+    assert_eq!(ids, ["off", "low", "medium", "high"]);
+    assert_eq!(
+        entry_vibe_gets(&models[0], Some("high"))["thinking"],
+        "high"
+    );
+    assert_eq!(
+        entry_vibe_gets(&models[0], Some("high")).get("thinking_levels"),
+        None
+    );
+}
+
+#[test]
+fn an_entry_claims_a_default_only_when_vibe_would_start_on_it() {
+    for (entry, default) in [
+        (json!({ "thinking": "medium" }), Some("medium")),
+        (json!({}), Some("off")),
+        (
+            json!({ "thinking": "low", "thinking_levels": ["low", "high"] }),
+            Some("low"),
+        ),
+        (
+            json!({ "thinking": "off", "thinking_levels": ["low", "high"] }),
+            None,
+        ),
+        (json!({ "thinking_levels": ["low", "high"] }), None),
+        (json!({ "thinking": "silly" }), None),
+    ] {
+        let mut whole = json!({ "name": "devstral", "provider": "mistral" });
+        for (key, value) in entry.as_object().unwrap() {
+            whole[key.as_str()] = value.clone();
+        }
+        let model = configured_models(json!([whole.clone()])).remove(0);
+        assert_eq!(model.default_reasoning_level.as_deref(), default, "{entry}");
+        let Some(ReasoningControl::Levels {
+            r#default: named, ..
+        }) = &model.reasoning_control
+        else {
+            panic!("{entry} has levels");
+        };
+        assert_eq!(named, default.unwrap_or_default(), "{entry}");
+        let probed = reported(whole);
+        assert_eq!(
+            probed.default_reasoning_level.as_deref(),
+            default,
+            "{entry}"
+        );
+    }
+}
+
+#[test]
+fn a_reasoning_model_from_the_api_claims_no_default() {
+    let model = api_model(json!({ "completion_chat": true, "reasoning": true }));
+    assert_eq!(model.default_reasoning_level, None);
+    let Some(ReasoningControl::Levels { r#default, .. }) = &model.reasoning_control else {
+        panic!("levels");
+    };
+    assert_eq!(r#default, "");
+}
+
+#[test]
+fn nothing_picked_leaves_a_configured_thinking_setting_alone() {
+    for thinking in ["off", "medium"] {
+        // As a saved list from the API and the configuration has it: the API's levels, and
+        // an entry that lists none of its own.
+        let mut model = api_model(json!({ "completion_chat": true, "reasoning": true }));
+        model.raw = Tri::Value(json!({ "vibeConfig": {
+            "name": "magistral", "alias": "magistral", "provider": "mistral",
+            "thinking": thinking,
+        }}));
+        let entry = entry_vibe_gets(&model, None);
+        assert_eq!(entry["thinking"], thinking);
+        // Vibe would reset a setting that is not in a list sent with it.
+        assert_eq!(entry.get("thinking_levels"), None, "{thinking}");
+    }
+}
+
+#[test]
+fn a_model_the_api_says_nothing_about_is_declared_as_not_thinking() {
+    let model = api_model(json!({ "completion_chat": true }));
+    let entry = entry_vibe_gets(&model, None);
+    assert_eq!(entry["thinking"], "off");
+    assert_eq!(entry["thinking_levels"], json!(["off"]));
+}
+
+#[test]
+fn a_run_says_when_vibe_gets_another_level_than_was_picked() {
+    let model = reported(json!({
+        "name": "devstral", "alias": "devstral", "provider": "mistral",
+        "thinking": "low", "thinking_levels": ["low", "high"],
+    }));
+    let notices = |level: Option<&str>| {
+        run_picked(&model, level)
+            .collector
+            .progress()
+            .into_iter()
+            .filter(|update| update.id == "reasoning-level")
+            .map(|update| update.text)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        notices(Some("max")),
+        ["devstral does not offer Max reasoning, so High is used."]
+    );
+    assert!(notices(Some("low")).is_empty());
+    assert!(notices(None).is_empty());
 }

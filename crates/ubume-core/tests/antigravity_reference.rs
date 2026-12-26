@@ -28,6 +28,7 @@ use ubume_core::provider_runtime::types::{
 };
 use ubume_core::providers::types::{ProviderEvent, RecordingHandlers};
 use ubume_json::{Tri, Value, json};
+use ubume_testkit::IsolatedEnv;
 
 const AGY_MODELS_OUTPUT: &str = "Gemini 3.5 Flash (Medium)\nGemini 3.5 Flash (High)\nGemini 3.5 Flash (Low)\nGemini 3.1 Pro (Low)\nGemini 3.1 Pro (High)\nClaude Sonnet 4.6 (Thinking)\nClaude Opus 4.6 (Thinking)\nGPT-OSS 120B (Medium)";
 
@@ -1097,4 +1098,66 @@ fn selected_future_models_resolve_adjustable_capabilities_without_a_thinking_lab
         Some(strings(&["low", "medium", "high"]))
     );
     assert_eq!(resolved.model_id, model.model_id);
+}
+
+// ─── Reasoning levels ─────────────────────────────────────────────────────────
+
+/// The arguments `agy` is started with for `model_id` with `level` picked. The run has to
+/// start: a level never ends it.
+fn agy_args(model_id: &str, level: Option<&str>, models: Vec<ProviderModel>) -> Vec<String> {
+    let request = build_request(
+        "hi",
+        json!({
+            "providerId": "google",
+            "modelId": model_id,
+            "backendKind": "antigravity-cli-auth",
+            "reasoning": level,
+        }),
+    );
+    let sandbox = IsolatedEnv::new();
+    let root = sandbox.root().display().to_string();
+    let host = Host::new(
+        Platform::Linux,
+        Env::from_pairs(Platform::Linux, [("HOME", root.clone())]),
+        &root,
+        &root,
+    );
+    let (specs, _) = run_with(request, "agy", Platform::Linux, models, host, |_| {
+        CommandResult::completed()
+    });
+    specs[0].args.clone()
+}
+
+fn has_pair(args: &[String], flag: &str, value: &str) -> bool {
+    args.windows(2)
+        .any(|pair| pair[0] == flag && pair[1] == value)
+}
+
+#[test]
+fn a_level_a_google_model_lacks_falls_away_instead_of_ending_the_run() {
+    let args = agy_args("gemini-3.5-flash", Some("ultra"), discovered());
+    assert!(
+        has_pair(&args, "--model", "Gemini 3.5 Flash (High)"),
+        "{args:?}"
+    );
+    let current = parse_agy_models_output(CURRENT_AGY_MODELS_OUTPUT);
+    let args = agy_args("claude-sonnet-4-6", Some("high"), current);
+    assert!(has_pair(&args, "--model", "claude-sonnet-4-6"), "{args:?}");
+    assert!(!args.iter().any(|arg| arg == "--effort"), "{args:?}");
+}
+
+#[test]
+fn a_parameter_level_reaches_agy_only_when_one_is_picked() {
+    let current = parse_agy_models_output(CURRENT_AGY_MODELS_OUTPUT);
+    let model = apply_agy_effort_metadata(
+        find(&current, "claude-sonnet-4-6"),
+        r#"{"command":{"name":"effort","data":{"adjustable":true,"available":["low","high"],"current":"low"}}}"#,
+    );
+    let args = agy_args(&model.model_id, Some("high"), vec![model.clone()]);
+    assert!(has_pair(&args, "--effort", "high"), "{args:?}");
+    let args = agy_args(&model.model_id, None, vec![model.clone()]);
+    assert!(!args.iter().any(|arg| arg == "--effort"), "{args:?}");
+    let args = agy_args(&model.model_id, Some("max"), vec![model.clone()]);
+    assert!(args.iter().any(|arg| arg == "--effort"), "{args:?}");
+    assert!(!args.iter().any(|arg| arg == "max"), "{args:?}");
 }
