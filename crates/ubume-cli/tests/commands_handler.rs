@@ -215,11 +215,22 @@ fn result_fields(result: &CommandResult) -> BTreeMap<String, String> {
     fields
 }
 
+/// How `/help` says to run a local build, in the reference and here (DIVERGENCES 86).
+const REFERENCE_LOCAL_BUILD: &str = "  npm run install:dev-bin  Install the ubume-dev command
+  ubume-dev                Run this repo without replacing ubume
+";
+const LOCAL_BUILD: &str = "  cargo build --release --locked  Build the program from its repository
+  ./target/release/ubume          Run that build without replacing ubume
+";
+
 fn golden_fields(record: &Object) -> BTreeMap<String, String> {
     record
         .iter()
         .map(|(key, value)| match value {
-            Value::String(text) => (key.clone(), text.clone()),
+            Value::String(text) => (
+                key.clone(),
+                text.replace(REFERENCE_LOCAL_BUILD, LOCAL_BUILD),
+            ),
             other => panic!("{key} is not text: {other}"),
         })
         .collect()
@@ -1048,6 +1059,15 @@ fn unknown_commands_show_help_suggestion() {
     let result = run_base("/unknown-cmd-123");
     assert_eq!(result.action, CommandAction::Unknown);
     assert!(message(&result).contains("Type /help for available commands"));
+}
+
+#[test]
+fn help_says_how_to_run_a_local_build_of_this_program() {
+    let result = run_base("/help");
+    let help = message(&result);
+    assert!(help.contains(&format!("Local development:\n{LOCAL_BUILD}")));
+    assert!(!help.contains("npm run"));
+    assert!(!help.contains("ubume-dev"));
 }
 
 /// The commands `/help` documents: `/name` at the start of an entry and after a comma.
