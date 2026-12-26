@@ -965,10 +965,14 @@ pub fn set_provider_default_reasoning(
     }
     let mut providers = config.providers.clone().unwrap_or_default();
     providers.insert(provider_id, provider);
-    ProviderWorkspaceConfig {
+    let mut next = ProviderWorkspaceConfig {
         providers: Some(providers),
         ..config.clone()
+    };
+    if let Some(model) = &current_model {
+        forget_family_picks(&mut next, provider_id, model);
     }
+    next
 }
 
 /// The reasoning last picked for one model of a provider, as it was saved: empty when Default
@@ -1012,6 +1016,52 @@ pub fn saved_model_reasoning(
             .filter(|_| route.provider_id == provider_id && route.model_id == model_id)
             .filter(|_| same_server)
     })
+}
+
+/// The part of an Antigravity model's id before its level (`gemini-3-pro` of
+/// `gemini-3-pro-high`): ids with the same one are one model at different levels.
+pub fn effort_family(model_id: &str) -> Option<&str> {
+    let (family, level) = model_id.rsplit_once('-')?;
+    ["low", "medium", "high", "xhigh", "max"]
+        .iter()
+        .any(|known| level.eq_ignore_ascii_case(known))
+        .then_some(family)
+}
+
+/// Takes out what was picked for the other names of `model_id`'s Antigravity family, so that
+/// the family has one level: the last one chosen.
+fn forget_family_picks(
+    config: &mut ProviderWorkspaceConfig,
+    provider_id: ProviderId,
+    model_id: &str,
+) {
+    if provider_id != ProviderId::Google {
+        return;
+    }
+    let Some(family) = effort_family(model_id) else {
+        return;
+    };
+    let sibling = |other: &str| other != model_id && effort_family(other) == Some(family);
+    let provider = config
+        .providers
+        .as_mut()
+        .and_then(|providers| providers.get_mut(&provider_id));
+    if let Some(provider) = provider {
+        for (id, entry) in provider.models.iter_mut().flatten() {
+            if sibling(id) {
+                entry.reasoning_preference = None;
+            }
+        }
+        if provider.current_model.as_deref().is_some_and(sibling) {
+            provider.current_reasoning = None;
+        }
+    }
+    if let Some(route) = &mut config.active_route
+        && route.provider_id == provider_id
+        && sibling(&route.model_id)
+    {
+        route.reasoning = None;
+    }
 }
 
 /// Saves the reasoning picked for one model, whichever model the provider uses now. The
@@ -1065,6 +1115,7 @@ pub fn set_model_reasoning(
     {
         route.reasoning = Some(reasoning.to_string());
     }
+    forget_family_picks(&mut next, provider_id, model_id);
     next
 }
 

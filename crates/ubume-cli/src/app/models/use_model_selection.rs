@@ -21,9 +21,7 @@
 //! cannot report errors, steal focus or clear a newer selection's busy state.
 
 use ubume_core::config::persistence::save_runtime_mode_preference;
-use ubume_core::config::settings::{
-    Mode, format_mode_label, format_reasoning_label, next_rotating_mode,
-};
+use ubume_core::config::settings::{Mode, format_mode_label, next_rotating_mode};
 use ubume_core::models::codex_model_capabilities::{CodexModelCapabilities, find_model_capability};
 use ubume_core::models::model_catalog::provider_connection_key;
 use ubume_core::models::reasoning_control::KnownReasoning;
@@ -138,8 +136,8 @@ pub fn toggle_plan_mode_with_notice(app: &mut App, cx: &mut Cx<App>) {
 }
 
 /// Changes the reasoning of the active route's model and saves it as the one picked for that
-/// model. An empty level is Default. On Google the level is part of the model's name, so
-/// another level is another model.
+/// model. An empty level, or `default`, is Default. On Google the level is part of the model's
+/// name, so another level is another model.
 ///
 /// With `--model` on the command line, and while no route was ever saved, only the pick for the
 /// model is saved: neither must become the workspace's model because its reasoning changed.
@@ -148,12 +146,11 @@ pub fn set_reasoning_with_notice(app: &mut App, _cx: &mut Cx<App>, level: &str) 
         app.append_event(Notice::Error, "Select a route first", &message);
         return;
     }
+    let level = if level == "default" { "" } else { level };
     let route = app.derived.active_route.clone();
-    let capability = app.derived.model_capability();
-    let default = capability.and_then(|capability| capability.default_reasoning_level.clone());
-    let refusal =
-        KnownReasoning::from(capability).refusal(route.provider_id, &route.model_id, level);
-    if let Some(refusal) = refusal {
+    let known = KnownReasoning::from(app.derived.model_capability());
+    let label = known.label(level);
+    if let Some(refusal) = known.refusal(route.provider_id, &route.model_id, level) {
         app.append_event(Notice::Error, "Reasoning unavailable", &refusal);
         return;
     }
@@ -185,10 +182,6 @@ pub fn set_reasoning_with_notice(app: &mut App, _cx: &mut Cx<App>, level: &str) 
         return;
     }
     app.state.reasoning_picked = true;
-    let label = match default.filter(|default| level.is_empty() && !default.is_empty()) {
-        Some(default) => format!("Default ({})", format_reasoning_label(&default)),
-        None => format_reasoning_label(level),
-    };
     app.append_event(
         Notice::System,
         "Reasoning updated",

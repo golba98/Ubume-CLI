@@ -1,0 +1,35 @@
+160 columns, 24 rows
+|╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+|│ Select model · OpenAI   ↑↓ model · ←→ effort · R refresh · Enter · Esc                                                                                 │
+|│ Choose an OpenAI model to use inside Ubume.                                                                                                            │
+|│ Reasoning: Default (Medium)                                                                                                                            │
+|│ > GPT A                                                                                                                                             ✓  │
+|│   GPT B                                                                                                                                                │
+|│                                                                                                                                                        │
+|│ Intelligence  Default ●─────────────────────── High  Default                                                                                           │
+|╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+styles
+0: 0-153 #7dcfff
+1: 0 #7dcfff, 2-7 #bb9af7 bold, 9-13 #bb9af7 bold, 15 #bb9af7 bold, 17-22 #bb9af7 bold, 26-27 #bb9af7 bold, 29-33 #bb9af7 bold, 35 #bb9af7 bold, 37-38 #bb9af7 bold, 40-45 #bb9af7 bold, 47 #bb9af7 bold, 49 #bb9af7 bold, 51-57 #bb9af7 bold, 59 #bb9af7 bold, 61-65 #bb9af7 bold, 67 #bb9af7 bold, 69-71 #bb9af7 bold, 153 #7dcfff
+2: 0 #7dcfff, 2-7 #9aa5ce, 9-10 #9aa5ce, 12-17 #9aa5ce, 19-23 #9aa5ce, 25-26 #9aa5ce, 28-30 #9aa5ce, 32-37 #9aa5ce, 39-44 #9aa5ce, 153 #7dcfff
+3: 0 #7dcfff, 2-11 #9aa5ce, 13-19 #9aa5ce, 21-28 #9aa5ce, 153 #7dcfff
+4: 0 #7dcfff, 2 #bb9af7, 4-6 #e2d9fa bold, 8 #e2d9fa bold, 150 #565f89, 153 #7dcfff
+5: 0 #7dcfff, 4-6 #9aa5ce, 8 #9aa5ce, 153 #7dcfff
+6: 0 #7dcfff, 153 #7dcfff
+7: 0 #7dcfff, 2-13 #9aa5ce, 16-22 #9aa5ce, 24-47 #9aa5ce, 49-52 #9aa5ce, 55-61 #9aa5ce, 153 #7dcfff
+8: 0-153 #7dcfff

@@ -10,6 +10,11 @@
  * starts from is Ubume's own rule. So every level saved here is saved with its model, and
  * `modelPickerCurrentReasoning` is not recorded.
  *
+ * For Codex (`openai`) `modelPickerCurrentModel` is not recorded either: the reference looks for
+ * it in a short list built into the program, not in the list it shows. Ubume looks in the shown
+ * list (tests in `reasoning_pickers.rs`). So where Codex has rejected a model this session,
+ * which decides the message about the picker, that message is not recorded either.
+ *
  * Ubume also lists the Claude model in use when no list names it, which the reference does not.
  * So an active Anthropic route here always names a built-in model; what Ubume adds has tests of
  * its own.
@@ -243,6 +248,10 @@ for (let index = 0; index < 400; index++) {
   app.unmount();
   await settle();
   const { modelPickerCurrentReasoning: _, ...output } = JSON.parse(JSON.stringify(result));
+  if ((input.pending ?? route.providerId) === "openai") {
+    delete output.modelPickerCurrentModel;
+    if (input.rejected.some((entry) => entry.providerId === "openai")) delete output.modelPickerEmptyMessage;
+  }
   cases.push({ input, output });
 }
 

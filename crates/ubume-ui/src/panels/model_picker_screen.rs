@@ -1,5 +1,5 @@
 //! The model picker overlay (`model-picker` screen): lists the active provider's models and
-//! lets the user choose a model and a reasoning level (discrete levels, a thinking budget, or
+//! lets the user choose a model and its reasoning (Default or a level, a thinking budget, or
 //! Gemini effort variants), reporting the choice as [`ModelPickerAction::Select`].
 //!
 //! Drawing and keys live here; selection rules, variant grouping and the responsive window
@@ -16,26 +16,24 @@
 //! budget, `R` refreshes (when the caller offers it), Enter selects, Esc or Ctrl+C/Ctrl+Q
 //! cancel. Enter on an empty list cancels with [`ModelPickerCloseReason::EmptySelection`].
 
-use ubume_core::config::settings::format_reasoning_label;
-use ubume_core::models::codex_model_capabilities::{
-    CodexModelCapability, ModelCapabilitySource, ReasoningEffortCapability,
-};
+use ubume_core::models::codex_model_capabilities::{CodexModelCapability, ModelCapabilitySource};
+use ubume_core::models::reasoning_control::{KnownReasoning, reasoning_tool};
 use ubume_core::perf::{Channel, trace};
+use ubume_core::provider_launcher::types::ProviderId;
 use ubume_core::provider_runtime::types::ReasoningControl;
 use ubume_json::{Object, Value};
 use ubume_layout::{
     BorderStyle, BoxNode, Dimension, Element, FlexDirection, Overflow, TextNode, TextWrap,
 };
 use ubume_term::input::Key;
-use ubume_text::clamp_visual;
+use ubume_text::{clamp_visual, string_width};
 
 use super::model_picker_model::{
     ModelPickerSelection, ModelPickerSelectionAction, ModelPickerWindow, ModelPickerWindowMode,
     ModelPickerWindowParams, PickerStep, calculate_model_picker_window,
     collapse_gemini_effort_variants, get_compact_model_name, get_model_name,
-    get_model_source_marker, get_reasoning_levels, init_model_picker_selection,
-    is_model_identified_by, model_picker_selection_reducer, normalize_draft_reasoning,
-    resolve_variant_model_id,
+    get_model_source_marker, get_variant_reasoning, init_model_picker_selection,
+    is_model_identified_by, model_picker_selection_reducer, resolve_variant_model_id,
 };
 use crate::input::focus::FocusTargetId;
 use crate::layout::{
@@ -110,8 +108,10 @@ pub struct ModelPickerProps<'a> {
     pub models: &'a [CodexModelCapability],
     /// The active model id.
     pub current_model: &'a str,
-    /// The active reasoning value.
+    /// The reasoning picked for the active model; empty for Default.
     pub current_reasoning: &'a str,
+    /// The provider whose models are listed.
+    pub provider_id: ProviderId,
     /// The provider's name ([`DEFAULT_MODEL_PICKER_PROVIDER_LABEL`] when the caller has none).
     pub active_provider_label: &'a str,
     /// Discovery is still running (shown while the list is empty).
@@ -162,11 +162,22 @@ fn is_antigravity(label: &str) -> bool {
 
 /// The list the picker shows for `props`.
 fn displayed_models(props: &ModelPickerProps<'_>) -> Vec<CodexModelCapability> {
-    if is_antigravity(props.active_provider_label) {
+    let mut models = if is_antigravity(props.active_provider_label) {
         collapse_gemini_effort_variants(props.models)
     } else {
         props.models.to_vec()
+    };
+    // The row in use has the pick in use, also when the highlight comes back to it.
+    if let Some(row) = models
+        .iter_mut()
+        .find(|model| is_model_identified_by(model, props.current_model))
+    {
+        row.reasoning_preference = Some(
+            get_variant_reasoning(Some(row), props.current_model)
+                .unwrap_or_else(|| props.current_reasoning.to_string()),
+        );
     }
+    models
 }
 
 /// The picker's own state: the displayed list, the draft and the scroll position.
@@ -390,7 +401,14 @@ impl ModelPickerState {
                     ModelPickerCloseReason::EmptySelection,
                 )];
             };
-            let reasoning = normalize_draft_reasoning(Some(model), &self.selection.reasoning);
+            // The pick goes on as it is, so that it stays saved where the model offers less.
+            // A level in the model's name has to be one of the names.
+            let known = KnownReasoning::from(Some(model));
+            let reasoning = if known.in_the_name() {
+                known.settle(props.provider_id, &self.selection.reasoning)
+            } else {
+                self.selection.reasoning.clone()
+            };
             return vec![ModelPickerAction::Select {
                 model: resolve_variant_model_id(model, &reasoning, props.current_model),
                 reasoning,
@@ -535,55 +553,53 @@ fn model_row(
         )
 }
 
-/// The reasoning slider: the levels as a track with the drafted one marked.
+/// The reasoning slider: the choices as a track with the used one marked.
 fn intelligence_slider(
-    levels: &[ReasoningEffortCapability],
+    known: &KnownReasoning<'_>,
     selected: &str,
     width: usize,
     theme: &Theme,
 ) -> BoxNode {
-    let slider = BoxNode::new()
-        .margin_top(1)
-        .width(Dimension::percent(100))
-        .overflow(Overflow::Hidden);
-    if levels.is_empty() {
-        return slider.child(colored(
-            TextNode::new("Intelligence unavailable for this model"),
-            theme,
-            ThemeToken::TextDim,
-        ));
-    }
-    let selected_index = levels
-        .iter()
-        .position(|level| level.id == selected)
-        .unwrap_or(0);
-    let track_width = (width as i64 - 26).clamp(5, 24) as usize;
-    let thumb = if levels.len() <= 1 {
+    let choices = known.choices();
+    // The track says Default without the level behind it, which the reasoning line names.
+    let word = |id: &str| {
+        if id.is_empty() {
+            "Default".to_string()
+        } else {
+            known.label(id)
+        }
+    };
+    let selected_index = choices.iter().position(|id| *id == selected).unwrap_or(0);
+    let low = word(choices.first().copied().unwrap_or_default());
+    let high = word(choices.last().copied().unwrap_or_default());
+    let value = word(selected);
+    let words = string_width(&format!("Intelligence  {low}  {high}  {value}"));
+    let track_width = (width as i64 - 26)
+        .min(width as i64 - words as i64)
+        .clamp(5, 24) as usize;
+    let thumb = if choices.len() <= 1 {
         0
     } else {
         ubume_text::js::round(
-            selected_index as f64 / (levels.len() - 1) as f64 * (track_width - 1) as f64,
+            selected_index as f64 / (choices.len() - 1) as f64 * (track_width - 1) as f64,
         ) as usize
     };
     let track: String = (0..track_width)
         .map(|index| if index == thumb { '●' } else { '─' })
         .collect();
-    let low = format_reasoning_label(levels.first().map_or("low", |level| level.id.as_str()));
-    let high = format_reasoning_label(levels.last().map_or("high", |level| level.id.as_str()));
-    let value = format_reasoning_label(
-        levels
-            .get(selected_index)
-            .map_or(selected, |level| level.id.as_str()),
-    );
     let text = format!("Intelligence  {low} {track} {high}  {value}");
-    slider.child(
-        colored(
-            TextNode::new(clamp_visual(&text, width)),
-            theme,
-            ThemeToken::TextMuted,
+    BoxNode::new()
+        .margin_top(1)
+        .width(Dimension::percent(100))
+        .overflow(Overflow::Hidden)
+        .child(
+            colored(
+                TextNode::new(clamp_visual(&text, width)),
+                theme,
+                ThemeToken::TextMuted,
+            )
+            .wrap(TextWrap::Truncate),
         )
-        .wrap(TextWrap::Truncate),
-    )
 }
 
 /// The picker as a layout element. Draw it in the panel stage.
@@ -598,10 +614,14 @@ pub fn view(
     let geometry = layout.geometry(MIN_PANEL_WIDTH, MIN_AVAILABLE_COLS);
     let inner_width = geometry.inner_width;
     let cursor = state.selection.cursor;
-    let reasoning = state.selection.reasoning.as_str();
     let selected_model = models.get(cursor);
-    let levels = get_reasoning_levels(selected_model);
-    let reasoning_unavailable = levels.is_empty();
+    let known = KnownReasoning::from(selected_model);
+    // What the highlighted model would get for the drafted pick.
+    let reasoning = known.settle(props.provider_id, &state.selection.reasoning);
+    let control = known.control();
+    let budget = matches!(control, Some(ReasoningControl::Budget { .. }));
+    let nothing_to_step = !budget && known.choices().len() <= 1;
+    let reasoning_unavailable = !budget && known.levels().is_empty();
     let help = if geometry.panel_layout.mode == LayoutMode::Compact {
         "↑↓ model · ←→ effort · R refresh · Enter · Esc"
     } else {
@@ -650,11 +670,12 @@ pub fn view(
             "Reasoning: current/default".to_string()
         } else if reasoning_unavailable && is_antigravity(label) {
             "Uses this model's native AGY configuration".to_string()
-        } else if reasoning_unavailable {
-            "Reasoning: fixed or provider-managed".to_string()
         } else {
-            let shown = format_reasoning_label(reasoning);
-            format!("Reasoning: {shown} · Intelligence: {shown}")
+            match control {
+                Some(ReasoningControl::Fixed { .. }) => "Reasoning: fixed".to_string(),
+                Some(ReasoningControl::Unsupported) => "Reasoning: none".to_string(),
+                _ => format!("Reasoning: {}", known.label(&reasoning)),
+            }
         };
         let token = if reasoning_unavailable {
             ThemeToken::TextDim
@@ -745,28 +766,49 @@ pub fn view(
     }
     panel = panel.child(list);
 
-    if !models.is_empty() && window.mode != ModelPickerWindowMode::Windowed && levels.len() > 1 {
-        panel = panel.child(intelligence_slider(levels, reasoning, inner_width, theme));
+    if !models.is_empty()
+        && window.mode != ModelPickerWindowMode::Windowed
+        && !budget
+        && !nothing_to_step
+    {
+        panel = panel.child(intelligence_slider(&known, &reasoning, inner_width, theme));
     }
-    let control = selected_model.and_then(|model| model.reasoning_control.as_ref());
     if let Some(ReasoningControl::Budget { can_disable, .. }) = control {
         panel = panel.child(colored(
             TextNode::empty()
                 .text("Thinking budget: ")
-                .text(reasoning.replacen("budget:", "", 1))
+                .text(if reasoning.is_empty() {
+                    known.label("")
+                } else {
+                    reasoning.replacen("budget:", "", 1)
+                })
                 .text(" · ←/→ adjust · A automatic")
                 .text(if *can_disable { " · D off" } else { "" }),
             theme,
             ThemeToken::Accent,
         ));
-    } else if levels.len() <= 1 {
-        let text = match (control, levels.first()) {
+    } else if nothing_to_step {
+        let text = match (control, known.levels().first()) {
             (Some(ReasoningControl::Fixed { label }), _) => label.clone(),
+            (Some(ReasoningControl::Unsupported), _) => {
+                "This model takes no reasoning level".to_string()
+            }
             (_, Some(level)) => format!("Fixed variant: {}", level.label),
-            _ => "Reasoning: provider-managed; no verified control".to_string(),
+            _ if models.is_empty() => String::new(),
+            _ => {
+                // The local servers are named by the picker; the others by their tool.
+                let tool = if props.provider_id == ProviderId::Local {
+                    label
+                } else {
+                    reasoning_tool(props.provider_id, None)
+                };
+                format!("{tool} has not listed reasoning levels")
+            }
         };
         if !text.is_empty() {
-            panel = panel.child(colored(TextNode::new(text), theme, ThemeToken::TextMuted));
+            panel = panel.child(
+                colored(TextNode::new(text), theme, ThemeToken::TextMuted).wrap(TextWrap::Truncate),
+            );
         }
     }
 
@@ -781,6 +823,8 @@ pub fn view(
 mod tests {
     use super::*;
     use crate::layout::create_layout_snapshot;
+    use ubume_core::config::settings::format_reasoning_label;
+    use ubume_core::models::codex_model_capabilities::ReasoningEffortCapability;
     use ubume_layout::render_to_string;
 
     fn level(id: &str) -> ReasoningEffortCapability {
@@ -825,6 +869,7 @@ mod tests {
             models,
             current_model: current,
             current_reasoning: "medium",
+            provider_id: ProviderId::Openai,
             active_provider_label: DEFAULT_MODEL_PICKER_PROVIDER_LABEL,
             is_loading: false,
             empty_message: None,
@@ -908,7 +953,8 @@ mod tests {
             actions,
             [ModelPickerAction::Select {
                 model: "second".into(),
-                reasoning: "high".into()
+                // Nothing was picked for it: it starts on Default, and one step is Low.
+                reasoning: "low".into()
             }]
         );
     }

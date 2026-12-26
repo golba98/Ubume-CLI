@@ -74,6 +74,8 @@ pub struct Derived {
     /// Every provider as the picker and the status report show it.
     pub providers: Vec<ProviderConfig>,
     pub route_models: RouteModels,
+    /// Codex's models, with the level its own configuration names as their default.
+    pub codex_models: Option<CodexModelCapabilities>,
     /// The provider, model and mode labels.
     pub runtime_display: ActiveRuntimeDisplay,
     /// The workspace as the user wants it named.
@@ -93,7 +95,8 @@ pub struct Derived {
 struct Memos {
     config: Memo<(u64, u64), ()>,
     providers: Memo<(String, u64, u64), ()>,
-    models: Memo<(String, ActiveProviderRoute, u64, u64), ()>,
+    codex_models: Memo<(u64, String), ()>,
+    models: Memo<(String, ActiveProviderRoute, u64, u64, String), ()>,
     theme: Memo<(u64, u64), ()>,
 }
 
@@ -127,6 +130,7 @@ impl Derived {
             startup_header_mode: StartupHeaderMode::Large,
             providers: providers(services, state, &layered_config.runtime.model),
             route_models: nothing_known,
+            codex_models: None,
             layered_config,
             resolved_config,
             runtime_summary,
@@ -144,6 +148,7 @@ impl Derived {
         let Memos {
             config,
             providers: provider_memo,
+            codex_models,
             models,
             theme: theme_memo,
         } = &mut self.memos;
@@ -171,13 +176,32 @@ impl Derived {
         // Signing in elsewhere changes the connection, so it is worked out for every frame.
         let connection = connection(services, state, &route);
         let known = state.model_capabilities.version();
-        models.get((connection.clone(), route.clone(), nonce, known), || {
-            self.route_models = RouteModels {
-                capabilities: capabilities(services, state, &route),
-                connection,
-            };
+        let configured = &self.configured_reasoning;
+        codex_models.get((known, configured.clone()), || {
+            let found = state.model_capabilities.get().clone();
+            self.codex_models = found.map(|found| found.with_configured_default(configured));
         });
-        (self.active_route, self.picked_reasoning) = settled_route(route, &self.route_models);
+        models.get(
+            (
+                connection.clone(),
+                route.clone(),
+                nonce,
+                known,
+                configured.clone(),
+            ),
+            || {
+                self.route_models = RouteModels {
+                    capabilities: if route.provider_id == ProviderId::Openai {
+                        self.codex_models.clone()
+                    } else {
+                        Some(capabilities(services, state, &route))
+                    },
+                    connection,
+                };
+            },
+        );
+        (self.active_route, self.picked_reasoning) =
+            settled_route(route, &self.route_models, configured);
         // The configuration that prompts run with says the same.
         let level = self.active_route.reasoning.as_deref().unwrap_or_default();
         if self.resolved_config.reasoning_level != level {
@@ -263,37 +287,37 @@ fn configuration(
 /// the saved route until the user picks a model, else the saved route. `model` is the
 /// configuration's.
 ///
-/// Its reasoning is what was picked: the level on the command line until the user picks one,
-/// else the one last picked for this model. Without a pick Codex gets what its own configuration
-/// says, `configured`, and every other provider none.
+/// Its reasoning is what was picked: the level on the command line, `configured`, until the
+/// user picks one, else the one last picked for this model.
 fn picked_route(
     services: &Services,
     state: &AppState,
     model: &str,
     configured: &str,
 ) -> ActiveProviderRoute {
-    let mut route = match state.conversation_route_override.get() {
+    match state.conversation_route_override.get() {
         Some(route) => route.clone(),
         None => saved_route(services, state, model, configured),
-    };
-    if route.provider_id == ProviderId::Openai
-        && route.reasoning.as_ref().is_none_or(String::is_empty)
-    {
-        route.reasoning = Some(configured.to_string());
     }
-    route
 }
 
 /// `route` with the reasoning its model really takes, and the reasoning that was picked. A
-/// pick of Default stays one, also for a model that has a level in its name.
+/// pick of Default stays one, also for a model that has a level in its name. Default means for
+/// Codex what its own configuration says, `configured`, and for every other provider no level.
 fn settled_route(
     mut route: ActiveProviderRoute,
     models: &RouteModels,
+    configured: &str,
 ) -> (ActiveProviderRoute, String) {
     let picked = route.reasoning.take().unwrap_or_default();
-    if !picked.is_empty() {
+    let wanted = if picked.is_empty() && route.provider_id == ProviderId::Openai {
+        configured
+    } else {
+        &picked
+    };
+    if !wanted.is_empty() {
         let capability = find_model_capability(models.capabilities.as_ref(), &route.model_id);
-        let level = KnownReasoning::from(capability).settle(route.provider_id, &picked);
+        let level = KnownReasoning::from(capability).settle(route.provider_id, wanted);
         route.reasoning = Some(level).filter(|level| !level.is_empty());
     }
     (route, picked)
@@ -382,14 +406,12 @@ fn connection(services: &Services, state: &AppState, route: &ActiveProviderRoute
     )
 }
 
+/// The models of another provider than Codex.
 fn capabilities(
     services: &Services,
     state: &AppState,
     route: &ActiveProviderRoute,
-) -> Option<CodexModelCapabilities> {
-    if route.provider_id == ProviderId::Openai {
-        return state.model_capabilities.get().clone();
-    }
+) -> CodexModelCapabilities {
     let discovery = services.registry.discover_provider_models(
         route.provider_id,
         Some(&CatalogContext {
@@ -398,11 +420,7 @@ fn capabilities(
             ..CatalogContext::new(&services.workspace_root)
         }),
     );
-    Some(route_models_to_codex_capabilities(
-        &discovery.models,
-        &route.model_id,
-        &*services.clock,
-    ))
+    route_models_to_codex_capabilities(&discovery.models, &route.model_id, &*services.clock)
 }
 
 /// What the runtime labels say, or what choosing a local server is waiting for.

@@ -45,7 +45,6 @@ struct Input {
     pending: Option<ProviderId>,
     config: ProviderWorkspaceConfig,
     model: String,
-    reasoning_level: String,
     capabilities: Option<CodexModelCapabilities>,
     errors: HashMap<ProviderId, String>,
     rejected: Vec<Rejected>,
@@ -89,11 +88,13 @@ fn the_picker_shows_what_the_reference_hook_shows() {
         app.state
             .provider_workspace_config
             .set(input.config.clone());
+        // The case's `reasoningLevel` is left out. It changes nothing the reference shows here,
+        // but in Ubume a configured level is what Default means for Codex
+        // (`default_is_named_after_the_level_in_codexs_own_configuration`).
         app.state
             .session_runtime_override
             .set(PartialRuntimeConfig {
                 model: Some(input.model.clone()),
-                reasoning_level: Some(input.reasoning_level.clone()),
                 ..PartialRuntimeConfig::default()
             });
         app.state.pending_route_provider_id.set(input.pending);
@@ -174,6 +175,13 @@ fn the_picker_shows_what_the_reference_hook_shows() {
             "modelPickerProviderLabel",
             "modelPickerEmptyMessage",
         ] {
+            // Not recorded for Codex where it depends on the model in use, which Ubume looks
+            // for in the list it shows. The other two fields are always there.
+            if matches!(field, "modelPickerCurrentModel" | "modelPickerEmptyMessage")
+                && case.output.get(field).is_none()
+            {
+                continue;
+            }
             report.check(
                 || format!("case {number}: {field}"),
                 without_nulls(got[field].clone()),

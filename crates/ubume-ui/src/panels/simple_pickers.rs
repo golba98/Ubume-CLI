@@ -5,10 +5,9 @@
 //! selection panel from the description and applies the choice. Each picker has its own
 //! focus target so focus routing can find it.
 
-use ubume_core::config::settings::{
-    AVAILABLE_THEMES, Mode, format_reasoning_label, format_theme_label,
-};
-use ubume_core::models::codex_model_capabilities::ReasoningEffortCapability;
+use ubume_core::config::settings::{AVAILABLE_THEMES, Mode, format_theme_label};
+use ubume_core::models::reasoning_control::{KnownReasoning, is_supported_reasoning};
+use ubume_core::provider_launcher::types::ProviderId;
 use ubume_core::provider_runtime::types::ReasoningControl;
 
 use super::selection_panel::{SelectionItem, SelectionPanelProps, SelectionPanelState};
@@ -119,65 +118,51 @@ pub enum ReasoningPicker {
 /// What the reasoning picker is built from.
 #[derive(Debug, Clone, Copy)]
 pub struct ReasoningPickerInputs<'a> {
-    /// The provider's reasoning control; a budget control opens the budget editor.
-    pub control: Option<&'a ReasoningControl>,
-    /// The current reasoning value (marked in the list).
-    pub current_reasoning: &'a str,
+    /// What is known about the model's reasoning; a budget control opens the budget editor.
+    pub known: KnownReasoning<'a>,
+    /// The provider the model belongs to.
+    pub provider_id: ProviderId,
+    /// What was picked for the model; empty for Default.
+    pub picked: &'a str,
     /// The model the levels are for, named in the subtitle.
     pub current_model: &'a str,
-    /// The levels to list.
-    pub reasoning_levels: &'a [ReasoningEffortCapability],
-    /// The model's suggested level; highlighted when the current one is not listed.
-    pub default_reasoning: Option<&'a str>,
-    /// Where the levels came from, appended to the subtitle when present and not empty.
-    pub source_label: Option<&'a str>,
+    /// Where the levels came from, for the subtitle.
+    pub source_label: &'a str,
 }
 
-/// The reasoning picker: the level list, or the budget editor for budget controls.
+/// The reasoning picker: Default and the levels, or the budget editor for budget controls.
 pub fn reasoning_picker(inputs: &ReasoningPickerInputs<'_>) -> ReasoningPicker {
-    if let Some(control @ ReasoningControl::Budget { .. }) = inputs.control {
+    let ReasoningPickerInputs { known, picked, .. } = *inputs;
+    // What the model gets, which may be less than was picked.
+    let used = known.settle(inputs.provider_id, picked);
+    if let Some(control @ ReasoningControl::Budget { .. }) = known.control() {
+        let offered = picked.is_empty() || is_supported_reasoning(Some(control), picked);
         return ReasoningPicker::Budget {
             control: control.clone(),
-            value: inputs.current_reasoning.to_string(),
+            value: if offered { picked.to_string() } else { used },
         };
     }
-    let items: Vec<SelectionItem> = inputs
-        .reasoning_levels
+    // A level in the model's name is the one in use, whatever was picked.
+    let marked_value = if known.in_the_name() { &used } else { picked };
+    let choices = known.choices();
+    let items: Vec<SelectionItem> = choices
         .iter()
-        .map(|level| {
-            SelectionItem::new(
-                marked(&level.label, level.id == inputs.current_reasoning),
-                level.id.clone(),
-            )
-        })
+        .map(|id| SelectionItem::new(marked(&known.label(id), *id == marked_value), *id))
         .collect();
-    let default_reasoning = inputs.default_reasoning;
-    let base = match default_reasoning.filter(|value| !value.is_empty()) {
-        Some(default) => format!(
-            "Suggested for {}: {}",
-            inputs.current_model,
-            format_reasoning_label(default)
-        ),
-        None => format!("Detected levels for {}", inputs.current_model),
-    };
-    let subtitle = match inputs.source_label.filter(|label| !label.is_empty()) {
-        Some(source) => format!("{base} · {source}"),
-        None => base,
-    };
-    let initial_value = if items
-        .iter()
-        .any(|item| item.value == inputs.current_reasoning)
-    {
-        Some(inputs.current_reasoning.to_string())
+    let initial_value = if choices.contains(&marked_value) {
+        marked_value.to_string()
     } else {
-        default_reasoning.map(str::to_string)
+        used
     };
     ReasoningPicker::Levels(PickerSpec {
         focus_id: FocusTargetId::ReasoningPicker,
         title: "Select reasoning level",
-        subtitle,
+        subtitle: format!(
+            "Levels for {} · {}",
+            inputs.current_model, inputs.source_label
+        ),
         items,
-        initial_value,
+        initial_value: Some(initial_value),
         previews: false,
     })
 }
@@ -185,6 +170,10 @@ pub fn reasoning_picker(inputs: &ReasoningPickerInputs<'_>) -> ReasoningPicker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ubume_core::models::codex_model_capabilities::{
+        CodexModelCapability, ModelCapabilitySource, ReasoningEffortCapability,
+    };
+    use ubume_core::provider_runtime::types::ReasoningTransport;
 
     fn level(id: &str, label: &str) -> ReasoningEffortCapability {
         ReasoningEffortCapability {
@@ -217,22 +206,73 @@ mod tests {
         assert!(spec.previews);
     }
 
-    #[test]
-    fn the_reasoning_picker_falls_back_to_the_suggested_level() {
-        let levels = [level("low", "Low"), level("high", "High")];
-        let picker = reasoning_picker(&ReasoningPickerInputs {
-            control: None,
-            current_reasoning: "minimal",
+    fn model(control: ReasoningControl) -> CodexModelCapability {
+        CodexModelCapability {
+            id: "m".into(),
+            model: "m".into(),
+            label: "M".into(),
+            description: None,
+            available: true,
+            hidden: false,
+            is_default: false,
+            default_reasoning_level: None,
+            supported_reasoning_levels: None,
+            reasoning_level_count: None,
+            reasoning_control: Some(control),
+            reasoning_preference: None,
+            source: ModelCapabilitySource::Runtime,
+            raw: ubume_json::Value::Null,
+        }
+    }
+
+    fn levels(transport: ReasoningTransport) -> CodexModelCapability {
+        model(ReasoningControl::Levels {
+            levels: vec![level("low", "Low"), level("high", "High")],
+            r#default: "high".into(),
+            transport,
+        })
+    }
+
+    fn opened(model: &CodexModelCapability, picked: &str) -> ReasoningPicker {
+        reasoning_picker(&ReasoningPickerInputs {
+            known: KnownReasoning::from(Some(model)),
+            provider_id: ProviderId::Openai,
+            picked,
             current_model: "gpt-5",
-            reasoning_levels: &levels,
-            default_reasoning: Some("high"),
-            source_label: Some("live catalog"),
-        });
-        let ReasoningPicker::Levels(spec) = picker else {
+            source_label: "From Codex",
+        })
+    }
+
+    /// The rows, and the highlighted one.
+    fn list(model: &CodexModelCapability, picked: &str) -> (Vec<String>, usize) {
+        let ReasoningPicker::Levels(spec) = opened(model, picked) else {
             panic!("expected the level list");
         };
-        assert_eq!(spec.subtitle, "Suggested for gpt-5: High · live catalog");
-        assert_eq!(spec.state().selected_index, 1);
+        assert_eq!(spec.subtitle, "Levels for gpt-5 · From Codex");
+        let at = spec.state().selected_index;
+        (
+            spec.items.iter().map(|item| item.label.clone()).collect(),
+            at,
+        )
+    }
+
+    #[test]
+    fn the_reasoning_picker_offers_default_first_and_marks_the_pick() {
+        let model = levels(ReasoningTransport::Parameter);
+        for (picked, rows, at) in [
+            ("", ["Default (High)  ✓", "Low", "High"], 0),
+            ("low", ["Default (High)", "Low  ✓", "High"], 1),
+            // Not offered: nothing is marked, and the highlight is on what is used.
+            ("max", ["Default (High)", "Low", "High"], 2),
+        ] {
+            assert_eq!(list(&model, picked), (rows.map(String::from).to_vec(), at));
+        }
+    }
+
+    #[test]
+    fn a_level_in_the_models_name_has_no_default() {
+        let model = levels(ReasoningTransport::Variant);
+        assert_eq!(list(&model, ""), (vec!["Low".into(), "High  ✓".into()], 1));
     }
 
     #[test]
@@ -244,20 +284,19 @@ mod tests {
             auto: false,
             can_disable: true,
         };
-        let picker = reasoning_picker(&ReasoningPickerInputs {
-            control: Some(&control),
-            current_reasoning: "budget:4096",
-            current_model: "claude",
-            reasoning_levels: &[],
-            default_reasoning: None,
-            source_label: None,
-        });
-        assert_eq!(
-            picker,
-            ReasoningPicker::Budget {
-                control,
-                value: "budget:4096".into()
-            }
-        );
+        let model = model(control.clone());
+        for (picked, value) in [
+            ("budget:4096", "budget:4096"),
+            ("", ""),
+            ("budget:99999", "budget:8192"),
+        ] {
+            assert_eq!(
+                opened(&model, picked),
+                ReasoningPicker::Budget {
+                    control: control.clone(),
+                    value: value.into()
+                }
+            );
+        }
     }
 }

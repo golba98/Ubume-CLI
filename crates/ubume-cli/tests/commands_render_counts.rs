@@ -105,6 +105,7 @@ fn render_counts_are_reported_as_in_the_reference() {
         },
         workspace: &workspace,
         tokens_used: None,
+        route_model_id: &runtime.model,
         model_capabilities: None,
         route_status_message: None,
         active_route_provider_label: None,

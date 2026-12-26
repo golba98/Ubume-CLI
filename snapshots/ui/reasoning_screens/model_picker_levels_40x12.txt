@@ -1,0 +1,19 @@
+40 columns, 12 rows
+|╭────────────────────────────────────╮
+|│ Models · 1/2 · OpenAI              │
+|│ > GPT A                         ✓  │
+|│   GPT B                            │
+|╰────────────────────────────────────╯
+|
+|
+|
+|
+|
+|
+|
+styles
+0: 0-37 #7dcfff
+1: 0 #7dcfff, 2-7 #bb9af7 bold, 9 #bb9af7 bold, 11-13 #bb9af7 bold, 15 #bb9af7 bold, 17-22 #bb9af7 bold, 37 #7dcfff
+2: 0 #7dcfff, 2 #bb9af7, 4-6 #e2d9fa bold, 8 #e2d9fa bold, 34 #565f89, 37 #7dcfff
+3: 0 #7dcfff, 4-6 #9aa5ce, 8 #9aa5ce, 37 #7dcfff
+4: 0-37 #7dcfff

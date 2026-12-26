@@ -1,17 +1,19 @@
 //! The thinking-budget editor shown instead of the reasoning level list when the provider's
 //! reasoning control is a token budget (see [`super::simple_pickers::reasoning_picker`]).
 //!
-//! The editor owns a draft (the stepped or chosen value, such as `budget:8000` or `auto`) and
+//! The editor owns a draft (the stepped or chosen value, such as `budget:8000` or `auto`;
+//! empty for Default, which leaves the budget to the provider) and
 //! the digits typed so far. Values are checked against the control; the chosen one is
 //! reported and the caller saves it.
 //!
 //! Keys, while focused: digits type a budget (8 digits at most), Backspace/Delete erase,
 //! Left/Down and Right/Up step the draft by 1024 tokens (dropping typed digits), `A` sets
 //! `auto` when the control offers it, `D` sets `budget:0` when reasoning can be turned off,
+//! `E` sets Default,
 //! Enter saves (nothing happens when the value is not allowed), Esc cancels.
 
 use ubume_core::models::reasoning_control::{
-    BudgetStep, default_reasoning, is_supported_reasoning, step_reasoning_budget,
+    BudgetStep, KnownReasoning, default_reasoning, is_supported_reasoning, step_reasoning_budget,
 };
 use ubume_core::provider_runtime::types::ReasoningControl;
 use ubume_layout::{BorderStyle, BoxNode, Element, FlexDirection, TextNode};
@@ -80,11 +82,11 @@ pub struct ReasoningBudgetPickerState {
 }
 
 impl ReasoningBudgetPickerState {
-    /// The state when the editor mounts: `value`, or the model's own default where nothing was
-    /// chosen or the control does not allow it, and nothing typed.
+    /// The state when the editor mounts: `value` (empty for Default), or the model's own
+    /// default where the control does not allow it, and nothing typed.
     pub fn new(control: &ReasoningControl, value: &str) -> ReasoningBudgetPickerState {
         let draft = Some(value.to_string())
-            .filter(|value| is_supported_reasoning(Some(control), value))
+            .filter(|value| value.is_empty() || is_supported_reasoning(Some(control), value))
             .or_else(|| default_reasoning(control))
             .unwrap_or_default();
         ReasoningBudgetPickerState {
@@ -95,7 +97,13 @@ impl ReasoningBudgetPickerState {
 
     fn step(&mut self, control: &ReasoningControl, direction: BudgetStep) {
         self.entry.clear();
-        if let Some(next) = step_reasoning_budget(control, &self.draft, direction) {
+        // Default steps from the budget it stands for.
+        let from = if self.draft.is_empty() {
+            default_reasoning(control).unwrap_or_default()
+        } else {
+            self.draft.clone()
+        };
+        if let Some(next) = step_reasoning_budget(control, &from, direction) {
             self.draft = next;
         }
     }
@@ -127,7 +135,7 @@ impl ReasoningBudgetPickerState {
             } else {
                 format!("budget:{}", rendered.entry)
             };
-            return if is_supported_reasoning(Some(control), &value) {
+            return if value.is_empty() || is_supported_reasoning(Some(control), &value) {
                 vec![ReasoningBudgetPickerAction::Select(value)]
             } else {
                 Vec::new()
@@ -148,6 +156,9 @@ impl ReasoningBudgetPickerState {
         } else if input.to_lowercase() == "d" && limits.can_disable {
             self.entry.clear();
             self.draft = "budget:0".to_string();
+        } else if input.to_lowercase() == "e" {
+            self.entry.clear();
+            self.draft.clear();
         }
         Vec::new()
     }
@@ -156,10 +167,12 @@ impl ReasoningBudgetPickerState {
 /// The editor as a layout element.
 pub fn view(props: &ReasoningBudgetPickerProps<'_>, state: &ReasoningBudgetPickerState) -> Element {
     let limits = limits(props.control);
-    let shown = if state.entry.is_empty() {
-        state.draft.replacen("budget:", "", 1)
-    } else {
+    let shown = if !state.entry.is_empty() {
         state.entry.clone()
+    } else if state.draft.is_empty() {
+        KnownReasoning::of(props.control).label("")
+    } else {
+        state.draft.replacen("budget:", "", 1)
     };
     BoxNode::new()
         .flex_direction(FlexDirection::Column)
@@ -178,7 +191,8 @@ pub fn view(props: &ReasoningBudgetPickerProps<'_>, state: &ReasoningBudgetPicke
                     limits.min, limits.max
                 ))
                 .text(if limits.auto { " · A auto" } else { "" })
-                .text(if limits.can_disable { " · D off" } else { "" }),
+                .text(if limits.can_disable { " · D off" } else { "" })
+                .text(" · E default"),
         )
         .into()
 }
@@ -233,6 +247,26 @@ mod tests {
             ReasoningBudgetPickerState::new(&control, "budget:5").draft,
             "budget:8192"
         );
+    }
+
+    #[test]
+    fn default_is_shown_saved_and_handed_back_with_e() {
+        let control = budget(false, false, 8192);
+        let mut state = ReasoningBudgetPickerState::new(&control, "");
+        assert_eq!(state.draft, "");
+        let enter = [("", key(|key| key.return_key = true))];
+        assert_eq!(
+            press(&mut state, &control, &enter),
+            [ReasoningBudgetPickerAction::Select(String::new())]
+        );
+        press(
+            &mut state,
+            &control,
+            &[("", key(|key| key.right_arrow = true))],
+        );
+        assert_eq!(state.draft, "budget:9216");
+        press(&mut state, &control, &[("E", Key::default())]);
+        assert_eq!(state.draft, "");
     }
 
     #[test]

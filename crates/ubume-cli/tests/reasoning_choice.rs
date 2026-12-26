@@ -8,6 +8,7 @@ use app_models::{FakeRuntime, contents, ready, with_levels};
 use app_support::{app, host, run_app, saved_config, write};
 use ubume_cli::app::App;
 use ubume_cli::app::models::use_model_catalog::refresh_model_capabilities;
+use ubume_cli::app::models::use_model_picker_model::model_picker;
 use ubume_cli::app::models::use_model_selection::{
     set_model_with_notice, set_reasoning_with_notice,
 };
@@ -15,6 +16,7 @@ use ubume_cli::app::providers::use_provider_route::handle_provider_action;
 use ubume_cli::app::run::prompt_run_prep::{PromptRunLifecycle, prepare_prompt_run};
 use ubume_cli::runtime::event_loop::Application;
 use ubume_core::Host;
+use ubume_core::models::reasoning_control::KnownReasoning;
 use ubume_core::provider_launcher::types::{ProviderId, ProviderPickerAction};
 use ubume_core::provider_launcher::workspace_config::get_provider_workspace_config_file;
 use ubume_core::provider_runtime::types::{ProviderBackendKind, ProviderModel};
@@ -258,4 +260,35 @@ fn codex_without_a_pick_gets_what_its_own_configuration_says() {
     switch_model(&mut app, "opus");
     // It says nothing about Claude.
     assert_eq!(next_run(&app), runs("opus", ""));
+}
+
+#[test]
+fn default_is_named_after_the_level_in_codexs_own_configuration() {
+    let (_sandbox, host) = home(ON_GPT_5);
+    write(
+        &format!("{}/config.toml", host.env.get("CODEX_HOME").expect("set")),
+        "model_reasoning_effort = \"high\"\n",
+    );
+    let mut app = usual(&host, &[]);
+    pick(&mut app, "low");
+    assert_eq!(next_run(&app), runs("gpt-5", "low"));
+    pick(&mut app, "");
+    assert_eq!(next_run(&app), runs("gpt-5", "high"));
+    assert_eq!(app.derived.picked_reasoning, "");
+    assert_eq!(
+        contents(&app, "system").last().map(String::as_str),
+        Some("Reasoning level is now Default (High).")
+    );
+    // The picker says the same: Default is picked, and what it stands for depends on the model.
+    let picker = model_picker(&app);
+    assert_eq!(picker.current_reasoning, "");
+    let default_of = |name: &str| {
+        let row = picker.models.iter().find(|row| row.model == name);
+        KnownReasoning::from(row).label("")
+    };
+    assert_eq!(default_of("gpt-5"), "Default (High)");
+    assert_eq!(default_of("gpt-5-mini"), "Default (Medium)");
+    switch_model(&mut app, "gpt-5-mini");
+    assert_eq!(next_run(&app), runs("gpt-5-mini", "medium"));
+    assert!(contents(&app, "error").is_empty());
 }

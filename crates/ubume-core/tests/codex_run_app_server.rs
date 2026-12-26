@@ -26,7 +26,7 @@ use ubume_core::models::codex_model_capabilities::{
     GetCodexModelCapabilitiesOptions, ModelCapabilitySource, ModelCapabilityStatus,
     ModelListResponse, create_fallback_model_capabilities, find_model_capability,
     format_model_capabilities_list, get_preferred_model_from_capabilities,
-    normalize_codex_model_list_responses, normalize_reasoning_for_model_capabilities,
+    normalize_codex_model_list_responses,
 };
 use ubume_testkit::{FakeExecutable, IsolatedEnv, Report, load_golden};
 
@@ -668,27 +668,6 @@ fn fallback_keeps_models_but_does_not_invent_reasoning_support() {
     assert!(!capabilities.models[0].available);
     assert_eq!(capabilities.models[0].supported_reasoning_levels, None);
     assert_eq!(capabilities.models[0].reasoning_level_count, None);
-}
-
-#[test]
-fn a_picked_level_stays_or_becomes_the_nearest_one_codex_lists() {
-    let capabilities = sample_capabilities();
-    for (model, picked, used) in [
-        ("gpt-5.4", "high", "high"),
-        ("gpt-5.4", "max", "xhigh"),
-        ("gpt-5.4", "minimal", "low"),
-        ("gpt-5.4", "", ""),
-        ("gpt-5.1-codex-mini", "xhigh", "high"),
-        ("gpt-5.1-codex-mini", "low", "medium"),
-        // Codex judges a level for a model that it did not describe.
-        ("missing-model", "xhigh", "xhigh"),
-    ] {
-        assert_eq!(
-            normalize_reasoning_for_model_capabilities(model, picked, Some(&capabilities)),
-            used,
-            "{model} {picked}"
-        );
-    }
 }
 
 #[test]

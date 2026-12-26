@@ -47,6 +47,43 @@ fn host(platform: Platform, env: &[(String, String)]) -> Host {
     )
 }
 
+#[test]
+fn a_configured_level_changes_only_what_default_means() {
+    let page = ModelListResponse {
+        data: Some(json!([
+            { "model": "all", "defaultReasoningEffort": "low",
+              "supportedReasoningEfforts": ["low", "medium", "high"] },
+            { "model": "two", "supportedReasoningEfforts": ["low", "medium"] },
+            { "model": "says nothing" },
+        ])),
+        next_cursor: None,
+    };
+    let listed = normalize_codex_model_list_responses(&[page], 0.0, None).expect("three models");
+    let defaults = |models: &CodexModelCapabilities| -> Vec<Option<String>> {
+        let levels = models.models.iter();
+        levels
+            .map(|model| model.default_reasoning_level.clone())
+            .collect()
+    };
+    let level = |name: &str| Some(name.to_string());
+    assert_eq!(defaults(&listed), [level("low"), None, None]);
+
+    let configured = listed.clone().with_configured_default("high");
+    // A model that lacks the level runs with the nearest one, and an unknown one gets it as it is.
+    assert_eq!(
+        defaults(&configured),
+        [level("high"), level("medium"), level("high")]
+    );
+    let mut restored = configured;
+    for (model, before) in restored.models.iter_mut().zip(&listed.models) {
+        model
+            .default_reasoning_level
+            .clone_from(&before.default_reasoning_level);
+    }
+    assert_eq!(restored, listed, "nothing else changed");
+    assert_eq!(listed.clone().with_configured_default(""), listed);
+}
+
 // ─── Capabilities ────────────────────────────────────────────────────────────────────────
 
 #[derive(Deserialize)]

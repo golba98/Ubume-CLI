@@ -1,9 +1,12 @@
 /**
  * Renders the reference App in-process and records the overlay frame of the provider picker,
- * the provider setup prompt, the model picker, the reasoning picker and the auth panel at three
+ * the provider setup prompt and the auth panel at three
  * sizes: what `golden/cli/overlays_routing_screens.json` holds. Rust draws the same screens in
  * `tests/overlays_routing_screens.rs` from the same files (the golden carries them) and
  * compares them cell by cell.
+ *
+ * The model picker and the reasoning picker are Ubume's own since the redesign: they offer
+ * Default. Their screens of the same scenes are in `snapshots/cli/routing_pickers`.
  *
  * Each frame runs in a child process of its own with a fresh isolated home, so no discovery
  * cache or module state leaks between scenarios. Local servers are pointed at port 1 where
@@ -19,8 +22,6 @@ import { isolate, oracle, writeGolden } from "../lib.ts";
 
 const ENTER = "\r";
 const DOWN = "\x1b[B";
-const RIGHT = "\x1b[C";
-const LEFT = "\x1b[D";
 const ESC = "\x1b";
 const SIZES: [number, number][] = [
   [100, 30],
@@ -78,34 +79,6 @@ const CODEX_ROUTE = {
   },
   providers: NO_SERVERS,
 };
-const CODEX_MODELS = {
-  fetched_at: "2025-11-30T00:00:00.000Z",
-  models: [
-    {
-      slug: "gpt-5.1-codex",
-      display_name: "GPT-5.1 Codex",
-      description: "Coding model",
-      default_reasoning_level: "medium",
-      supported_reasoning_levels: [
-        { effort: "low", description: "Fast" },
-        { effort: "medium", description: "Balanced" },
-        { effort: "high", description: "Deep" },
-      ],
-    },
-    {
-      slug: "gpt-5.1",
-      display_name: "GPT-5.1",
-      description: "General model",
-      default_reasoning_level: "low",
-      supported_reasoning_levels: [
-        { effort: "minimal", description: "Minimal" },
-        { effort: "low", description: "Fast" },
-        { effort: "high", description: "Deep" },
-      ],
-    },
-    { slug: "gpt-5-mini", display_name: "GPT-5 Mini", description: "Small model" },
-  ],
-};
 const LOCAL = {
   activeRoute: {
     providerId: "local",
@@ -156,50 +129,6 @@ const SCENARIOS: Scenario[] = [
     open: "/providers",
     keys: [DOWN, DOWN, DOWN, DOWN, DOWN, ENTER, "r"],
   },
-  { name: "model-picker-claude", setup: { providers: CLAUDE }, open: "/models", keys: [] },
-  {
-    name: "model-picker-claude-moved",
-    setup: { providers: CLAUDE },
-    open: "/models",
-    keys: [DOWN, RIGHT],
-  },
-  {
-    name: "model-picker-codex",
-    setup: { providers: CODEX_ROUTE, codexModels: CODEX_MODELS },
-    open: "/models",
-    keys: [],
-  },
-  {
-    name: "model-picker-codex-moved",
-    setup: { providers: CODEX_ROUTE, codexModels: CODEX_MODELS },
-    open: "/models",
-    keys: [DOWN, RIGHT, RIGHT],
-  },
-  {
-    name: "model-picker-codex-empty",
-    setup: { providers: CODEX_ROUTE },
-    open: "/models",
-    keys: [],
-  },
-  {
-    name: "model-picker-local",
-    setup: { providers: LOCAL, served: ["alpha", "beta", "gamma"] },
-    open: "/models",
-    keys: [],
-  },
-  { name: "model-picker-local-down", setup: { providers: LOCAL_DOWN }, open: "/models", keys: [] },
-  {
-    name: "reasoning-picker",
-    setup: { providers: CODEX_ROUTE, codexModels: CODEX_MODELS },
-    open: "/reasoning",
-    keys: [],
-  },
-  {
-    name: "reasoning-picker-moved",
-    setup: { providers: CODEX_ROUTE, codexModels: CODEX_MODELS },
-    open: "/reasoning",
-    keys: [DOWN],
-  },
   { name: "auth-panel-claude", setup: { providers: CLAUDE }, open: "/auth", keys: [] },
   {
     name: "auth-panel-preference",
@@ -222,7 +151,6 @@ const SCENARIOS: Scenario[] = [
     action: ["anthropic", "launch"],
   },
 ];
-void LEFT;
 void ESC;
 
 /** `SLOWER=3` waits three times as long, for a recording on a busy machine. */

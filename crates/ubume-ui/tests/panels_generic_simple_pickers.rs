@@ -1,13 +1,19 @@
-//! Replays the mode, theme and reasoning picker goldens dumped by
-//! `parity/ui/panels_generic_simple_pickers.ts`: every frame the reference's Ink drew, cell
-//! for cell, and the callbacks after every key.
+//! Replays the mode and theme picker goldens dumped by `parity/ui/panels_generic_simple_pickers.ts`:
+//! every frame the reference's Ink drew, cell for cell, and the callbacks after every key.
+//!
+//! The reasoning picker and the budget editor are Ubume's own: what their keys do is recorded
+//! in `snapshots/ui/reasoning_picker` and typed again from that recording.
 
 mod panel_support;
 
 use panel_support::{Driven, InkInput, Recorded, StepFrame, check_frame, theme};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use ubume_core::models::codex_model_capabilities::ReasoningEffortCapability;
+use ubume_core::models::codex_model_capabilities::{
+    CodexModelCapability, ModelCapabilitySource, ReasoningEffortCapability,
+};
+use ubume_core::models::reasoning_control::KnownReasoning;
+use ubume_core::provider_launcher::types::ProviderId;
 use ubume_core::provider_runtime::types::ReasoningControl;
 use ubume_layout::Element;
 use ubume_term::input::Key;
@@ -64,6 +70,28 @@ struct PropsJson {
     source_label: Option<String>,
 }
 
+impl PropsJson {
+    /// The model the reasoning cases are about, as Codex would list it.
+    fn model(&self) -> CodexModelCapability {
+        CodexModelCapability {
+            id: "m".into(),
+            model: "m".into(),
+            label: "M".into(),
+            description: None,
+            available: true,
+            hidden: false,
+            is_default: false,
+            default_reasoning_level: self.default_reasoning.clone(),
+            supported_reasoning_levels: Some(self.reasoning_levels.clone()),
+            reasoning_level_count: None,
+            reasoning_control: self.control.clone(),
+            reasoning_preference: None,
+            source: ModelCapabilitySource::Runtime,
+            raw: ubume_json::Value::Null,
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Case {
@@ -80,18 +108,8 @@ struct Case {
 }
 
 #[derive(Deserialize)]
-struct Direct {
-    value: String,
-    control: ReasoningControl,
-    columns: usize,
-    initial: Recorded,
-    frames: Vec<StepFrame>,
-}
-
-#[derive(Deserialize)]
 struct Golden {
     cases: Vec<Case>,
-    direct: Vec<Direct>,
 }
 
 /// A mounted picker: a selection panel set up by a builder, or the budget editor.
@@ -117,12 +135,11 @@ impl Panel {
             ),
             "theme" => theme_picker(props.current_theme.as_deref().unwrap_or_default()),
             _ => match reasoning_picker(&ReasoningPickerInputs {
-                control: props.control.as_ref(),
-                current_reasoning: props.current_reasoning.as_deref().unwrap_or_default(),
+                known: KnownReasoning::from(Some(&props.model())),
+                provider_id: ProviderId::Openai,
+                picked: props.current_reasoning.as_deref().unwrap_or_default(),
                 current_model: props.current_model.as_deref().unwrap_or_default(),
-                reasoning_levels: &props.reasoning_levels,
-                default_reasoning: props.default_reasoning.as_deref(),
-                source_label: props.source_label.as_deref(),
+                source_label: props.source_label.as_deref().unwrap_or("From Codex"),
             }) {
                 ReasoningPicker::Levels(spec) => spec,
                 ReasoningPicker::Budget { control, value } => {
@@ -363,33 +380,21 @@ fn simple_pickers_match_the_reference() {
         );
         recorded.push(keys);
     }
-    for direct in &golden.direct {
-        let panel = Panel::budget(direct.control.clone(), &direct.value);
-        let what = |step: &str| format!("budget editor {:?} {step}", direct.value);
-        let props = json!({
-            "picker": "budget",
-            "control": direct.control,
-            "value": direct.value,
-        });
-        let mut keys = key_case("budget editor", props, &panel);
-        // The editor draws without theme colors, so any theme serves.
-        keys.steps = replay(
-            &mut report,
-            &what,
-            panel,
-            "dark",
-            direct.columns,
-            &direct.initial,
-            &direct.frames,
-        );
-        recorded.push(keys);
-    }
     report.finish("panels_generic_simple_pickers");
 
     let mut snapshots = Snapshots::new(RECORDING);
     snapshots.keys("keys", &recorded);
     snapshots.finish();
-    rerun_keys(RECORDING, "keys", |case| {
+    type_again(RECORDING);
+}
+
+#[test]
+fn the_keys_of_the_reasoning_picker_do_what_they_did() {
+    type_again("ui/reasoning_picker");
+}
+
+fn type_again(recording: &str) {
+    rerun_keys(recording, "keys", |case| {
         let mut panel = opened(&case.props);
         let mut ink = InkInput::new();
         case.rerun((Vec::new(), panel.recorded_state(ink.focused)), |step| {

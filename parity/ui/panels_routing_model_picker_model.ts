@@ -7,6 +7,13 @@
  * selections and row budgets for a set of scroll offsets, source markers, layouts and active
  * models.
  *
+ * Which reasoning a model takes is Ubume's own rule since the redesign. So the draft's reasoning
+ * is left out of what is recorded, as are the reference's normalisation and level list: of the
+ * draft only the highlighted row and its model are compared.
+ *
+ * A grouped row of Antigravity variants starts with the level chosen for any name of the family,
+ * the reference's with that of the first: `reasoningPreference` of grouped rows is left out.
+ *
  * The window goes to its own file (`panels_routing_model_picker_window.json`); its sweep is stored
  * compactly: one character per output field in base 36, in the loop order of `ranges`.
  */
@@ -140,14 +147,15 @@ const perModel = pool.map((m) => {
     identifiedBy: ids.map((id) => [id, model.isModelIdentifiedBy(m, id)]),
     name: model.getModelName(m),
     compactName: model.getCompactModelName(m),
-    reasoningLevels: model.getReasoningLevels(m),
     variantReasoning: ids.map((id) => [id, model.getVariantReasoning(m, id)]),
     resolved: reasonings.flatMap((reasoning) => ids.slice(0, 3).map((current) => [reasoning, current, model.resolveVariantModelId(m, reasoning, current)])),
-    normalized: reasonings.map((reasoning) => [reasoning, model.normalizeDraftReasoning(m, reasoning)]),
   };
 });
 
 // ─── List functions ──────────────────────────────────────────────────────────
+
+/** The part of a draft that is compared. */
+const row = ({ cursor, identity }: Any) => ({ cursor, identity });
 
 const LABELS = ["Claude", "OpenAI", "Google", "claude", "Antigravity"];
 const lists: unknown[] = [];
@@ -162,8 +170,12 @@ for (let i = 0; i < 500; i++) {
     currentReasoning,
     initialCursor: model.getInitialCursor(models, current),
     sourceMarkers: LABELS.map((label) => model.getModelSourceMarker(models, label)),
-    collapsed: model.collapseGeminiEffortVariants(models),
-    init: model.initModelPickerSelection({ models, currentModel: current, currentReasoning }),
+    collapsed: model.collapseGeminiEffortVariants(models).map((entry: Any) => {
+      if (!(entry.raw && Array.isArray(entry.raw.variantIds))) return entry;
+      const { reasoningPreference: _, ...rest } = entry;
+      return rest;
+    }),
+    init: row(model.initModelPickerSelection({ models, currentModel: current, currentReasoning })),
   });
 }
 
@@ -175,7 +187,7 @@ for (let t = 0; t < 300; t++) {
   const current = anyId();
   const currentReasoning = pick(random, REASONINGS);
   let state = model.initModelPickerSelection({ models: resolve(indexes), currentModel: current, currentReasoning });
-  const init = { models: indexes, currentModel: current, currentReasoning, state };
+  const init = { models: indexes, currentModel: current, currentReasoning, state: row(state) };
   const steps: unknown[] = [];
   const length = 20 + Math.floor(random() * 30);
   for (let s = 0; s < length; s++) {
@@ -205,7 +217,7 @@ for (let t = 0; t < 300; t++) {
       recorded = { type: "sync", models: indexes, ...sync };
     }
     state = model.modelPickerSelectionReducer(state, action);
-    steps.push({ action: recorded, state });
+    steps.push({ action: recorded, state: row(state) });
   }
   traces.push({ init, steps });
 }

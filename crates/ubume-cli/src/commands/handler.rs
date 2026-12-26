@@ -21,13 +21,14 @@ use ubume_core::config::runtime_config::{
 use ubume_core::config::settings::{
     AVAILABLE_THEMES, AuthPreference, LEGACY_FALLBACK_MODELS, LegacyDirectoryDisplayMode,
     UserSettingValues, WorkspaceDisplayMode, format_auth_preference_label,
-    format_mode_command_help, format_mode_label, format_reasoning_label, format_theme_label,
+    format_mode_command_help, format_mode_label, format_theme_label,
     format_workspace_display_mode_label, normalize_legacy_directory_display_mode,
     resolve_mode_command,
 };
 use ubume_core::models::codex_model_capabilities::{
     CodexModelCapabilities, find_model_capability, get_selectable_model_capabilities,
 };
+use ubume_core::models::reasoning_control::KnownReasoning;
 use ubume_core::workspace::launch_context::WorkspaceCommandContext;
 use ubume_core::workspace::project_instructions::ProjectInstructionsLoadResult;
 use ubume_json::{Object, Value};
@@ -260,6 +261,9 @@ pub struct CommandContext<'a> {
     pub workspace: &'a WorkspaceCommandContext,
     /// The approximate token usage of the active conversation.
     pub tokens_used: Option<f64>,
+    /// The model of the route in use. A resumed conversation has its own, which the
+    /// configuration does not name.
+    pub route_model_id: &'a str,
     /// The models of the active route, once discovery has run.
     pub model_capabilities: Option<&'a CodexModelCapabilities>,
     /// The live route report: it replaces the static one of `/route` and follows `/status`.
@@ -300,15 +304,25 @@ pub fn format_writable_roots(roots: &[String]) -> String {
         .join("\n")
 }
 
-/// The canonical reasoning level for what the user typed: lowercased, with "extra high"
-/// standing for "xhigh".
-fn expand_reasoning_aliases(arg: &str) -> String {
-    let normalized = js_to_lower_case(arg);
-    if normalized == "extra high" {
-        "xhigh".to_string()
-    } else {
-        normalized
-    }
+/// What is known about the reasoning of `model`.
+fn known_reasoning<'a>(context: &CommandContext<'a>, model: &str) -> KnownReasoning<'a> {
+    KnownReasoning::from(find_model_capability(context.model_capabilities, model))
+}
+
+/// `report` with the level's words after `start`. The formatters write a level's bare name,
+/// and only what is known about the model has the words for a default and for a budget.
+fn with_reasoning_words(report: String, start: &str, words: &str) -> String {
+    let lines: Vec<String> = report
+        .split('\n')
+        .map(|line| match line.strip_prefix(start) {
+            Some(rest) => {
+                let source = rest.find(" <- ").map_or("", |at| &rest[at..]);
+                format!("{start}{words}{source}")
+            }
+            None => line.to_string(),
+        })
+        .collect();
+    lines.join("\n")
 }
 
 /// A runtime policy control that only knows `<control>`, `<control> status` and
@@ -616,7 +630,7 @@ fn build_help_message(context: &CommandContext<'_>) -> String {
     );
     let reasoning_line = format!(
         "  Current reasoning: {}",
-        format_reasoning_label(&context.runtime.reasoning_level)
+        known_reasoning(context, context.route_model_id).label(&context.runtime.reasoning_level)
     );
     let plan_line = format!(
         "  Current plan mode: {}",
@@ -647,7 +661,7 @@ fn build_help_message(context: &CommandContext<'_>) -> String {
         "  /model [name]      Switch model (no arg opens picker)",
         &mode_line,
         "                     suggest = read-only-style prompting, auto-edit = file edits, full-auto = strongest autonomy",
-        "  /reasoning [level] Set reasoning level (no arg opens picker)",
+        "  /reasoning [level] Set reasoning level or default (no arg opens picker)",
         "  /plan [on|off]     Show or toggle session plan mode",
         "  /setting, /settings Open the settings picker",
         "  /setting workspace [dir|name|simple] Control the header workspace label",
@@ -845,9 +859,8 @@ fn handle_mode_command(
     ))
 }
 
-/// `/reasoning`: without an argument opens the reasoning picker. With one, the level must be
-/// one the active model advertises; without model metadata the level is accepted but flagged
-/// as unverified.
+/// `/reasoning`: without an argument opens the reasoning picker. With one, reads the value;
+/// whether the model takes it is decided where it is set.
 fn handle_reasoning_command(
     arg: &str,
     _normalized_arg: &str,
@@ -856,36 +869,12 @@ fn handle_reasoning_command(
     if arg.is_empty() {
         return CommandResult::action(CommandAction::OpenReasoningPicker);
     }
-    let requested_level = expand_reasoning_aliases(arg);
-    let detected_levels = find_model_capability(context.model_capabilities, &context.runtime.model)
-        .and_then(|capability| capability.supported_reasoning_levels.as_ref());
-    match detected_levels {
-        Some(levels) if levels.iter().any(|level| level.id == requested_level) => {
-            let message = format!(
-                "Reasoning level switched to {}",
-                format_reasoning_label(&requested_level)
-            );
-            CommandResult::applied(CommandAction::Reasoning, requested_level, message)
-        }
-        Some(levels) => {
-            let valid_levels = levels
-                .iter()
-                .map(|level| level.id.as_str())
-                .collect::<Vec<_>>()
-                .join(", ");
-            CommandResult::unknown(format!(
-                "Unknown reasoning level for {}: {arg}. Valid: {valid_levels}",
-                context.runtime.model
-            ))
-        }
-        None => {
-            let message = format!(
-                "Reasoning level switched to {} (runtime metadata unavailable; unverified until runtime)",
-                format_reasoning_label(&requested_level)
-            );
-            CommandResult::applied(CommandAction::Reasoning, requested_level, message)
-        }
+    let mut level = known_reasoning(context, context.route_model_id).read(&js_to_lower_case(arg));
+    // An empty value counts as none at all, so Default keeps its word.
+    if level.is_empty() {
+        level = "default".to_string();
     }
+    CommandResult::applied(CommandAction::Reasoning, level, "")
 }
 
 /// `/plan`: shows the plan mode, or turns it `on` or `off`.
@@ -1126,7 +1115,12 @@ fn handle_config_command(
     if arg.is_empty() || normalized_arg == "status" {
         return CommandResult::message(
             CommandAction::ConfigStatus,
-            format_layered_config_status(context.config),
+            with_reasoning_words(
+                format_layered_config_status(context.config),
+                "    - reasoningLevel: ",
+                &known_reasoning(context, &context.config.runtime.model)
+                    .label(&context.config.runtime.reasoning_level),
+            ),
         );
     }
     if normalized_arg == "trust" || normalized_arg == "trust status" {
@@ -1192,13 +1186,19 @@ fn runtime_status_text(
     context: &CommandContext<'_>,
     project_instructions: Option<&ProjectInstructionsLoadResult>,
 ) -> String {
-    format_runtime_status(
+    let report = format_runtime_status(
         context.resolved_runtime,
         &RuntimeStatusContext {
             workspace_root: context.workspace.root.clone(),
             tokens_used: context.tokens_used,
             project_instructions: project_instructions.cloned(),
         },
+    );
+    let level = &context.resolved_runtime.reasoning_level;
+    with_reasoning_words(
+        report,
+        "  Reasoning: ",
+        &known_reasoning(context, context.route_model_id).label(level),
     )
 }
 

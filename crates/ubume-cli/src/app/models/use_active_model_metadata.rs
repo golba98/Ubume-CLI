@@ -3,13 +3,12 @@
 //!
 //! The capabilities come from the OpenAI capability snapshot or, for other providers, from
 //! their model catalog; [`Derived`](crate::app::state::derived::Derived) holds them. This
-//! module adds the reasoning levels and where Claude's options came from, the notice for a
+//! module adds where the reasoning options came from, the notice for a
 //! model that does not offer the reasoning picked for it, and the effect that resolves the
 //! model's context length and publishes it to the session state and the provider's diagnostics.
 
 use indexmap::IndexMap;
-use ubume_core::models::codex_model_capabilities::ReasoningEffortCapability;
-use ubume_core::models::reasoning_control::KnownReasoning;
+use ubume_core::models::reasoning_control::{KnownReasoning, reasoning_tool};
 use ubume_core::provider_launcher::local_connection::local_backend_settings;
 use ubume_core::provider_launcher::types::{LocalBackendId, ProviderId, ProviderWorkspaceOverride};
 use ubume_core::provider_runtime::context_metadata::{
@@ -45,24 +44,22 @@ impl ActiveModelMetadataHook {
     }
 }
 
-/// The reasoning levels the active route's model offers.
-pub fn current_reasoning_capabilities(app: &App) -> &[ReasoningEffortCapability] {
-    app.derived
-        .model_capability()
-        .and_then(|capability| capability.supported_reasoning_levels.as_deref())
-        .unwrap_or_default()
-}
-
-/// Where Claude's reasoning options came from, for the reasoning picker. Only the Anthropic
-/// route has one.
-pub fn current_reasoning_source_label(app: &App) -> Option<&'static str> {
-    (app.derived.active_route.provider_id == ProviderId::Anthropic).then(|| {
-        claude_reasoning_source_label(
-            app.derived
-                .model_capability()
-                .map(|capability| &capability.raw),
+/// Where the reasoning levels of the active route's model came from, for the reasoning
+/// picker.
+pub fn current_reasoning_source_label(app: &App) -> String {
+    let route = &app.derived.active_route;
+    if route.provider_id == ProviderId::Anthropic {
+        let raw = app
+            .derived
+            .model_capability()
+            .map(|capability| &capability.raw);
+        claude_reasoning_source_label(raw).to_string()
+    } else {
+        format!(
+            "From {}",
+            reasoning_tool(route.provider_id, route.local_backend)
         )
-    })
+    }
 }
 
 /// Label for where Claude's reasoning options came from, from the model's own record.

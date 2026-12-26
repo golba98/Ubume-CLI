@@ -24,6 +24,7 @@ use ubume_core::models::codex_model_capabilities::{
     CodexModelCapabilities, CodexModelCapability, ModelCapabilitySource, ModelCapabilityStatus,
     ReasoningEffortCapability,
 };
+use ubume_core::provider_runtime::types::ReasoningControl;
 use ubume_core::workspace::launch_context::WorkspaceCommandContext;
 use ubume_core::workspace::project_instructions::{
     ProjectInstructions, ProjectInstructionsLoadResult,
@@ -132,6 +133,7 @@ impl OwnedContext {
             settings: self.settings,
             workspace: &self.workspace,
             tokens_used: self.tokens_used,
+            route_model_id: &self.runtime.model,
             model_capabilities: self.model_capabilities.as_ref(),
             route_status_message: self.route_status_message.as_deref(),
             active_route_provider_label: self.active_route_provider_label.as_deref(),
@@ -223,13 +225,20 @@ const LOCAL_BUILD: &str = "  cargo build --release --locked  Build the program f
   ./target/release/ubume          Run that build without replacing ubume
 ";
 
+/// `/help` says that `/reasoning` takes Default.
+const REFERENCE_REASONING_HELP: &str =
+    "  /reasoning [level] Set reasoning level (no arg opens picker)";
+const REASONING_HELP: &str =
+    "  /reasoning [level] Set reasoning level or default (no arg opens picker)";
+
 fn golden_fields(record: &Object) -> BTreeMap<String, String> {
     record
         .iter()
         .map(|(key, value)| match value {
             Value::String(text) => (
                 key.clone(),
-                text.replace(REFERENCE_LOCAL_BUILD, LOCAL_BUILD),
+                text.replace(REFERENCE_LOCAL_BUILD, LOCAL_BUILD)
+                    .replace(REFERENCE_REASONING_HELP, REASONING_HELP),
             ),
             other => panic!("{key} is not text: {other}"),
         })
@@ -482,67 +491,91 @@ fn opens_the_reasoning_picker_when_reasoning_has_no_argument() {
     );
 }
 
-#[test]
-fn accepts_explicit_reasoning_levels() {
-    let result = run_base("/reasoning medium");
-    assert_eq!(result.action, CommandAction::Reasoning);
-    assert_eq!(result.value.as_deref(), Some("medium"));
+/// What `/reasoning <typed>` asks to set.
+fn asked(typed: &str, context: &OwnedContext) -> String {
+    let result = run(&format!("/reasoning {typed}"), context).expect("a command");
+    assert_eq!(result.action, CommandAction::Reasoning, "{typed}");
+    result.value.expect("a value")
 }
 
 #[test]
-fn accepts_extra_high_reasoning_aliases() {
-    let result = run_base("/reasoning extra high");
-    assert_eq!(result.action, CommandAction::Reasoning);
-    assert_eq!(result.value.as_deref(), Some("xhigh"));
-}
-
-#[test]
-fn validates_reasoning_against_detected_levels_for_the_active_model() {
+fn reasoning_with_a_value_reads_it_and_leaves_the_deciding_to_the_app() {
     let context = with_capabilities(
         with_runtime(base_context(), model_runtime("dynamic-two", Some("medium"))),
         dynamic_capabilities(),
     );
-    let accepted = run("/reasoning high", &context).unwrap();
-    assert_eq!(accepted.action, CommandAction::Reasoning);
-    assert_eq!(accepted.value.as_deref(), Some("high"));
-
-    let rejected = run("/reasoning xhigh", &context).unwrap();
-    assert_eq!(rejected.action, CommandAction::Unknown);
-    assert!(message(&rejected).contains("Valid: medium, high"));
+    for (typed, value) in [
+        ("medium", "medium"),
+        ("HIGH", "high"),
+        ("Default", "default"),
+        ("extra high", "xhigh"),
+        ("x-high", "xhigh"),
+        // What the model does not offer is refused where it is set.
+        ("ultra", "ultra"),
+        ("8k", "8k"),
+    ] {
+        assert_eq!(asked(typed, &context), value);
+        // Nothing is known about the model: the word is read the same.
+        assert_eq!(asked(typed, &base_context()), value);
+    }
 }
 
 #[test]
-fn validates_ultra_from_the_active_model_s_real_metadata() {
-    let catalog = capabilities(vec![
-        capability(
-            "gpt-5.6-sol",
-            &["low", "medium", "high", "xhigh", "max", "ultra"],
-        ),
-        capability("gpt-5.5", &["low", "medium", "high", "xhigh"]),
-    ]);
-    let sol = with_capabilities(
-        with_runtime(base_context(), model_runtime("gpt-5.6-sol", None)),
-        catalog.clone(),
+fn reasoning_reads_a_number_of_tokens_for_a_model_that_takes_a_budget() {
+    let mut budgeted = capability("budgeted", &[]);
+    budgeted.reasoning_control = Some(ReasoningControl::Budget {
+        min: 1024,
+        max: 32768,
+        r#default: 8192,
+        auto: true,
+        can_disable: true,
+    });
+    let context = with_capabilities(
+        with_runtime(base_context(), model_runtime("budgeted", None)),
+        capabilities(vec![budgeted]),
     );
-    assert_eq!(
-        run("/reasoning ultra", &sol).unwrap().action,
-        CommandAction::Reasoning
+    for (typed, value) in [
+        ("8000", "budget:8000"),
+        ("8,000", "budget:8000"),
+        ("8k", "budget:8000"),
+        ("off", "budget:0"),
+        ("auto", "auto"),
+        ("default", "default"),
+    ] {
+        assert_eq!(asked(typed, &context), value, "{typed}");
+    }
+}
+
+/// A Codex model that names Medium as its default.
+fn with_known_default(level: Option<&str>) -> OwnedContext {
+    let mut model = capability("known", &["low", "medium"]);
+    model.default_reasoning_level = Some("medium".to_string());
+    let mut context = with_capabilities(
+        with_runtime(base_context(), model_runtime("known", level)),
+        capabilities(vec![model]),
     );
-    let gpt55 = with_capabilities(
-        with_runtime(base_context(), model_runtime("gpt-5.5", None)),
-        catalog,
-    );
-    let rejected = run("/reasoning ultra", &gpt55).unwrap();
-    assert_eq!(rejected.action, CommandAction::Unknown);
-    assert!(message(&rejected).contains("Valid: low, medium, high, xhigh"));
+    context.resolved_runtime.reasoning_level = context.runtime.reasoning_level.clone();
+    context.config.runtime.reasoning_level = context.runtime.reasoning_level.clone();
+    context.config.runtime.model = context.runtime.model.clone();
+    context
 }
 
 #[test]
-fn accepts_unverified_reasoning_ids_when_runtime_metadata_is_unavailable() {
-    let result = run_base("/reasoning ultra");
-    assert_eq!(result.action, CommandAction::Reasoning);
-    assert_eq!(result.value.as_deref(), Some("ultra"));
-    assert!(message(&result).contains("metadata unavailable; unverified"));
+fn help_status_and_config_say_which_level_default_stands_for() {
+    let context = with_known_default(Some(""));
+    for (command, line) in [
+        ("/help", "  Current reasoning: Default (Medium)"),
+        ("/status", "  Reasoning: Default (Medium)"),
+        ("/config", "    - reasoningLevel: Default (Medium) <- "),
+    ] {
+        let result = run(command, &context).expect("a command");
+        assert!(message(&result).contains(line), "{}", message(&result));
+    }
+    // Where nothing is known about the model, only the word.
+    let mut unknown = base_context();
+    unknown.resolved_runtime.reasoning_level = String::new();
+    let status = run("/status", &unknown).expect("a command");
+    assert!(message(&status).contains("  Reasoning: Default\n"));
 }
 
 #[test]

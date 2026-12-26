@@ -20,7 +20,7 @@ use crate::models::model_cache::{
     CachedProviderModels, SeedOptions, load_seeded_codex_capabilities, save_cached_provider_models,
 };
 use crate::models::model_catalog::{CatalogContext, catalog_context_key};
-use crate::models::reasoning_control::{nearest_level, reconcile_reasoning};
+use crate::models::reasoning_control::KnownReasoning;
 use crate::process::process_validation::RealFiles;
 use crate::provider_runtime::types::{
     ProviderId, ProviderModel, ProviderModelSource, ReasoningControl,
@@ -89,6 +89,24 @@ pub struct CodexModelCapabilities {
     pub executable: Option<String>,
     /// Why discovery fell back, when it did.
     pub error: Option<String>,
+}
+
+impl CodexModelCapabilities {
+    /// The same models with `configured`, the level that Codex's own configuration names, as
+    /// their default: without a pick they run with it, or with the nearest one they offer.
+    pub fn with_configured_default(mut self, configured: &str) -> CodexModelCapabilities {
+        for model in &mut self.models {
+            let level = KnownReasoning::from(Some(&*model)).settle(ProviderId::Openai, configured);
+            if level.is_empty() {
+                continue;
+            }
+            if let Some(ReasoningControl::Levels { r#default, .. }) = &mut model.reasoning_control {
+                r#default.clone_from(&level);
+            }
+            model.default_reasoning_level = Some(level);
+        }
+        self
+    }
 }
 
 /// How long live discovery may take, in milliseconds.
@@ -654,26 +672,6 @@ pub fn get_preferred_model_from_capabilities(
         .find(|model| model.is_default)
         .or_else(|| selectable.first())
         .map_or_else(|| current_model.to_string(), |model| model.model.clone())
-}
-
-/// The reasoning level to use with `model` for the one that was picked: the same when the model
-/// offers it, else the nearest one it does offer, and Default for Default. When nothing is known
-/// about the model's levels the pick stays, for the provider to judge.
-pub fn normalize_reasoning_for_model_capabilities(
-    model: &str,
-    current_reasoning: &str,
-    capabilities: Option<&CodexModelCapabilities>,
-) -> String {
-    let Some(capability) = find_model_capability(capabilities, model) else {
-        return current_reasoning.to_string();
-    };
-    if let Some(control) = &capability.reasoning_control {
-        return reconcile_reasoning(Some(control), current_reasoning);
-    }
-    match &capability.supported_reasoning_levels {
-        Some(levels) if !levels.is_empty() => nearest_level(levels, current_reasoning),
-        _ => current_reasoning.to_string(),
-    }
 }
 
 /// The model list as text: where it came from, then each shown model with its reasoning

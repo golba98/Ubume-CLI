@@ -1,0 +1,33 @@
+100 columns, 24 rows
+|╭───────────────────────────────────────────────────────────────────────────────────────────────╮
+|│ Select model · LM Studio   ↑↓ model · ←→ effort · R refresh · Enter · Esc                     │
+|│ Choose a LM Studio model to use inside Ubume.                                                 │
+|│ Reasoning: Default (8,192 tokens)                                                             │
+|│ > Budgeted                                                                                 ✓  │
+|│ Thinking budget: Default (8,192 tokens) · ←/→ adjust · A automatic · D off                    │
+|╰───────────────────────────────────────────────────────────────────────────────────────────────╯
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+styles
+0: 0-96 #7dcfff
+1: 0 #7dcfff, 2-7 #bb9af7 bold, 9-13 #bb9af7 bold, 15 #bb9af7 bold, 17-18 #bb9af7 bold, 20-25 #bb9af7 bold, 29-30 #bb9af7 bold, 32-36 #bb9af7 bold, 38 #bb9af7 bold, 40-41 #bb9af7 bold, 43-48 #bb9af7 bold, 50 #bb9af7 bold, 52 #bb9af7 bold, 54-60 #bb9af7 bold, 62 #bb9af7 bold, 64-68 #bb9af7 bold, 70 #bb9af7 bold, 72-74 #bb9af7 bold, 96 #7dcfff
+2: 0 #7dcfff, 2-7 #9aa5ce, 9 #9aa5ce, 11-12 #9aa5ce, 14-19 #9aa5ce, 21-25 #9aa5ce, 27-28 #9aa5ce, 30-32 #9aa5ce, 34-39 #9aa5ce, 41-46 #9aa5ce, 96 #7dcfff
+3: 0 #7dcfff, 2-11 #9aa5ce, 13-19 #9aa5ce, 21-26 #9aa5ce, 28-34 #9aa5ce, 96 #7dcfff
+4: 0 #7dcfff, 2 #bb9af7, 4-11 #e2d9fa bold, 93 #565f89, 96 #7dcfff
+5: 0 #7dcfff, 2-9 #bb9af7, 11-17 #bb9af7, 19-25 #bb9af7, 27-32 #bb9af7, 34-40 #bb9af7, 42 #bb9af7, 44-46 #bb9af7, 48-53 #bb9af7, 55 #bb9af7, 57 #bb9af7, 59-67 #bb9af7, 69 #bb9af7, 71 #bb9af7, 73-75 #bb9af7, 96 #7dcfff
+6: 0-96 #7dcfff

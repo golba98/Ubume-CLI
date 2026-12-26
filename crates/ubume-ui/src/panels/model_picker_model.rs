@@ -1,6 +1,6 @@
 //! The pure half of the model picker: model identity and display names, the grouping of
-//! per-effort model variants, reasoning normalisation, the draft-selection reducer and the
-//! responsive window.
+//! per-effort model variants, the draft-selection reducer and the responsive window. Which
+//! reasoning a model takes is decided by [`KnownReasoning`].
 //!
 //! [`super::model_picker_screen`] draws the picker and handles its keys; everything here is
 //! deterministic, so the selection rules (in particular the recovery when the model list
@@ -18,12 +18,9 @@ use std::collections::{HashMap, HashSet};
 use indexmap::IndexMap;
 use ubume_core::config::settings::format_reasoning_label;
 use ubume_core::models::codex_model_capabilities::{
-    CodexModelCapabilities, CodexModelCapability, ModelCapabilityStatus, ReasoningEffortCapability,
-    normalize_reasoning_for_model_capabilities,
+    CodexModelCapability, ReasoningEffortCapability,
 };
-use ubume_core::models::reasoning_control::{
-    BudgetStep, reconcile_reasoning, step_reasoning_budget,
-};
+use ubume_core::models::reasoning_control::{BudgetStep, KnownReasoning};
 use ubume_core::provider_runtime::types::{ReasoningControl, ReasoningTransport};
 use ubume_json::{Object, Value};
 
@@ -104,13 +101,6 @@ pub fn get_compact_model_name(model: &CodexModelCapability) -> String {
         &model.label
     };
     format!("{name}{}", mistral_execution_suffix(model, true))
-}
-
-/// The discrete reasoning levels a model offers (empty when none or unknown).
-pub fn get_reasoning_levels(model: Option<&CodexModelCapability>) -> &[ReasoningEffortCapability] {
-    model
-        .and_then(|model| model.supported_reasoning_levels.as_deref())
-        .unwrap_or_default()
 }
 
 /// Where a Claude Code model list came from (the installed package, the command, the cache,
@@ -328,6 +318,11 @@ pub fn collapse_gemini_effort_variants(
                 transport: ReasoningTransport::Variant,
             }),
             raw: with_variant_ids(&existing.raw, ids),
+            // The level chosen for the family, whichever of its names it was saved under.
+            reasoning_preference: existing
+                .reasoning_preference
+                .clone()
+                .or_else(|| model.reasoning_preference.clone()),
             ..existing.clone()
         };
         groups.insert(family.to_string(), merged);
@@ -380,35 +375,6 @@ pub fn resolve_variant_model_id(
         .unwrap_or_else(|| model.model.clone())
 }
 
-// ─── Reasoning ───────────────────────────────────────────────────────────────────────────
-
-/// Brings a reasoning value inside what the model supports: through its advertised
-/// reasoning control when it has one, else by the Codex capability rules.
-pub fn normalize_draft_reasoning(model: Option<&CodexModelCapability>, reasoning: &str) -> String {
-    let Some(model) = model else {
-        return reasoning.to_string();
-    };
-    if let Some(control) = &model.reasoning_control {
-        return reconcile_reasoning(Some(control), reasoning);
-    }
-    let capabilities = CodexModelCapabilities {
-        status: ModelCapabilityStatus::Ready,
-        source: model.source,
-        models: vec![model.clone()],
-        discovered_at: 0.0,
-        executable: None,
-        error: None,
-    };
-    normalize_reasoning_for_model_capabilities(&model.model, reasoning, Some(&capabilities))
-}
-
-fn reasoning_index(levels: &[ReasoningEffortCapability], reasoning: &str) -> usize {
-    levels
-        .iter()
-        .position(|level| level.id == reasoning)
-        .unwrap_or(0)
-}
-
 // ─── Draft selection reducer ─────────────────────────────────────────────────────────────
 
 /// The picker's draft. `identity` is the model id of the highlighted row, so the highlight
@@ -419,11 +385,9 @@ pub struct ModelPickerSelection {
     pub cursor: usize,
     /// The highlighted row's model id; `None` when the list was empty.
     pub identity: Option<String>,
-    /// The drafted reasoning value.
+    /// The drafted value as picked, which may be more than the model offers; empty for
+    /// Default. A step replaces it with a value the model has.
     pub reasoning: String,
-    /// For Claude models: the reasoning the user asked for, kept while a stale capability
-    /// list cannot offer it, until fresh discovery arrives.
-    pub requested_reasoning: Option<String>,
 }
 
 /// A step up or down a list.
@@ -495,18 +459,22 @@ pub enum ModelPickerSelectionAction<'a> {
     },
 }
 
-/// Whether a model's raw record says it is a Claude model, which keeps the requested
-/// reasoning beside the draft.
-fn is_claude_model(model: Option<&CodexModelCapability>) -> bool {
-    let Some(raw) = model.and_then(|model| model.raw.as_object()) else {
-        return false;
+/// What a row starts with: what was picked for the model in use, else for the row's model,
+/// else Default. A variant in use says its level in its name.
+fn row_start(
+    model: Option<&CodexModelCapability>,
+    current_model: &str,
+    current_reasoning: &str,
+) -> String {
+    let Some(model) = model else {
+        return current_reasoning.to_string();
     };
-    raw.get("providerId").and_then(Value::as_str) == Some("anthropic")
-        || raw.contains_key("effortSource")
-        || raw
-            .get("source")
-            .and_then(Value::as_str)
-            .is_some_and(|source| source.starts_with("claude-code"))
+    if is_model_identified_by(model, current_model) {
+        get_variant_reasoning(Some(model), current_model)
+            .unwrap_or_else(|| current_reasoning.to_string())
+    } else {
+        model.reasoning_preference.clone().unwrap_or_default()
+    }
 }
 
 /// The draft when the picker opens: the active model highlighted, with its reasoning (the
@@ -518,39 +486,23 @@ pub fn init_model_picker_selection(
 ) -> ModelPickerSelection {
     let cursor = get_initial_cursor(models, current_model);
     let model = models.get(cursor);
-    let requested = get_variant_reasoning(model, current_model)
-        .unwrap_or_else(|| current_reasoning.to_string());
     ModelPickerSelection {
         cursor,
         identity: model.map(|model| model.model.clone()),
-        reasoning: normalize_draft_reasoning(model, &requested),
-        requested_reasoning: is_claude_model(model).then(|| current_reasoning.to_string()),
+        reasoning: row_start(model, current_model, current_reasoning),
     }
 }
 
-/// Highlights `index` (held inside the list); the new row's preferred reasoning wins when it
-/// has one.
-fn highlight(
-    state: &ModelPickerSelection,
-    models: &[CodexModelCapability],
-    index: i64,
-) -> ModelPickerSelection {
+/// Highlights `index` (held inside the list) with what was picked for that row's model.
+fn highlight(models: &[CodexModelCapability], index: i64) -> ModelPickerSelection {
     let cursor = (models.len() as i64 - 1).min(index).max(0) as usize;
     let model = models.get(cursor);
-    let claude = is_claude_model(model);
-    let requested = match model.and_then(|model| model.reasoning_preference.clone()) {
-        Some(preference) => preference,
-        None if claude => state
-            .requested_reasoning
-            .clone()
-            .unwrap_or_else(|| state.reasoning.clone()),
-        None => state.reasoning.clone(),
-    };
     ModelPickerSelection {
         cursor,
         identity: model.map(|model| model.model.clone()),
-        reasoning: normalize_draft_reasoning(model, &requested),
-        requested_reasoning: claude.then_some(requested),
+        reasoning: model
+            .and_then(|model| model.reasoning_preference.clone())
+            .unwrap_or_default(),
     }
 }
 
@@ -566,58 +518,29 @@ pub fn model_picker_selection_reducer(
 ) -> ModelPickerSelection {
     match action {
         ModelPickerSelectionAction::Move { models, direction } => {
-            highlight(state, models, state.cursor as i64 + direction.delta())
+            highlight(models, state.cursor as i64 + direction.delta())
         }
-        ModelPickerSelectionAction::Select { models, index } => highlight(state, models, index),
+        ModelPickerSelectionAction::Select { models, index } => highlight(models, index),
         ModelPickerSelectionAction::SetReasoning { reasoning } => ModelPickerSelection {
             reasoning: reasoning.to_string(),
-            requested_reasoning: state
-                .requested_reasoning
-                .as_ref()
-                .map(|_| reasoning.to_string()),
             ..state.clone()
         },
-        ModelPickerSelectionAction::StepReasoning { models, direction } => {
-            let model = models.get(state.cursor);
-            if let Some(control @ ReasoningControl::Budget { .. }) =
-                model.and_then(|model| model.reasoning_control.as_ref())
-            {
-                return ModelPickerSelection {
-                    reasoning: step_reasoning_budget(control, &state.reasoning, direction.budget())
-                        .unwrap_or_else(|| state.reasoning.clone()),
-                    ..state.clone()
-                };
-            }
-            let levels = get_reasoning_levels(model);
-            if levels.len() <= 1 {
-                return state.clone();
-            }
-            let current = reasoning_index(levels, &state.reasoning) as i64;
-            let next = (levels.len() as i64 - 1)
-                .min(current + direction.delta())
-                .max(0) as usize;
-            let reasoning = levels[next].id.clone();
-            let requested_reasoning = if is_claude_model(model) {
-                Some(reasoning.clone())
-            } else {
-                state.requested_reasoning.clone()
-            };
-            ModelPickerSelection {
-                reasoning,
-                requested_reasoning,
-                ..state.clone()
-            }
-        }
+        ModelPickerSelectionAction::StepReasoning { models, direction } => ModelPickerSelection {
+            reasoning: KnownReasoning::from(models.get(state.cursor))
+                .step(&state.reasoning, direction.budget())
+                .unwrap_or_else(|| state.reasoning.clone()),
+            ..state.clone()
+        },
         ModelPickerSelectionAction::Sync {
             models,
             current_model,
             current_reasoning,
             active_changed,
         } => {
+            // Nothing to show: the draft waits for its model to come back.
             if models.is_empty() {
                 return ModelPickerSelection {
                     cursor: 0,
-                    reasoning: current_reasoning.to_string(),
                     ..state.clone()
                 };
             }
@@ -628,23 +551,16 @@ pub fn model_picker_selection_reducer(
             });
             let cursor = identity_index.unwrap_or_else(|| state.cursor.min(models.len() - 1));
             let model = models.get(cursor);
-            let claude = is_claude_model(model);
-            let requested = if active_changed {
-                get_variant_reasoning(model, current_model)
-                    .unwrap_or_else(|| current_reasoning.to_string())
-            } else if claude {
-                state
-                    .requested_reasoning
-                    .clone()
-                    .unwrap_or_else(|| state.reasoning.clone())
+            // The draft stays with its model; another model starts with its own.
+            let reasoning = if identity_index.is_none() || active_changed {
+                row_start(model, current_model, current_reasoning)
             } else {
                 state.reasoning.clone()
             };
             ModelPickerSelection {
                 cursor,
                 identity: model.map(|model| model.model.clone()),
-                reasoning: normalize_draft_reasoning(model, &requested),
-                requested_reasoning: claude.then_some(requested),
+                reasoning,
             }
         }
     }
@@ -906,7 +822,6 @@ mod tests {
             cursor,
             identity: Some(identity.to_string()),
             reasoning: reasoning.to_string(),
-            requested_reasoning: None,
         }
     }
 
@@ -919,90 +834,90 @@ mod tests {
     }
 
     #[test]
-    fn the_initial_draft_highlights_the_active_model_with_a_supported_reasoning_level() {
+    fn the_initial_draft_highlights_the_active_model_with_what_was_picked_for_it() {
         let models = abc();
-        // An unsupported "medium" falls back to the control's default.
+        // "medium" is not offered, and stays the draft until a step or Enter.
         assert_eq!(
             init_model_picker_selection(&models, "b", "medium"),
-            selection(1, "b", "low")
+            selection(1, "b", "medium")
+        );
+        // A model that is not in use starts with its own.
+        assert_eq!(
+            init_model_picker_selection(&models[1..], "missing", "low"),
+            selection(0, "b", "high")
         );
         assert_eq!(get_initial_cursor(&models[..2], "missing"), 0);
     }
 
     #[test]
-    fn moving_clamps_at_the_ends_and_adopts_a_models_preferred_reasoning() {
+    fn moving_clamps_at_the_ends_and_no_level_is_carried_to_another_row() {
         let models = abc();
         let mut state = selection(0, "a", "medium");
-        state = model_picker_selection_reducer(
-            &state,
-            ModelPickerSelectionAction::Move {
-                models: &models,
-                direction: PickerStep::Previous,
-            },
-        );
-        assert_eq!(state.cursor, 0);
-        state = model_picker_selection_reducer(
-            &state,
-            ModelPickerSelectionAction::Move {
-                models: &models,
-                direction: PickerStep::Next,
-            },
-        );
-        assert_eq!(state, selection(1, "b", "high"));
-        state = model_picker_selection_reducer(
-            &state,
-            ModelPickerSelectionAction::Select {
-                models: &models,
-                index: 99,
-            },
-        );
-        assert_eq!(state.cursor, 2);
+        let mut apply = |action| {
+            state = model_picker_selection_reducer(&state, action);
+            state.clone()
+        };
+        let step = |direction| ModelPickerSelectionAction::Move {
+            models: &models,
+            direction,
+        };
+        assert_eq!(apply(step(PickerStep::Previous)), selection(0, "a", ""));
+        assert_eq!(apply(step(PickerStep::Next)), selection(1, "b", "high"));
+        let last = ModelPickerSelectionAction::Select {
+            models: &models,
+            index: 99,
+        };
+        assert_eq!(apply(last), selection(2, "c", ""));
     }
 
     #[test]
-    fn reasoning_steps_through_discrete_levels_and_token_budgets() {
-        let [a, _, c] = abc();
-        let models = [a];
-        let mut state = selection(0, "a", "low");
-        for _ in 0..3 {
-            state = model_picker_selection_reducer(
-                &state,
-                ModelPickerSelectionAction::StepReasoning {
-                    models: &models,
-                    direction: PickerStep::Next,
-                },
-            );
-        }
-        assert_eq!(state.reasoning, "high", "clamped at the last level");
-
-        let single = selection(0, "c", "medium");
-        let models = [c];
-        assert_eq!(
+    fn reasoning_steps_through_default_and_the_levels_and_through_budgets() {
+        let [a, _, _] = abc();
+        let step = |model: &CodexModelCapability, from: &str, direction| {
             model_picker_selection_reducer(
-                &single,
+                &selection(0, "a", from),
                 ModelPickerSelectionAction::StepReasoning {
-                    models: &models,
-                    direction: PickerStep::Next,
-                },
-            ),
-            single,
-            "a single level cannot change"
-        );
-
-        let budgeted = selection(0, "budget", "budget:4096");
-        let models = [budget()];
-        let step = |direction| {
-            model_picker_selection_reducer(
-                &budgeted,
-                ModelPickerSelectionAction::StepReasoning {
-                    models: &models,
+                    models: std::slice::from_ref(model),
                     direction,
                 },
             )
             .reasoning
         };
-        assert_eq!(step(PickerStep::Next), "budget:4096");
-        assert_eq!(step(PickerStep::Previous), "budget:3072");
+        assert_eq!(step(&a, "", PickerStep::Next), "low");
+        assert_eq!(step(&a, "low", PickerStep::Previous), "");
+        assert_eq!(step(&a, "high", PickerStep::Next), "high");
+        assert_eq!(step(&model("plain"), "xhigh", PickerStep::Next), "xhigh");
+
+        assert_eq!(
+            step(&budget(), "budget:4096", PickerStep::Next),
+            "budget:4096"
+        );
+        assert_eq!(
+            step(&budget(), "budget:4096", PickerStep::Previous),
+            "budget:3072"
+        );
+        assert_eq!(step(&budget(), "budget:1024", PickerStep::Previous), "");
+        assert_eq!(step(&budget(), "", PickerStep::Next), "budget:1024");
+    }
+
+    #[test]
+    fn a_list_that_empties_and_fills_again_leaves_the_pick_on_its_own_model() {
+        let models = abc();
+        let sync = |state: &ModelPickerSelection, models| {
+            model_picker_selection_reducer(
+                state,
+                ModelPickerSelectionAction::Sync {
+                    models,
+                    current_model: "a",
+                    current_reasoning: "high",
+                    active_changed: false,
+                },
+            )
+        };
+        let on_b = selection(1, "b", "low");
+        let empty = sync(&on_b, &[]);
+        assert_eq!(empty, selection(0, "b", "low"));
+        assert_eq!(sync(&empty, &models), on_b);
     }
 
     #[test]
@@ -1039,24 +954,7 @@ mod tests {
                     active_changed: false,
                 },
             ),
-            selection(1, "b", "low")
-        );
-    }
-
-    #[test]
-    fn sync_with_an_empty_list_parks_the_cursor_and_resets_the_draft_reasoning() {
-        let state = selection(2, "c", "medium");
-        assert_eq!(
-            model_picker_selection_reducer(
-                &state,
-                ModelPickerSelectionAction::Sync {
-                    models: &[],
-                    current_model: "a",
-                    current_reasoning: "xhigh",
-                    active_changed: false,
-                },
-            ),
-            selection(0, "c", "xhigh")
+            selection(1, "b", "high")
         );
     }
 

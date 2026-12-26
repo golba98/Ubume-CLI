@@ -335,6 +335,7 @@ pub fn route_slash_command(app: &mut App, cx: &mut Cx<App>, value: &str) -> bool
             },
             workspace: &app.services.workspace_command_context,
             tokens_used: Some(tokens as f64),
+            route_model_id: &app.derived.active_route.model_id,
             model_capabilities: app.derived.route_models.capabilities.as_ref(),
             route_status_message: Some(&route_status),
             active_route_provider_label: Some(&provider_label),
