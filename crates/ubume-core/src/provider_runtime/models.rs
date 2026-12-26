@@ -103,7 +103,7 @@ fn claude_family_and_version(lower: &str) -> Option<(&'static str, &str)> {
     None
 }
 
-/// The effort levels Claude Code documents for a model (as of 2026-10): a constraint of the
+/// The effort levels Claude Code documents for a model (as of 2026-12): a constraint of the
 /// model, not proof that the installed tool accepts the flag. Unknown versions return `None`
 /// instead of inheriting the newest model's levels, so native metadata is required.
 pub fn get_known_claude_code_effort(model_id: &str) -> Option<KnownClaudeCodeEffort> {
@@ -124,13 +124,13 @@ pub fn get_known_claude_code_effort(model_id: &str) -> Option<KnownClaudeCodeEff
         .collect();
     let version = version.as_str();
     let current = match family {
-        "fable" => matches!(version, "5" | "5.1"),
-        "opus" => matches!(version, "4.7" | "4.8" | "5" | "5.5"),
-        "sonnet" => matches!(version, "5" | "5.5"),
+        "fable" => matches!(version, "5" | "5.1" | "5.2"),
+        "opus" => matches!(version, "4.7" | "4.8" | "5" | "5.5" | "5.6"),
+        "sonnet" => matches!(version, "5" | "5.5" | "5.6"),
         _ => version == "5.5",
     };
     if current {
-        let default = if version == "5.5" {
+        let default = if matches!(version, "5.5" | "5.6") || (family, version) == ("fable", "5.2") {
             "medium"
         } else if family == "opus" && version == "4.7" {
             "xhigh"
