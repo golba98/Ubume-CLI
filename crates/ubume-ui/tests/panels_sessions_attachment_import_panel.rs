@@ -2,6 +2,10 @@
 //! `parity/ui/panels_sessions_attachment_import_panel.ts` (every frame the reference's Ink
 //! drew, cell for cell, and the callbacks after every key), and ports the cases of the
 //! colocated reference test (`AttachmentImportPanel.test.tsx`).
+//!
+//! Every replayed case is also recorded without its frames, in
+//! `snapshots/ui/attachment_import_panel/`: what each key asks for and which button is
+//! highlighted. The recording is then typed again from what it holds alone.
 
 mod panel_support;
 mod panels_sessions_support;
@@ -12,7 +16,7 @@ use serde_json::{Value, json};
 use ubume_core::path::Flavor;
 use ubume_layout::render_to_string;
 use ubume_term::input::{Key, parse_input};
-use ubume_testkit::{Grid, Report, load_golden};
+use ubume_testkit::{Grid, KeyCase, KeyStep, Report, Snapshots, load_golden, rerun_keys};
 use ubume_ui::panels::attachment_import_panel::{
     AttachmentImportAction, AttachmentImportProps, AttachmentImportState, PendingImportFile,
     compact_home_path, view,
@@ -139,9 +143,26 @@ impl Driven for Panel {
     }
 }
 
-fn replay(file: &str) {
+/// Everything a person could see change.
+fn state(panel: &Panel) -> Value {
+    let button = ["import", "cancel"][panel.state.selected()];
+    json!({ "selected": button })
+}
+
+/// Types a recording again. No key depends on the files, the folders or the size.
+fn rerun(case: &KeyCase) -> KeyCase {
+    let mut panel = windows_panel(vec![test_file()], None);
+    let mut ink = InkInput::new();
+    case.rerun((Vec::new(), state(&panel)), |step| {
+        let calls = ink.step(&mut panel, step.keys.as_deref(), step.wait as f64);
+        (calls, state(&panel))
+    })
+}
+
+fn replay(file: &str, part: &str) {
     let golden: Golden = load_golden("ui", file);
     let mut report = Report::default();
+    let mut recorded = Vec::new();
     for case in &golden.cases {
         let what = |step: &str| {
             format!(
@@ -178,8 +199,21 @@ fn replay(file: &str) {
             case.columns,
             &case.initial.frame,
         );
+        let mut keys = KeyCase {
+            case: what(""),
+            props: json!({}),
+            calls: case.initial.calls.clone(),
+            state: state(&panel),
+            steps: Vec::new(),
+        };
         for (index, step) in case.frames.iter().enumerate() {
             let got = ink.step(&mut panel, step.write.as_deref(), step.wait);
+            keys.steps.push(KeyStep {
+                keys: step.write.clone(),
+                wait: step.wait as u64,
+                calls: got.clone(),
+                state: state(&panel),
+            });
             report.check(
                 || what(&format!("calls after step {index}")),
                 got,
@@ -193,6 +227,7 @@ fn replay(file: &str) {
                 &step.frame,
             );
         }
+        recorded.push(keys);
     }
     for item in &golden.compact {
         report.check(
@@ -202,21 +237,35 @@ fn replay(file: &str) {
         );
     }
     report.finish(file);
+    let folder = format!("ui/attachment_import_panel/{part}");
+    let mut snapshots = Snapshots::new(&folder);
+    snapshots.keys("keys", &recorded);
+    snapshots.finish();
+    rerun_keys(&folder, "keys", rerun);
 }
 
 #[test]
 fn import_states_match_the_reference() {
-    replay("panels_sessions_attachment_import_panel_frames.json");
+    replay(
+        "panels_sessions_attachment_import_panel_frames.json",
+        "frames",
+    );
 }
 
 #[test]
 fn import_key_sequences_match_the_reference_a() {
-    replay("panels_sessions_attachment_import_panel_keys_a.json");
+    replay(
+        "panels_sessions_attachment_import_panel_keys_a.json",
+        "keys_a",
+    );
 }
 
 #[test]
 fn import_key_sequences_match_the_reference_b() {
-    replay("panels_sessions_attachment_import_panel_keys_b.json");
+    replay(
+        "panels_sessions_attachment_import_panel_keys_b.json",
+        "keys_b",
+    );
 }
 
 // The reference test's file: Windows paths, so the win32 flavor.
