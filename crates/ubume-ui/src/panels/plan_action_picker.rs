@@ -140,6 +140,11 @@ impl Default for PlanActionPickerState {
 }
 
 impl PlanActionPickerState {
+    /// The highlighted choice.
+    pub fn selected_value(&self) -> PlanActionValue {
+        ACTION_ROWS[self.selected_index].value
+    }
+
     fn move_selection(&mut self, direction: ArrowDirection) {
         let step = match direction {
             ArrowDirection::Left | ArrowDirection::Up => ACTION_ROWS.len() - 1,

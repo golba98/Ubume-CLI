@@ -1,21 +1,24 @@
 //! Replays the update prompt goldens dumped by `parity/ui/panels_work_update_prompt_panel.ts`:
 //! every frame the reference's Ink drew, cell for cell, and the callbacks and runner calls
 //! after every key, output chunk and result.
+//!
+//! What the keys do is also recorded apart from the look, in `snapshots/ui/update_prompt_panel`:
+//! the phase, the highlighted item, the command's output, the error and the focus.
 
 mod panel_support;
 
 use panel_support::{Driven, InkInput, Recorded, check_frame, theme};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use ubume_core::process::command_runner::{CommandResult, CommandStatus};
 use ubume_core::version::package_manager::GlobalPackageManager;
 use ubume_term::input::Key;
-use ubume_testkit::{Report, load_golden};
+use ubume_testkit::{KeyCase, KeyStep, Report, Snapshots, load_golden, rerun_keys};
 use ubume_ui::panels::update_prompt_panel::{
-    UpdatePromptAction, UpdatePromptPanelProps, UpdatePromptPanelState, view,
+    UpdatePromptAction, UpdatePromptPanelProps, UpdatePromptPanelState, UpdateUiState, view,
 };
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct ResultJson {
     status: String,
@@ -45,7 +48,6 @@ struct Step {
     write: Option<String>,
     #[serde(default)]
     wait: f64,
-    emit: Option<String>,
     text: Option<String>,
     resolve: Option<ResultJson>,
     attempt: Option<u64>,
@@ -162,23 +164,107 @@ impl Driven for Panel {
     }
 }
 
+/// What the prompt is opened with, and what the update command then reports.
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Opening {
+    current: String,
+    latest: String,
+    package_manager: String,
+    start_output: Option<String>,
+    events: Vec<Event>,
+}
+
+/// Output or a result of the command, arriving in place of a key.
+#[derive(Deserialize, Serialize)]
+struct Event {
+    /// The step it is.
+    at: usize,
+    attempt: Option<u64>,
+    text: Option<String>,
+    resolve: Option<ResultJson>,
+}
+
+/// A mounted prompt, and what it asked for on mounting.
+fn open(opening: &Opening) -> (Panel, Vec<Value>) {
+    let mut panel = Panel {
+        state: UpdatePromptPanelState::default(),
+        current: opening.current.clone(),
+        latest: opening.latest.clone(),
+        package_manager: GlobalPackageManager::from_id(&opening.package_manager)
+            .expect("a package manager"),
+        focused: true,
+        start_output: opening.start_output.clone(),
+        attempts: 0,
+    };
+    let mut focus = true;
+    let calls = panel.effects(&mut focus);
+    (panel, calls)
+}
+
+/// One key chunk, or else what the command reported (if anything) and the effects after it.
+fn step(
+    panel: &mut Panel,
+    ink: &mut InkInput,
+    write: Option<&str>,
+    wait: f64,
+    event: Option<&Event>,
+) -> Vec<Value> {
+    if let Some(write) = write {
+        ink.focused = panel.focused;
+        let calls = ink.step(panel, Some(write), wait);
+        panel.focused = ink.focused;
+        return calls;
+    }
+    if let Some(event) = event {
+        let attempt = event.attempt.unwrap_or(panel.attempts);
+        if let Some(text) = &event.text {
+            panel.state.on_output(attempt, text);
+        } else if let Some(result) = &event.resolve {
+            let package_manager = panel.package_manager;
+            panel
+                .state
+                .on_finished(attempt, &result.result(), package_manager);
+        }
+    }
+    let mut focus = panel.focused;
+    let calls = panel.effects(&mut focus);
+    panel.focused = focus;
+    calls
+}
+
+/// What a person could notice changing.
+fn state(panel: &Panel) -> Value {
+    let phase = match panel.state.update_state {
+        UpdateUiState::Available => "available",
+        UpdateUiState::Installing => "installing",
+        UpdateUiState::Success => "success",
+        UpdateUiState::Failed => "failed",
+    };
+    json!({
+        "phase": phase,
+        "selected": panel.state.selected_item(),
+        "output": panel.state.output_lines,
+        "error": panel.state.error_message,
+        "focused": panel.focused,
+    })
+}
+
 #[test]
 fn update_prompt_frames_match_the_reference() {
     let golden: Golden = load_golden("ui", "panels_work_update_prompt_panel.json");
     let mut report = Report::default();
+    let mut recorded = Vec::new();
     for case in &golden.cases {
-        let mut panel = Panel {
-            state: UpdatePromptPanelState::default(),
+        let mut opening = Opening {
             current: case.current.clone(),
             latest: case.latest.clone(),
-            package_manager: GlobalPackageManager::from_id(&case.pm).expect("a package manager"),
-            focused: true,
+            package_manager: case.pm.clone(),
             start_output: case.start_output.clone(),
-            attempts: 0,
+            events: Vec::new(),
         };
+        let (mut panel, mount_calls) = open(&opening);
         let mut ink = InkInput::new();
-        let mut focus = true;
-        let mount_calls = panel.effects(&mut focus);
         let theme = theme(&case.theme);
         let what = |step: &str| {
             format!(
@@ -186,6 +272,8 @@ fn update_prompt_frames_match_the_reference() {
                 case.name, case.theme, case.cols, case.rows
             )
         };
+        let opened = (mount_calls.clone(), state(&panel));
+        let mut steps = Vec::new();
         report.check(
             || what("mount calls"),
             mount_calls,
@@ -199,27 +287,20 @@ fn update_prompt_frames_match_the_reference() {
             &case.initial.frame,
         );
         for (index, step) in case.frames.iter().enumerate() {
-            let calls = if let Some(write) = &step.write {
-                ink.focused = panel.focused;
-                let calls = ink.step(&mut panel, Some(write), step.wait);
-                panel.focused = ink.focused;
-                calls
-            } else {
-                let attempt = step.attempt.unwrap_or(panel.attempts);
-                if let Some(text) = &step.text {
-                    let _ = &step.emit;
-                    panel.state.on_output(attempt, text);
-                } else if let Some(result) = &step.resolve {
-                    let package_manager = panel.package_manager;
-                    panel
-                        .state
-                        .on_finished(attempt, &result.result(), package_manager);
-                }
-                let mut focus = panel.focused;
-                let calls = panel.effects(&mut focus);
-                panel.focused = focus;
-                calls
-            };
+            let event = (step.text.is_some() || step.resolve.is_some()).then(|| Event {
+                at: index,
+                attempt: step.attempt,
+                text: step.text.clone(),
+                resolve: step.resolve.clone(),
+            });
+            let calls = self::step(
+                &mut panel,
+                &mut ink,
+                step.write.as_deref(),
+                step.wait,
+                event.as_ref(),
+            );
+            opening.events.extend(event);
             report.check(
                 || what(&format!("calls after step {index}")),
                 calls,
@@ -232,9 +313,48 @@ fn update_prompt_frames_match_the_reference() {
                 case.columns,
                 &step.frame,
             );
+            steps.push(KeyStep {
+                keys: step.write.clone(),
+                wait: step.wait as u64,
+                calls: step.calls.clone(),
+                state: state(&panel),
+            });
         }
+        recorded.push(KeyCase {
+            case: what(""),
+            props: json!(opening),
+            calls: opened.0,
+            state: opened.1,
+            steps,
+        });
     }
     report.finish("panels_work_update_prompt_panel");
+    let mut snapshots = Snapshots::new("ui/update_prompt_panel");
+    snapshots.keys("keys", &recorded);
+    snapshots.finish();
+    type_the_recording_again();
+}
+
+/// Needs no golden, and stays when the frames go.
+fn type_the_recording_again() {
+    rerun_keys("ui/update_prompt_panel", "keys", |case| {
+        let opening: Opening = serde_json::from_value(case.props.clone()).expect("an opening");
+        let (mut panel, calls) = open(&opening);
+        let mut ink = InkInput::new();
+        let mut index = 0;
+        case.rerun((calls, state(&panel)), |typed| {
+            let event = opening.events.iter().find(|event| event.at == index);
+            index += 1;
+            let calls = step(
+                &mut panel,
+                &mut ink,
+                typed.keys.as_deref(),
+                typed.wait as f64,
+                event,
+            );
+            (calls, state(&panel))
+        })
+    });
 }
 
 // The colocated reference tests, `UpdatePromptPanel.test.tsx`, with the fake runner played by

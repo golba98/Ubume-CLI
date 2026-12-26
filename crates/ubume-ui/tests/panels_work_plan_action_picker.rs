@@ -1,6 +1,9 @@
 //! Replays the plan review prompt goldens dumped by
 //! `parity/ui/panels_work_plan_action_picker.ts`: every frame the reference's Ink drew, cell
 //! for cell, and the callbacks after every key and timer.
+//!
+//! What the keys do is also recorded apart from the look, in `snapshots/ui/plan_action_picker`:
+//! the highlighted choice and whether the prompt holds the focus.
 
 mod panel_support;
 
@@ -8,7 +11,7 @@ use panel_support::{Driven, InkInput, Recorded, StepFrame, check_frame, theme};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use ubume_term::input::Key;
-use ubume_testkit::{Report, load_golden};
+use ubume_testkit::{KeyCase, KeyStep, Report, Snapshots, load_golden, rerun_keys};
 use ubume_ui::panels::plan_action_picker::{
     PlanActionPickerAction, PlanActionPickerProps, PlanActionPickerState, view,
 };
@@ -96,10 +99,19 @@ impl Driven for Picker {
     }
 }
 
+/// What a person could notice changing.
+fn state(picker: &Picker, ink: &InkInput) -> Value {
+    json!({
+        "selected": picker.state.selected_value().id(),
+        "focused": ink.focused,
+    })
+}
+
 #[test]
 fn plan_action_picker_frames_match_the_reference() {
     let golden: Golden = load_golden("ui", "panels_work_plan_action_picker.json");
     let mut report = Report::default();
+    let mut recorded = Vec::new();
     for case in &golden.cases {
         let mut picker = Picker {
             state: PlanActionPickerState::default(),
@@ -135,6 +147,8 @@ fn plan_action_picker_frames_match_the_reference() {
             case.columns,
             &case.initial.frame,
         );
+        let opened = state(&picker, &ink);
+        let mut steps = Vec::new();
         for (index, step) in case.frames.iter().enumerate() {
             let got = ink.step(&mut picker, step.write.as_deref(), step.wait);
             report.check(
@@ -149,7 +163,20 @@ fn plan_action_picker_frames_match_the_reference() {
                 case.columns,
                 &step.frame,
             );
+            steps.push(KeyStep {
+                keys: step.write.clone(),
+                wait: step.wait as u64,
+                calls: step.calls.clone(),
+                state: state(&picker, &ink),
+            });
         }
+        recorded.push(KeyCase {
+            case: what(""),
+            props: json!({ "cols": case.cols }),
+            calls: Vec::new(),
+            state: opened,
+            steps,
+        });
     }
     for case in &golden.unfocused {
         let element = view(
@@ -169,4 +196,23 @@ fn plan_action_picker_frames_match_the_reference() {
         );
     }
     report.finish("panels_work_plan_action_picker");
+    let mut snapshots = Snapshots::new("ui/plan_action_picker");
+    snapshots.keys("keys", &recorded);
+    snapshots.finish();
+    type_the_recording_again();
+}
+
+/// Needs no golden, and stays when the frames go.
+fn type_the_recording_again() {
+    rerun_keys("ui/plan_action_picker", "keys", |case| {
+        let mut picker = Picker {
+            state: PlanActionPickerState::default(),
+            cols: case.props["cols"].as_u64().expect("columns") as usize,
+        };
+        let mut ink = InkInput::new();
+        case.rerun((Vec::new(), state(&picker, &ink)), |step| {
+            let calls = ink.step(&mut picker, step.keys.as_deref(), step.wait as f64);
+            (calls, state(&picker, &ink))
+        })
+    });
 }
