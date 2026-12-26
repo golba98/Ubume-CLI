@@ -4,7 +4,11 @@
 
 use ubume_json::Tri;
 
-use super::types::{ProviderModel, ProviderModelSource, ReasoningControl, ReasoningEffortSource};
+use super::claude_code_discovery::find_claude_model;
+use super::types::{
+    ProviderId, ProviderModel, ProviderModelSource, ReasoningControl, ReasoningEffortSource,
+    ReasoningTransport,
+};
 use crate::clock::Clock;
 use crate::config::settings::format_reasoning_label;
 use crate::models::codex_model_capabilities::{
@@ -215,24 +219,95 @@ fn is_runtime_source(source: Option<ProviderModelSource>) -> bool {
     )
 }
 
+/// Whether these are the models of a Claude route: the API names its provider, Claude Code's
+/// lists name a Claude family. No other provider does either.
+fn are_claude_models(models: &[ProviderModel]) -> bool {
+    models.iter().any(|model| {
+        model.provider_id == Some(ProviderId::Anthropic)
+            || (is_runtime_source(model.source)
+                || model.source == Some(ProviderModelSource::Fallback))
+                && model
+                    .family
+                    .as_deref()
+                    .is_some_and(|family| FAMILIES.contains(&family))
+    })
+}
+
+/// An entry for a Claude model in use that the list does not name, and whether to hide it
+/// because the list shows the same model under another name. `None` when nothing is missing.
+/// A saved choice outlives the lists it came from, and must stay described.
+fn claude_model_in_use(models: &[ProviderModel], current: &str) -> Option<(ProviderModel, bool)> {
+    if current.is_empty()
+        || !are_claude_models(models)
+        || models
+            .iter()
+            .any(|model| model.id == current || model.model_id == current)
+    {
+        return None;
+    }
+    let lower = current.to_lowercase();
+    let base = lower.strip_suffix("[1m]").unwrap_or(&lower);
+    let alias = base == "default" || FAMILIES.contains(&base);
+    let named = |mut entry: ProviderModel| {
+        entry.id = current.to_string();
+        entry.model_id = current.to_string();
+        entry
+    };
+    if let Some(found) =
+        find_claude_model(current, models).or_else(|| find_claude_model(base, models))
+    {
+        return Some((named(found.clone()), alias));
+    }
+    let mut entry = ProviderModel {
+        label: current.to_string(),
+        description: None,
+        canonical_id: None,
+        family: None,
+        ..fallback_model(current, "")
+    };
+    if let Some((family, version)) = claude_family_and_version(&lower)
+        && let Some(known) = get_known_claude_code_effort(current)
+    {
+        let version: Vec<&str> = version.split('-').filter(|part| part.len() < 8).collect();
+        let family_label = family[..1].to_uppercase() + &family[1..];
+        entry.label = format!("Claude {family_label} {}", version.join("."));
+        let levels = get_claude_code_effort_levels(&known.levels);
+        entry.reasoning_control = Some(if levels.is_empty() {
+            ReasoningControl::Unsupported
+        } else {
+            entry.default_reasoning_level = Some(known.default.clone());
+            entry.supported_reasoning_levels = Some(levels.clone());
+            ReasoningControl::Levels {
+                levels,
+                r#default: known.default,
+                transport: ReasoningTransport::Parameter,
+            }
+        });
+    }
+    Some((entry, false))
+}
+
 /// Presents provider models in the Codex capability shape older consumers read, without
 /// claiming that Codex discovered them. The model named `current_model`, or the first one
-/// when none is named, is the default.
+/// when none is named, is the default. A Claude model in use that is not listed is added.
 pub fn provider_models_to_codex_capabilities(
     models: &[ProviderModel],
     current_model: &str,
     clock: &dyn Clock,
 ) -> CodexModelCapabilities {
+    let in_use = claude_model_in_use(models, current_model);
     let capabilities = models
         .iter()
+        .map(|model| (model, false))
+        .chain(in_use.iter().map(|(model, hidden)| (model, *hidden)))
         .enumerate()
-        .map(|(index, model)| CodexModelCapability {
+        .map(|(index, (model, hidden))| CodexModelCapability {
             id: model.id.clone(),
             model: model.model_id.clone(),
             label: model.label.clone(),
             description: model.description.clone(),
             available: model.available != Tri::Value(false),
-            hidden: false,
+            hidden,
             is_default: model.model_id == current_model || (current_model.is_empty() && index == 0),
             default_reasoning_level: model.default_reasoning_level.clone(),
             supported_reasoning_levels: model.supported_reasoning_levels.clone(),
