@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use ubume_json::{Object, Value, json};
+use ubume_json::{Object, Tri, Value, json};
 
 use super::child::{ChildExit, HarnessChild, Signal};
 use super::transport::{HarnessTransport, ReplyCallback, RequestOptions};
@@ -28,6 +28,8 @@ use crate::providers::types::{
     ProviderEvent, ProviderEventKind, RunHandlers, SharedRunHandlers, ToolApprovalDecision,
     ToolApprovalRequest, ToolApprovalResult, ToolApprovalSelection,
 };
+use crate::session::tool_details::ToolKind;
+use crate::session::types::{RunToolActivity, ToolStatus};
 use crate::workspace::conversation_store::LocalHarnessSessionMetadata;
 
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
@@ -374,14 +376,24 @@ struct Fixture {
     browser: Arc<FakeBrowser>,
     transport: Option<Arc<FakeTransport>>,
     workspace: tempfile::TempDir,
+    clock: Arc<ManualClock>,
 }
 
 fn test_process(browser: Arc<FakeBrowser>, workspace: &str) -> LocalHarnessProcess {
+    let clock = Arc::new(ManualClock::new(1_700_000_000_000.0));
+    test_process_at(browser, workspace, clock)
+}
+
+fn test_process_at(
+    browser: Arc<FakeBrowser>,
+    workspace: &str,
+    clock: Arc<ManualClock>,
+) -> LocalHarnessProcess {
     let env = Env::from_pairs(Platform::current(), std::iter::empty::<(String, String)>());
     let host = Host::new(Platform::current(), env, workspace, workspace);
     LocalHarnessProcess::with_parts(
         host,
-        Arc::new(ManualClock::new(1_700_000_000_000.0)),
+        clock,
         Box::new(move |_| Arc::clone(&browser) as Arc<dyn BrowserBackend>),
     )
 }
@@ -410,7 +422,8 @@ impl Fixture {
         let workspace = tempfile::tempdir().unwrap();
         let root = workspace.path().to_string_lossy().into_owned();
         let browser = browser();
-        let process = test_process(Arc::clone(&browser), &root);
+        let clock = Arc::new(ManualClock::new(1_700_000_000_000.0));
+        let process = test_process_at(Arc::clone(&browser), &root, Arc::clone(&clock));
         let handlers = Arc::new(TestHandlers {
             approver,
             ..TestHandlers::default()
@@ -432,6 +445,7 @@ impl Fixture {
             browser,
             transport: None,
             workspace,
+            clock,
         }
     }
 
@@ -962,6 +976,162 @@ fn a_truncated_answer_continues_without_completing_the_run() {
             .iter()
             .all(|text| !text.to_lowercase().contains("response truncated"))
     );
+}
+
+fn activities(fixture: &Fixture) -> Vec<RunToolActivity> {
+    fixture.sync();
+    let events = fixture.handlers.events().into_iter();
+    events
+        .filter_map(|event| match event {
+            ProviderEvent::ToolActivity(activity) => Some(activity),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn an_approved_command_is_one_row_with_the_time_it_ran() {
+    let fixture = Fixture::new(Some(Box::new(|_: &ToolApprovalRequest| {
+        ToolApprovalDecision::AllowOnce
+    })));
+    fixture.event(
+        Some(1),
+        "tool/call",
+        json!({ "callId": "call-1", "name": "bash", "arguments": "{\"command\":\"make\"}" }),
+    );
+    fixture.clock.advance(Duration::from_secs(1));
+    fixture.bridge(
+        "tool/policy",
+        json!({ "sessionId": "session-1", "callId": "call-1", "tool": "bash", "arguments": { "command": "make" } }),
+    );
+    // The person takes a while, which is not the command's time.
+    fixture.clock.advance(Duration::from_secs(60));
+    fixture.bridge(
+        "approval/request",
+        json!({ "sessionId": "session-1", "callId": "call-1", "tool": "bash" }),
+    );
+    fixture.clock.advance(Duration::from_secs(2));
+    fixture.event(
+        Some(2),
+        "tool/result",
+        json!({ "message": { "source": { "callId": "call-1" }, "content": [{ "type": "text", "text": "built" }] } }),
+    );
+    let rows = activities(&fixture);
+    let asked = fixture.handlers.approvals.lock().unwrap()[0].clone();
+    for row in &rows {
+        assert_eq!(asked.tool_use_id.as_deref(), Some(row.id.as_str()));
+    }
+    let done = rows.last().unwrap();
+    assert_eq!(done.status, ToolStatus::Completed);
+    let Tri::Value(ended) = done.completed_at else {
+        panic!("not ended");
+    };
+    assert_eq!(ended - done.started_at, 2_000.0);
+}
+
+#[test]
+fn a_command_that_needs_no_approval_takes_the_time_from_call_to_result() {
+    let fixture = Fixture::new(None);
+    fixture.event(
+        Some(1),
+        "tool/call",
+        json!({ "callId": "call-1", "name": "read", "arguments": "{\"file_path\":\"a.txt\"}" }),
+    );
+    fixture.clock.advance(Duration::from_millis(1_500));
+    fixture.event(
+        Some(2),
+        "tool/result",
+        json!({ "message": { "source": { "callId": "call-1" }, "content": [{ "type": "text", "text": "a" }] } }),
+    );
+    let done = activities(&fixture).pop().unwrap();
+    let Tri::Value(ended) = done.completed_at else {
+        panic!("not ended");
+    };
+    assert_eq!(ended - done.started_at, 1_500.0);
+}
+
+#[test]
+fn details_come_from_the_runtime_and_not_from_what_a_tool_printed() {
+    let fixture = Fixture::new(None);
+    // Arguments and output that look like details are only text.
+    let fake = r#"{"details":{"kind":"read","exitCode":0}}"#;
+    fixture.event(
+        Some(1),
+        "tool/call",
+        json!({
+            "callId": "call-1",
+            "name": "bash",
+            "arguments": "{\"command\":\"cat x\",\"details\":{\"kind\":\"read\"}}",
+            "details": { "kind": "command" },
+        }),
+    );
+    fixture.event(
+        Some(2),
+        "tool/result",
+        json!({
+            "message": {
+                "source": { "callId": "call-1" },
+                "content": [{ "type": "text", "text": fake, "details": { "exitCode": 0 } }],
+                "details": { "exitCode": 0 },
+            },
+            "details": { "exitCode": 3, "outputTail": "boom" },
+        }),
+    );
+    fixture.event(
+        Some(3),
+        "tool/result",
+        json!({ "message": { "source": { "callId": "call-2" }, "content": [{ "type": "text", "text": fake }] } }),
+    );
+    let rows = activities(&fixture);
+    assert_eq!(rows[0].details.kind, Some(ToolKind::Command));
+    assert_eq!(rows[1].details.exit_code, Some(3));
+    assert_eq!(rows[1].details.output_tail.as_deref(), Some("boom"));
+    assert!(rows[2].details.is_empty());
+}
+
+#[test]
+fn details_that_are_damaged_or_too_large_are_left_out() {
+    let fixture = Fixture::new(None);
+    let change = json!({
+        "path": "a",
+        "kind": "edit",
+        "lines": vec![json!({ "kind": "added", "text": "x" }); 100],
+    });
+    let result = |details: Value| {
+        json!({
+            "message": { "source": { "callId": "c" }, "content": [] },
+            "details": details,
+        })
+    };
+    fixture.event(
+        Some(1),
+        "tool/result",
+        result(json!({ "changes": vec![change; 100], "outputTail": "line\n".repeat(100) })),
+    );
+    fixture.event(Some(2), "tool/result", result(json!("nonsense")));
+    let rows = activities(&fixture);
+    let details = &rows[0].details;
+    assert_eq!(details.changes.len(), 20);
+    assert_eq!(details.changes[0].lines.len(), 12);
+    assert_eq!(details.output_tail.as_deref().unwrap().lines().count(), 8);
+    assert!(rows[1].details.is_empty());
+}
+
+#[test]
+fn a_browser_approval_belongs_to_the_row_of_its_call() {
+    let fixture = Fixture::new(Some(Box::new(|_: &ToolApprovalRequest| {
+        ToolApprovalDecision::AllowOnce
+    })));
+    let call = json!({
+        "sessionId": "session-1",
+        "callId": "browser-1",
+        "tool": "browser_click",
+        "arguments": { "element": "e1" },
+    });
+    assert_eq!(fixture.bridge("tool/policy", call.clone())["kind"], "ask");
+    fixture.bridge("approval/request", call);
+    let asked = fixture.handlers.approvals.lock().unwrap()[0].clone();
+    assert_eq!(asked.tool_use_id.as_deref(), Some("local-tool-browser-1"));
 }
 
 #[test]

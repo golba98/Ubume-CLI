@@ -275,6 +275,10 @@ fn a_run_goes_through_this_program_as_the_runtime_and_is_saved_before_it_answers
     assert_eq!(initialize["params"]["cwd"], install.workspace());
     assert_eq!(initialize["params"]["model"], "Qwen");
     assert_eq!(initialize["params"]["maxTokens"], 4_096);
+    assert_eq!(
+        initialize["params"]["capabilities"],
+        json!(["tool-details"])
+    );
     let open = log
         .iter()
         .find(|entry| entry["method"] == "session/open")

@@ -5,6 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use serde::Deserialize;
 use ubume_json::{Object, Tri, Value};
 use ubume_text::js;
 
@@ -21,6 +22,7 @@ use crate::provider_runtime::types::ProviderChatRequest;
 use crate::providers::types::{
     BackendProgressUpdate, ProviderContextUsage, ProviderEvent, SharedRunHandlers,
 };
+use crate::session::tool_details::{CHANGE_LINES, ToolDetails, output_tail};
 use crate::session::types::{RunProgressSource, RunToolActivity, ToolStatus};
 use crate::workspace::conversation_store::LocalHarnessSessionMetadata;
 
@@ -63,6 +65,8 @@ impl HarnessUsage {
 pub struct KnownToolCall {
     pub tool: String,
     pub arguments: Object,
+    /// When the call began, or when the person allowed it.
+    pub started_at: Millis,
 }
 
 /// How a run ends, shared by the runtime and whoever waits for the run.
@@ -262,6 +266,24 @@ fn tool_activity(
         stream_seq: None,
         details: Default::default(),
     }
+}
+
+/// The most changed files taken from one call.
+const MAX_CHANGES: usize = 20;
+
+/// What the runtime says a call's row shows besides its command. Only this field of its own is
+/// read: nothing a tool printed or a model wrote can stand in for it.
+fn details_of(data: &Object) -> Box<ToolDetails> {
+    let sent = data.get("details");
+    let Some(mut details) = sent.and_then(|sent| ToolDetails::deserialize(sent).ok()) else {
+        return Default::default();
+    };
+    details.output_tail = details.output_tail.as_deref().map(output_tail);
+    details.changes.truncate(MAX_CHANGES);
+    for change in &mut details.changes {
+        change.lines.truncate(CHANGE_LINES);
+    }
+    details.into()
 }
 
 /// Routes one notification to the active run when its session owns it. Stale or settled runs
@@ -537,6 +559,7 @@ fn on_tool_start(process: &mut dyn NotificationProcess, event: &Object, data: &O
         KnownToolCall {
             tool: tool.clone(),
             arguments: args.clone(),
+            started_at: now,
         },
     );
     state.tool_event_count += 1;
@@ -549,12 +572,14 @@ fn on_tool_start(process: &mut dyn NotificationProcess, event: &Object, data: &O
         fields.insert("arguments".into(), Value::Object(args.clone()));
         fields
     });
-    process.emit(ProviderEvent::ToolActivity(tool_activity(
+    let mut activity = tool_activity(
         format!("local-tool-{call_id}"),
         command_from(&tool, &args),
         ToolStatus::Running,
         now,
-    )));
+    );
+    activity.details = details_of(data);
+    process.emit(ProviderEvent::ToolActivity(activity));
 }
 
 fn on_tool_result(process: &mut dyn NotificationProcess, event: &Object, data: &Object) {
@@ -606,8 +631,9 @@ fn on_tool_result(process: &mut dyn NotificationProcess, event: &Object, data: &
         } else {
             ToolStatus::Completed
         },
-        now,
+        known.as_ref().map_or(now, |known| known.started_at),
     );
+    activity.details = details_of(data);
     activity.completed_at = Tri::Value(now);
     activity.summary = Tri::Value(summary);
     activity.output = Some(content);

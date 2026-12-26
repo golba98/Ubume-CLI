@@ -939,6 +939,7 @@ impl Inner {
             "maxTokens": config.max_tokens,
             "browserCapability": capability.to_value(),
             "supportsVision": config.supports_vision,
+            "capabilities": ["tool-details"],
         });
         let initialized = match self.request_options("initialize", Some(cancel)) {
             Err(error) => Err(error.message),
@@ -1399,6 +1400,7 @@ impl Inner {
         }
         let host = self.host.clone();
         let decided = self.with(|ctx| {
+            let now = ctx.now_ms();
             let state = ctx
                 .state
                 .active
@@ -1410,6 +1412,7 @@ impl Inner {
                     KnownToolCall {
                         tool: tool.clone(),
                         arguments: args.clone(),
+                        started_at: now,
                     },
                 );
             }
@@ -1490,6 +1493,7 @@ impl Inner {
                 .is_some_and(|url| !is_loopback_url(url));
         let digest = hash_json(&json!([tool, Value::Object(args)]));
         self.with(|ctx| {
+            let now = ctx.now_ms();
             let Some(state) = ctx
                 .state
                 .active
@@ -1507,6 +1511,7 @@ impl Inner {
                 KnownToolCall {
                     tool: tool.to_string(),
                     arguments,
+                    started_at: now,
                 },
             );
             ctx.state.grant_counter += 1;
@@ -1561,7 +1566,7 @@ impl Inner {
             }
             let approval = ToolApprovalRequest {
                 request_id: None,
-                tool_use_id: Some(call_id.clone()),
+                tool_use_id: Some(format!("local-tool-{call_id}")),
                 actions: None,
                 restriction: None,
                 details: None,
@@ -1595,11 +1600,11 @@ impl Inner {
                     return outcome("cancelled");
                 };
                 current.allowed = decision == ToolApprovalDecision::AllowOnce;
-                outcome(if current.allowed {
-                    "allowed-once"
-                } else {
-                    "rejected"
-                })
+                let allowed = current.allowed;
+                if allowed {
+                    ctx.restart_call_clock(&call_id);
+                }
+                outcome(if allowed { "allowed-once" } else { "rejected" })
             });
         }
         let known = self.with(|ctx| {
@@ -1636,7 +1641,7 @@ impl Inner {
         };
         let approval = ToolApprovalRequest {
             request_id: None,
-            tool_use_id: Some(call_id.clone()),
+            tool_use_id: Some(format!("local-tool-{call_id}")),
             actions: None,
             restriction: None,
             details: None,
@@ -1658,6 +1663,9 @@ impl Inner {
         };
         let decision = self.ask_approval(handlers, approval);
         self.with(|ctx| {
+            if decision != ToolApprovalDecision::Deny {
+                ctx.restart_call_clock(&call_id);
+            }
             let Some(state) = ctx
                 .state
                 .active
@@ -1681,6 +1689,16 @@ impl Inner {
 impl Ctx<'_> {
     fn child_id(&self) -> Option<u64> {
         self.state.child.as_ref().map(|slot| slot.id)
+    }
+
+    /// A call that was waiting for the person starts to run now, and is timed from here.
+    fn restart_call_clock(&mut self, call_id: &str) {
+        let now = self.now_ms();
+        if let Some(state) = self.state.active.as_mut()
+            && let Some(call) = state.tool_arguments.get_mut(call_id)
+        {
+            call.started_at = now;
+        }
     }
 
     /// Queues `event` for `handlers`.
