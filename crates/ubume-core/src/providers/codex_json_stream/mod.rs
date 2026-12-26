@@ -22,6 +22,7 @@ use ubume_text::{js, normalize_line_breaks};
 use self::js_value::{JsValue, get_optional, is_nullish, or_else, to_js_string, truthy};
 use crate::clock::Clock;
 use crate::providers::types::{BackendProgressUpdate, ProviderEvent};
+use crate::session::tool_details::{CHANGED_FILES, ToolChange, ToolDetails, ToolKind, target_text};
 use crate::session::types::{RunProgressSource, RunToolActivity, ToolStatus};
 
 /// One report from the parser, in the order the reference calls its handlers.
@@ -72,6 +73,9 @@ pub struct CodexJsonStreamParser {
     assistant_text_by_id: HashMap<ItemKey, String>,
     progress_text_by_id: HashMap<ItemKey, String>,
     tool_activity_by_id: HashMap<ItemKey, RunToolActivity>,
+    /// When each file change started. Kept apart so that one never dates another item that
+    /// reuses its id, which would change what the reference reports for that item.
+    file_change_started: HashMap<ItemKey, f64>,
     saw_event: bool,
     final_response: String,
     final_answer_observed: bool,
@@ -216,6 +220,55 @@ fn file_change_summary(item: &JsValue) -> Result<Option<String>, String> {
     )))
 }
 
+/// A whole number as an exit code.
+fn exit_code(value: Option<&JsValue>) -> Option<i64> {
+    match value {
+        Some(JsValue::Number(code)) if code.fract() == 0.0 && code.abs() < 1e18 => {
+            Some(*code as i64)
+        }
+        _ => None,
+    }
+}
+
+fn string_of<'a>(item: &'a JsValue, key: &str) -> Option<&'a str> {
+    match item.get(key) {
+        Some(JsValue::String(text)) => Some(text),
+        _ => None,
+    }
+}
+
+/// The files a `file_change` item names, each with what was done to it.
+fn changed_files(item: &JsValue) -> Vec<(&str, ToolKind)> {
+    let Some(JsValue::Array(changes)) = item.get("changes") else {
+        return Vec::new();
+    };
+    changes
+        .iter()
+        .filter_map(|change| {
+            let path = string_of(change, "path").filter(|path| !path.is_empty())?;
+            let kind = match string_of(change, "kind") {
+                Some("add") => ToolKind::Create,
+                Some("delete") => ToolKind::Delete,
+                _ => ToolKind::Edit,
+            };
+            Some((path, kind))
+        })
+        .collect()
+}
+
+/// Whether `activity` is the row of a `file_change` item. The reference reports these as
+/// progress only, so whatever prints activities for other programs leaves them out.
+pub fn is_file_change_row(activity: &RunToolActivity) -> bool {
+    matches!(
+        activity.details.kind,
+        Some(ToolKind::Edit | ToolKind::Create | ToolKind::Delete)
+    ) && activity.authorization.is_none()
+        && activity.output.is_none()
+        && ["Created ", "Updated ", "Deleted ", "Applied "]
+            .iter()
+            .any(|verb| activity.command.starts_with(verb))
+}
+
 /// The tool status for an item status; one the reference does not know reads as done.
 fn tool_status(status: Option<&JsValue>) -> ToolStatus {
     match status {
@@ -340,6 +393,8 @@ impl CodexJsonStreamParser {
                 }
                 activity.output =
                     or_else(item.get("aggregated_output")).map(|output| text_of(Some(output)));
+                *activity.details = ToolDetails::new(ToolKind::Command, None);
+                activity.details.exit_code = exit_code(item.get("exit_code"));
             }
             "mcp_tool_call" => {
                 activity.command = format!(
@@ -364,6 +419,11 @@ impl CodexJsonStreamParser {
                 } else if status_is(item, "completed") {
                     activity.summary = Tri::Value("Completed".to_string());
                 }
+                let name = match (string_of(item, "server"), string_of(item, "tool")) {
+                    (Some(server), Some(tool)) => format!("{server}: {tool}"),
+                    (server, tool) => tool.or(server).unwrap_or("MCP tool").to_string(),
+                };
+                *activity.details = ToolDetails::new(ToolKind::Tool, target_text(&name));
             }
             _ => {
                 activity.command = format!("web search: {}", to_js_string(item.get("query")));
@@ -372,9 +432,84 @@ impl CodexJsonStreamParser {
                     activity.completed_at = Tri::Value(clock.now_ms());
                     activity.summary = Tri::Value("Completed".to_string());
                 }
+                *activity.details = ToolDetails::acting_on(
+                    ToolKind::WebSearch,
+                    string_of(item, "query"),
+                    "web search",
+                );
             }
         }
         activity
+    }
+
+    /// Reports the row of a `file_change` item: one for the item, with all its files.
+    fn upsert_file_change(
+        &mut self,
+        key: &ItemKey,
+        item: &JsValue,
+        command: String,
+        phase: Phase,
+        clock: &dyn Clock,
+        emit: &mut dyn FnMut(CodexJsonEvent),
+    ) {
+        let files = changed_files(item);
+        let Some(&(first_path, first_kind)) = files.first() else {
+            return;
+        };
+        let status = match item.get("status") {
+            None | Some(JsValue::Null) if phase != Phase::Completed => ToolStatus::Running,
+            status => tool_status(status),
+        };
+        let started_at = *self
+            .file_change_started
+            .entry(key.clone())
+            .or_insert_with(|| clock.now_ms());
+        let kind = if files.iter().all(|(_, kind)| *kind == first_kind) {
+            first_kind
+        } else {
+            ToolKind::Edit
+        };
+        let target = match files.len() {
+            1 => target_text(first_path),
+            count => Some(format!("{count} files")),
+        };
+        let mut details = ToolDetails::new(kind, target);
+        // A change that failed or was refused changed nothing.
+        if status == ToolStatus::Completed {
+            details.changes = files
+                .iter()
+                .take(CHANGED_FILES)
+                .map(|(path, kind)| ToolChange::unknown(*path, *kind))
+                .collect();
+        }
+        let (completed_at, summary) = match status {
+            ToolStatus::Running => (Tri::Null, Tri::Absent),
+            status => (
+                Tri::Value(clock.now_ms()),
+                Tri::Value(
+                    match status {
+                        ToolStatus::Failed => "Failed",
+                        ToolStatus::Declined => "Declined",
+                        _ => "Completed",
+                    }
+                    .to_string(),
+                ),
+            ),
+        };
+        let activity = RunToolActivity {
+            authorization: None,
+            id: to_js_string(item.get("id")),
+            command,
+            status,
+            started_at,
+            completed_at,
+            summary,
+            output: None,
+            output_truncated: None,
+            stream_seq: None,
+            details: details.into(),
+        };
+        emit(CodexJsonEvent::ToolActivity(activity));
     }
 
     fn upsert_tool(
@@ -463,6 +598,9 @@ impl CodexJsonStreamParser {
             "file_change" => {
                 let key = self.key(id_value);
                 let summary = file_change_summary(item)?;
+                if let Some(command) = summary.as_deref().and_then(normalize_progress_text) {
+                    self.upsert_file_change(&key, item, command, phase, clock, emit);
+                }
                 let id = to_js_string(id_value);
                 self.emit_progress(&key, &id, RunProgressSource::Activity, summary, emit);
             }

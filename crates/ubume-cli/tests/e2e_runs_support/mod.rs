@@ -851,13 +851,6 @@ pub fn command(
     ))
 }
 
-pub fn file_change(id: &str, path: &str, kind: &str) -> String {
-    out(&format!(
-        r#"{{"type":"item.completed","item":{{"id":"{id}","type":"file_change","changes":[{{"path":{},"kind":"{kind}"}}],"status":"completed"}}}}"#,
-        quoted(path)
-    ))
-}
-
 /// The script of the fake provider: one list of steps per invocation.
 pub fn plan(invocations: &[Vec<String>]) -> String {
     let runs: Vec<String> = invocations

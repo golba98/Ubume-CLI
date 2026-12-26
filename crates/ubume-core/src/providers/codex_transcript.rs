@@ -19,6 +19,7 @@ use ubume_text::sanitize::sanitize_terminal_output;
 use ubume_text::{js, normalize_line_breaks};
 
 use crate::clock::{Clock, Millis};
+use crate::session::tool_details::{ToolDetails, ToolKind};
 use crate::session::types::{RunToolActivity, ToolStatus};
 
 /// The characters JavaScript's `\s` matches, as the inside of a character class.
@@ -592,7 +593,7 @@ impl CodexTranscriptStreamParser {
             output: None,
             output_truncated: None,
             stream_seq: None,
-            details: Default::default(),
+            details: ToolDetails::new(ToolKind::Command, None).into(),
         }));
     }
 
@@ -621,7 +622,7 @@ impl CodexTranscriptStreamParser {
             output: None,
             output_truncated: None,
             stream_seq: None,
-            details: Default::default(),
+            details: ToolDetails::new(ToolKind::Command, None).into(),
         }));
         self.active_tool = Some(tool);
     }

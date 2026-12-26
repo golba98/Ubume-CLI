@@ -9,7 +9,9 @@ use std::time::Instant;
 
 use serde::Deserialize;
 use ubume_core::Clock;
-use ubume_core::providers::codex_json_stream::{CodexJsonEvent, CodexJsonStreamParser};
+use ubume_core::providers::codex_json_stream::{
+    CodexJsonEvent, CodexJsonStreamParser, is_file_change_row,
+};
 use ubume_core::providers::types::{BackendProgressUpdate, ProviderEvent};
 use ubume_core::session::types::{RunProgressSource, RunToolActivity, ToolStatus};
 use ubume_json::Value;
@@ -105,12 +107,28 @@ struct Outcome {
     structured: bool,
 }
 
-fn run(lines: &[String], clock: &dyn Clock) -> Outcome {
+fn run(lines: &[String], clock: &TickingClock) -> Outcome {
     let mut parser = CodexJsonStreamParser::new();
     let mut events = Vec::new();
     let mut results = Vec::new();
     for (index, line) in lines.iter().enumerate() {
-        let result = parser.feed_line(line, clock, &mut |event| events.push((index, event)));
+        let before = *clock.now.lock().unwrap();
+        let mut file_change = false;
+        let result = parser.feed_line(line, clock, &mut |event| match event {
+            // The reference has no rows for file changes and knows no row details.
+            CodexJsonEvent::ToolActivity(activity) if is_file_change_row(&activity) => {
+                file_change = true;
+            }
+            CodexJsonEvent::ToolActivity(mut activity) => {
+                activity.details = Default::default();
+                events.push((index, CodexJsonEvent::ToolActivity(activity)));
+            }
+            event => events.push((index, event)),
+        });
+        // So it never read the time for one.
+        if file_change {
+            *clock.now.lock().unwrap() = before;
+        }
         results.push(match result {
             Ok(parsed) => LineResult {
                 parsed: Some(parsed),

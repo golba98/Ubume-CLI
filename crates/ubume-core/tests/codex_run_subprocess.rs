@@ -20,6 +20,7 @@ use ubume_core::env::{Env, Platform};
 use ubume_core::host::Host;
 use ubume_core::latch::Latch;
 use ubume_core::provider_runtime::types::PromptPolicy;
+use ubume_core::providers::codex_json_stream::is_file_change_row;
 use ubume_core::providers::codex_subprocess::CodexSubprocessProvider;
 use ubume_core::providers::codex_transcript::sanitize_codex_transcript;
 use ubume_core::providers::types::{
@@ -101,10 +102,17 @@ fn record(event: &ProviderEvent) -> Option<Value> {
         ProviderEvent::FinalAnswerObserved(text) => {
             json!({ "kind": "finalAnswerObserved", "text": text })
         }
-        ProviderEvent::ToolActivity(activity) => json!({
-            "kind": "toolActivity",
-            "activity": zero_times(serde_json::to_value(activity).unwrap()),
-        }),
+        // The reference has no rows for file changes.
+        ProviderEvent::ToolActivity(activity) if is_file_change_row(activity) => return None,
+        ProviderEvent::ToolActivity(activity) => {
+            // Nor does it know the row details.
+            let mut activity = activity.clone();
+            activity.details = Default::default();
+            json!({
+                "kind": "toolActivity",
+                "activity": zero_times(serde_json::to_value(activity).unwrap()),
+            })
+        }
         ProviderEvent::NativeSession(session) => {
             json!({ "kind": "nativeSession", "session": session })
         }

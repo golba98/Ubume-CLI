@@ -215,7 +215,7 @@ fn tool_activity_and_a_file_edit_look_the_same() {
         "demo.ts",
         "export const result = 2;\nexport const added = true;\n",
     ));
-    steps.push(file_change("f1", "demo.ts", "update"));
+    // No `file_change` item: only this application draws a row for one.
     steps.push(hold("edit"));
     steps.push(message("item.started", "m1", "Edited demo.ts."));
     steps.push(message("item.completed", "m1", "Edited demo.ts."));
@@ -519,7 +519,6 @@ fn plan_mode_asks_revises_and_executes_the_same() {
         thread_started(),
         turn_started(),
         write_file("demo.ts", "export const result = 3;\n"),
-        file_change("f1", "demo.ts", "update"),
         message(
             "item.started",
             "m1",
