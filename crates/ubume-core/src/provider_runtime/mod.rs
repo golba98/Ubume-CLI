@@ -5,6 +5,7 @@ pub mod anthropic_discovery;
 pub mod antigravity;
 pub mod antigravity_stream;
 pub mod capability_profile;
+pub mod claude_code_control;
 pub mod claude_code_discovery;
 pub mod claude_permissions;
 pub mod claude_stream;
