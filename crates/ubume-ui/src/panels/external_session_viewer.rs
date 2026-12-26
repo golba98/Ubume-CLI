@@ -362,6 +362,12 @@ impl TranscriptViewerState {
         self.derive(layout).start
     }
 
+    /// The ids of the entries listed, all of them or a search's hits, in their order.
+    pub fn listed_ids(&self, layout: Option<&PanelLayout>) -> Vec<String> {
+        let entries = self.derive(layout).entries;
+        entries.iter().map(|entry| entry.id.clone()).collect()
+    }
+
     /// Whether the entry with this id is unfolded.
     pub fn expanded(&self, id: &str) -> bool {
         self.expanded.contains(id)

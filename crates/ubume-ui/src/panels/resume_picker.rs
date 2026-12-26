@@ -360,6 +360,17 @@ impl ResumePickerState {
         (highlighted, first, derived.items.len())
     }
 
+    /// The keys of the sessions listed, in their order.
+    pub fn listed_keys(
+        &self,
+        props: &ResumePickerProps<'_>,
+        layout: Option<&PanelLayout>,
+    ) -> Vec<String> {
+        let derived = self.derive(props, layout);
+        let key = |item: &usize| derived.sessions[*item].key.clone();
+        derived.items.iter().map(key).collect()
+    }
+
     /// The catalog state of `scope`, once asked for.
     pub fn list(&self, scope: ExternalListScope) -> Option<&ListState> {
         match scope {

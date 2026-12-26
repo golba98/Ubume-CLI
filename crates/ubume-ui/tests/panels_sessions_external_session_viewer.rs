@@ -269,6 +269,7 @@ fn state(panel: &Panel) -> Value {
         "load": load,
         "query": panel.state.query(),
         "searching": panel.state.searching(),
+        "listed": panel.state.listed_ids(layout),
         "selected": panel.state.selected_entry(layout),
         "firstRow": panel.state.first_row(layout),
         "open": open,

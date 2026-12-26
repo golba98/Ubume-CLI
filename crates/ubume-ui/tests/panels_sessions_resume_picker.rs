@@ -294,6 +294,7 @@ fn state(panel: &Panel) -> Value {
         "index": index,
         "first": first,
         "listed": listed,
+        "keys": picker.listed_keys(&props, layout),
         "list": list,
     })
 }
@@ -629,4 +630,71 @@ fn an_answer_after_unmount_is_dropped() {
     );
     panel.settle();
     assert!(!plain(&panel, 100).join("\n").contains("late"));
+}
+
+// Ubume's own: in none of the reference's cases does the last character of a search matter.
+
+/// Opens a picker over the conversations a case's props title, and types its steps.
+fn run_search(case: &KeyCase) -> KeyCase {
+    let titles: Vec<String> = serde_json::from_value(case.props["titles"].clone()).expect("titles");
+    let conversations = titles
+        .iter()
+        .enumerate()
+        .map(|(index, title)| conversation(&format!("chat_{index}"), title, "not a date"))
+        .collect();
+    let (mut panel, calls) = Panel::mount(
+        0.0,
+        &quick_props(false),
+        0,
+        conversations,
+        None,
+        Rc::new(HashMap::new()),
+    );
+    let mut ink = InkInput::new();
+    case.rerun((calls, state(&panel)), |step| {
+        let calls = ink.step(&mut panel, step.keys.as_deref(), step.wait as f64);
+        (calls, state(&panel))
+    })
+}
+
+#[test]
+fn every_character_of_a_search_counts() {
+    let typed = |keys: &str| KeyStep {
+        keys: Some(keys.to_string()),
+        wait: 0,
+        calls: Vec::new(),
+        state: Value::Null,
+    };
+    // Typing "parser" narrows four hits to one only with its last letter; then it is deleted.
+    let word = ["/", "p", "a", "r", "s", "e", "r"];
+    let erase = ["\u{7f}"; 5];
+    let case = run_search(&KeyCase {
+        case: "typed-and-deleted".into(),
+        props: json!({ "titles": [
+            "Paint the header",
+            "Parse the config",
+            "Write release notes",
+            "Parser tests",
+            "Port the diff view",
+        ] }),
+        calls: Vec::new(),
+        state: Value::Null,
+        steps: word
+            .into_iter()
+            .chain(erase)
+            .chain(["\u{1b}[3~", "\r"])
+            .map(typed)
+            .collect(),
+    });
+    let listed = |step: usize| case.steps[step].state["listed"].as_u64();
+    assert_eq!(
+        (listed(5), listed(6), listed(7)),
+        (Some(2), Some(1), Some(2))
+    );
+
+    let folder = "ui/resume_picker/search";
+    let mut snapshots = Snapshots::new(folder);
+    snapshots.keys("keys", &[case]);
+    snapshots.finish();
+    rerun_keys(folder, "keys", run_search);
 }
