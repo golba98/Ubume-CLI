@@ -1014,7 +1014,17 @@ fn ask_fake_claude(
                 signal.cancel();
             });
         }
-        default_run_command(spec, &host)
+        let question = spec.stdin_data.is_some();
+        let started = std::time::Instant::now();
+        let result = default_run_command(spec, &host);
+        // The question may take ten seconds. A shorter limit or a cancel has to end it sooner.
+        // The programs started before it are not measured: a busy computer takes long for them.
+        assert!(
+            !question || started.elapsed() < std::time::Duration::from_secs(8),
+            "{mode}: {:?}",
+            started.elapsed()
+        );
+        result
     };
     let discovery = discover_claude_code_capabilities(
         &DiscoverClaudeCodeOptions {
@@ -1177,7 +1187,6 @@ fn without_a_usable_answer_discovery_goes_the_old_way() {
         "old",
         "other-id",
     ] {
-        let started = std::time::Instant::now();
         let (discovery, log) = ask_fake_claude(mode, listed_models(), &[], &[], None);
         assert_eq!(
             discovery.model_source,
@@ -1186,10 +1195,6 @@ fn without_a_usable_answer_discovery_goes_the_old_way() {
         );
         let ids: Vec<&str> = discovery.models.iter().map(|m| m.value.as_str()).collect();
         assert_eq!(ids, ["fable", "opus", "sonnet", "haiku"], "{mode}");
-        assert!(
-            started.elapsed() < std::time::Duration::from_secs(8),
-            "{mode}"
-        );
         let asked = !matches!(mode, "signed-out" | "old");
         assert_eq!(!log.is_empty(), asked, "{mode}");
     }
@@ -1198,7 +1203,6 @@ fn without_a_usable_answer_discovery_goes_the_old_way() {
 #[cfg(unix)]
 #[test]
 fn cancelling_stops_the_question_for_the_models() {
-    let started = std::time::Instant::now();
     let (discovery, _) = ask_fake_claude(
         "hang",
         json!([]),
@@ -1207,7 +1211,6 @@ fn cancelling_stops_the_question_for_the_models() {
         Some(std::time::Duration::from_millis(500)),
     );
     assert_eq!(discovery.model_source, ClaudeCodeModelSource::Fallback);
-    assert!(started.elapsed() < std::time::Duration::from_secs(8));
 }
 
 /// Ubume sends no effort when the user picked none, so the default it shows has to be what
