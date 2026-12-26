@@ -441,10 +441,10 @@ fn prompts_and_runtime_context_read_as_the_harness_writes_them() {
         }
     }
     for policy in list(&golden["policies"]) {
-        let sandbox = SandboxPolicy {
-            mode: SandboxMode::from_id(text(&policy["mode"])).unwrap(),
-            workspace_root: text(&policy["root"]).to_string(),
-        };
+        let sandbox = SandboxPolicy::new(
+            SandboxMode::from_id(text(&policy["mode"])).unwrap(),
+            text(&policy["root"]).to_string(),
+        );
         report.check(
             || format!("policy {}", sandbox.mode),
             sandbox_context(&sandbox).as_str(),

@@ -238,10 +238,7 @@ impl ShellSandbox {
                 .map(str::to_string)
                 .to_vec()
         } else {
-            let policy = SandboxPolicy {
-                mode: SandboxMode::ReadOnly,
-                workspace_root: "/".to_string(),
-            };
+            let policy = SandboxPolicy::new(SandboxMode::ReadOnly, "/".to_string());
             let Ok(mut argv) = self.runner(backend, &policy, "") else {
                 return false;
             };
@@ -322,10 +319,7 @@ mod tests {
     }
 
     fn policy(mode: SandboxMode) -> SandboxPolicy {
-        SandboxPolicy {
-            mode,
-            workspace_root: "/work".to_string(),
-        }
+        SandboxPolicy::new(mode, "/work".to_string())
     }
 
     const COMMAND: [&str; 3] = ["bash", "-c", "true"];
@@ -446,10 +440,10 @@ mod tests {
                 chosen: OnceLock::from(Some(backend)),
                 grants: Mutex::default(),
             };
-            let policy = SandboxPolicy {
-                mode: SandboxMode::from_id(&text(&case["mode"])).unwrap(),
-                workspace_root: text(&case["workspaceRoot"]),
-            };
+            let policy = SandboxPolicy::new(
+                SandboxMode::from_id(&text(&case["mode"])).unwrap(),
+                text(&case["workspaceRoot"]),
+            );
             let confined = sandbox
                 .confine(&policy, "s", texts(&case["command"]))
                 .unwrap();

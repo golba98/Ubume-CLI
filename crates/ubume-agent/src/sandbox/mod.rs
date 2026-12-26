@@ -47,11 +47,18 @@ pub struct SandboxPolicy {
 }
 
 impl SandboxPolicy {
+    pub fn new(mode: SandboxMode, workspace_root: String) -> SandboxPolicy {
+        SandboxPolicy {
+            mode,
+            workspace_root,
+        }
+    }
+
     /// The same policy under another mode.
     pub fn with_mode(&self, mode: SandboxMode) -> SandboxPolicy {
         SandboxPolicy {
             mode,
-            workspace_root: self.workspace_root.clone(),
+            ..self.clone()
         }
     }
 
@@ -279,10 +286,7 @@ mod tests {
     fn only_workspace_write_has_writable_folders() {
         let folder = tempfile::tempdir().unwrap();
         let host = Host::current();
-        let policy = |mode| SandboxPolicy {
-            mode,
-            workspace_root: folder.path().to_string_lossy().into_owned(),
-        };
+        let policy = |mode| SandboxPolicy::new(mode, folder.path().to_string_lossy().into_owned());
         assert!(
             policy(SandboxMode::ReadOnly)
                 .writable_roots(&host)

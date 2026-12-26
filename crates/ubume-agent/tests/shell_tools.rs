@@ -142,10 +142,7 @@ impl Site {
             id: SESSION.to_string(),
             host: host.clone(),
             cwd: work.clone(),
-            policy: SandboxPolicy {
-                mode,
-                workspace_root: work,
-            },
+            policy: SandboxPolicy::new(mode, work),
             observations: Observations::default(),
             vision: false,
             approver: Arc::clone(&answers) as Arc<dyn Approver>,
@@ -1446,10 +1443,7 @@ fn session() -> SessionContext {
         id: SESSION.to_string(),
         cwd: "/work".to_string(),
         host,
-        policy: SandboxPolicy {
-            mode: SandboxMode::ReadOnly,
-            workspace_root: "/work".to_string(),
-        },
+        policy: SandboxPolicy::new(SandboxMode::ReadOnly, "/work".to_string()),
         observations: Observations::default(),
         vision: false,
         approver: Arc::new(Answers {

@@ -32,10 +32,7 @@ fn load(name: &str) -> Scenario {
 /// outside to write to, Landlock refuses the write, and programs word the two differently.
 fn system() -> String {
     let folder = std::env::temp_dir().to_string_lossy().into_owned();
-    let policy = SandboxPolicy {
-        mode: SandboxMode::WorkspaceWrite,
-        workspace_root: folder,
-    };
+    let policy = SandboxPolicy::new(SandboxMode::WorkspaceWrite, folder);
     let program = env!("CARGO_BIN_EXE_ubume-agent").to_string();
     let sandbox = ShellSandbox::new(Host::current(), program);
     let confined = sandbox.confine(&policy, "replay", vec!["true".to_string()]);

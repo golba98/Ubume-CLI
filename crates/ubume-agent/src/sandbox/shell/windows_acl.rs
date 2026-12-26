@@ -441,10 +441,7 @@ mod tests {
         let root = workspace.path().to_string_lossy().into_owned();
         let inside = workspace.path().join("temp");
         std::fs::create_dir(&inside).unwrap();
-        let policy = SandboxPolicy {
-            mode: SandboxMode::WorkspaceWrite,
-            workspace_root: root,
-        };
+        let policy = SandboxPolicy::new(SandboxMode::WorkspaceWrite, root);
         let mut grants = Grants::default();
         let refused = grants.arguments(&policy, "s", &inside.to_string_lossy());
         // Only Windows has the paths this compares.

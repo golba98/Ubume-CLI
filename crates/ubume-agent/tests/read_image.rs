@@ -72,10 +72,7 @@ impl Place {
             id: "s".into(),
             host: Host::new(Platform::current(), env, &home, &ws),
             cwd: ws.clone(),
-            policy: SandboxPolicy {
-                mode: SandboxMode::from_id("read-only").unwrap(),
-                workspace_root: ws.clone(),
-            },
+            policy: SandboxPolicy::new(SandboxMode::from_id("read-only").unwrap(), ws.clone()),
             observations: Observations::default(),
             vision,
             approver: Arc::new(Nobody),

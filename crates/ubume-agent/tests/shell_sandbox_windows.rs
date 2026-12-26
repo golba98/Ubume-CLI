@@ -39,10 +39,7 @@ impl Site {
 
     fn policy(&self, mode: SandboxMode) -> SandboxPolicy {
         let root = self.path("work").to_string_lossy().into_owned();
-        SandboxPolicy {
-            mode,
-            workspace_root: ubume_agent::fs::real_path(&root).unwrap(),
-        }
+        SandboxPolicy::new(mode, ubume_agent::fs::real_path(&root).unwrap())
     }
 
     /// Runs `command` with `cmd` in the workspace.
