@@ -15,6 +15,7 @@ pub mod restore_conversation;
 pub mod resume_transition;
 pub mod session_catalog;
 pub mod session_continuation;
+pub mod shell_output;
 pub mod tool_details;
 pub mod transcript_export;
 pub mod types;

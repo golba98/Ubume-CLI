@@ -227,6 +227,7 @@ impl Decoder<'_> {
                 shell_id: int(value, "shellId"),
                 stream: ShellStream::from_id(value["stream"].as_str().unwrap()).unwrap(),
                 lines: typed(&value["lines"]),
+                earlier: 0,
             },
             "REMOVE_ACTIVE_RUNTIME" => SessionAction::RemoveActiveRuntime {
                 run_id: run_id(),

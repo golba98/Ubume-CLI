@@ -7,14 +7,17 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use ubume_core::clock::Clock;
 use ubume_core::process::command_runner::{
-    CommandResult, CommandStatus, CommandStreamHandlers, ShellCommandOptions, run_shell_command,
-    summarize_command_result,
+    CommandResult, CommandStatus, CommandStreamHandlers, ShellCommandOptions, TextHandler,
+    run_shell_command, summarize_command_result,
 };
+use ubume_core::process::output_capture::OutputCapture;
 use ubume_core::session::app_session::{SessionAction, ShellStream};
 use ubume_core::session::chat_lifecycle::UiStateAction;
+use ubume_core::session::shell_output::{CAPTURED_CHARS, keep_last_lines};
 use ubume_core::session::types::{ShellEvent, TimelineEvent, ToolStatus};
 use ubume_core::workspace::checkpoints::assert_file_recovery_ready;
 use ubume_core::workspace::ownership::{OwnershipLease, acquire_ownership};
@@ -59,6 +62,7 @@ fn running_shell_event(shell_id: i64, command: &str, start_time: f64) -> ShellEv
         command: command.to_string(),
         lines: Vec::new(),
         stderr_lines: Vec::new(),
+        earlier_lines: 0,
         summary: Tri::Value(format!("Executing shell: {command}")),
         status: ToolStatus::Running,
         exit_code: None,
@@ -66,11 +70,19 @@ fn running_shell_event(shell_id: i64, command: &str, start_time: f64) -> ShellEv
     }
 }
 
-/// The finished shell event, rebuilt from the process's complete output.
-fn finished_shell_event(running: &ShellEvent, result: &CommandResult) -> ShellEvent {
+/// The finished shell event, rebuilt from the process's complete output or, when that was too
+/// long, from its end. `seen` is how many lines came in while it ran.
+fn finished_shell_event(running: &ShellEvent, result: &CommandResult, seen: u64) -> ShellEvent {
+    let mut lines = output_lines(&result.stdout);
+    let mut stderr_lines = output_lines(&result.stderr);
+    let mut earlier_lines = keep_last_lines(&mut lines) + keep_last_lines(&mut stderr_lines);
+    if result.omitted_output_chars.is_some() {
+        earlier_lines = seen.saturating_sub((lines.len() + stderr_lines.len()) as u64);
+    }
     ShellEvent {
-        lines: output_lines(&result.stdout),
-        stderr_lines: output_lines(&result.stderr),
+        lines,
+        stderr_lines,
+        earlier_lines,
         summary: Tri::Value(sanitize_terminal_output(&summarize_command_result(
             &running.command,
             result,
@@ -89,8 +101,16 @@ fn finished_shell_event(running: &ShellEvent, result: &CommandResult) -> ShellEv
 /// The batched output of one shell command.
 pub struct ShellOutput {
     shell_id: i64,
-    batcher: ShellLineBatcher,
+    batcher: SharedBatcher,
     timer: Option<TimerId>,
+}
+
+/// The batcher of a command: the threads that read the command fill it, the application's
+/// thread empties it.
+type SharedBatcher = Arc<Mutex<ShellLineBatcher>>;
+
+fn lock(batcher: &SharedBatcher) -> MutexGuard<'_, ShellLineBatcher> {
+    batcher.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The output of the shell command under way, shared by its timers.
@@ -100,7 +120,8 @@ pub type SharedOutput = Rc<RefCell<ShellOutput>>;
 fn flush_output(app: &mut App, cx: &mut Cx<App>, output: &SharedOutput) {
     let (shell_id, batch, timer) = {
         let mut guard = output.borrow_mut();
-        (guard.shell_id, guard.batcher.flush(), guard.timer.take())
+        let batch = lock(&guard.batcher).flush();
+        (guard.shell_id, batch, guard.timer.take())
     };
     if let Some(timer) = timer {
         cx.clear_timer(timer);
@@ -108,42 +129,39 @@ fn flush_output(app: &mut App, cx: &mut Cx<App>, output: &SharedOutput) {
     let Some(batch) = batch else {
         return;
     };
-    if !batch.stdout.is_empty() {
-        app.dispatch(SessionAction::UpdateShellLines {
-            shell_id,
-            stream: ShellStream::Stdout,
-            lines: batch.stdout,
-        });
-    }
-    if !batch.stderr.is_empty() {
-        app.dispatch(SessionAction::UpdateShellLines {
-            shell_id,
-            stream: ShellStream::Stderr,
-            lines: batch.stderr,
-        });
+    let mut earlier = batch.earlier;
+    for (stream, lines) in [
+        (ShellStream::Stdout, batch.stdout),
+        (ShellStream::Stderr, batch.stderr),
+    ] {
+        if !lines.is_empty() {
+            app.dispatch(SessionAction::UpdateShellLines {
+                shell_id,
+                stream,
+                lines,
+                earlier: std::mem::take(&mut earlier),
+            });
+        }
     }
 }
 
-fn enqueue_output(
-    app: &mut App,
-    cx: &mut Cx<App>,
-    output: &SharedOutput,
-    stream: Stream,
-    lines: Vec<String>,
-) {
-    let shell_id = output.borrow().shell_id;
+/// Waits for the time at which the lines that have come in are shown.
+fn schedule_flush(app: &mut App, cx: &mut Cx<App>, shell_id: i64) {
     // Output that arrives after the command was canceled or finished is dropped.
     if app.state.active_run_id != Some(shell_id) {
         return;
     }
+    let Some(output) = app.hooks.plan_flow.shell.clone() else {
+        return;
+    };
     let mut guard = output.borrow_mut();
-    guard.batcher.enqueue(stream, lines, &*app.services.clock);
-    if guard.timer.is_some() {
+    if guard.shell_id != shell_id || guard.timer.is_some() {
         return;
     }
-    if let Some(deadline) = guard.batcher.next_deadline() {
+    let deadline = lock(&guard.batcher).next_deadline();
+    if let Some(deadline) = deadline {
         let delay = deadline.saturating_duration_since(app.services.clock.instant());
-        let handle = Rc::clone(output);
+        let handle = Rc::clone(&output);
         guard.timer = Some(cx.set_timeout(delay, move |app, cx| {
             handle.borrow_mut().timer = None;
             flush_output(app, cx, &handle);
@@ -228,14 +246,17 @@ fn start_shell(
     }));
 
     // --- Stream: batch output lines into low-priority transcript updates.
+    let batcher: SharedBatcher = Arc::default();
     let output: SharedOutput = Rc::new(RefCell::new(ShellOutput {
         shell_id,
-        batcher: ShellLineBatcher::new(),
+        batcher: Arc::clone(&batcher),
         timer: None,
     }));
     app.hooks.plan_flow.shell = Some(Rc::clone(&output));
     let target = ShellTarget {
         shell_id,
+        batcher: Arc::clone(&batcher),
+        clock: Arc::clone(&app.services.clock),
         poster: cx.poster(),
     };
     let handlers = CommandStreamHandlers {
@@ -245,6 +266,9 @@ fn start_shell(
     };
     let options = ShellCommandOptions {
         cwd: app.services.workspace_root.clone(),
+        capture: OutputCapture::Bounded {
+            max_chars: CAPTURED_CHARS,
+        },
         ..ShellCommandOptions::default()
     };
     let runner = match run_shell_command(&safe_command, options, handlers, &app.services.host) {
@@ -275,7 +299,7 @@ fn start_shell(
         app.state.stopping = app.state.process_stopped.clone();
         let timer = {
             let mut guard = cleanup_output.borrow_mut();
-            guard.batcher.cancel();
+            lock(&guard.batcher).cancel();
             guard.timer.take()
         };
         if let Some(timer) = timer {
@@ -293,12 +317,13 @@ fn start_shell(
                 return;
             }
             flush_output(app, cx, &output);
+            let seen = lock(&batcher).seen();
             app.state.active_run_id = None;
             app.state.cleanup = None;
             app.focus(FocusTargetId::Composer);
             app.dispatch(SessionAction::FinalizeShell {
                 shell_id,
-                final_event: finished_shell_event(&initial, &result),
+                final_event: finished_shell_event(&initial, &result, seen),
             });
         },
     );
@@ -307,31 +332,24 @@ fn start_shell(
 /// What the process's output threads hold: a way to hand lines to the application.
 struct ShellTarget {
     shell_id: i64,
+    batcher: SharedBatcher,
+    clock: Arc<dyn Clock>,
     poster: crate::runtime::event_loop::Poster<App>,
 }
 
 impl ShellTarget {
-    /// The handler for one stream. The output itself stays on the application's thread, found
-    /// again through the run's id.
-    fn handler(&self, stream: Stream) -> ubume_core::process::command_runner::TextHandler {
+    /// The handler for one stream. The application is told only of the first lines of a flush,
+    /// so that a command that prints without end does not fill its queue.
+    fn handler(&self, stream: Stream) -> TextHandler {
+        let batcher = Arc::clone(&self.batcher);
+        let clock = Arc::clone(&self.clock);
         let poster = self.poster.clone();
         let shell_id = self.shell_id;
         Box::new(move |text: &str| {
             let lines = output_lines(text);
-            if lines.is_empty() {
-                return;
+            if !lines.is_empty() && lock(&batcher).enqueue(stream, lines, &*clock) {
+                poster.post(move |app, cx| schedule_flush(app, cx, shell_id));
             }
-            poster.post(move |app, cx| {
-                let output = app
-                    .hooks
-                    .plan_flow
-                    .shell
-                    .clone()
-                    .filter(|output| output.borrow().shell_id == shell_id);
-                if let Some(output) = output {
-                    enqueue_output(app, cx, &output, stream, lines);
-                }
-            });
         })
     }
 }

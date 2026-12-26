@@ -23,6 +23,7 @@ use crate::session::chat_lifecycle::{
     ui_state_kind, ui_state_turn_id, upsert_run_tool_activity,
 };
 use crate::session::live_render_scheduler::LiveRenderUpdate;
+use crate::session::shell_output::keep_last_lines;
 use crate::session::types::{
     AssistantEvent, ExternalCliStatus, ResponsePresentation, RunEvent, RunToolActivity, ShellEvent,
     TimelineEvent, UiState, UserPromptEvent,
@@ -200,11 +201,13 @@ pub enum SessionAction<'a> {
         shell_id: i64,
         final_event: ShellEvent,
     },
-    /// Appends output lines to a running shell command.
+    /// Appends output lines to a running shell command, of which the last ones are kept.
     UpdateShellLines {
         shell_id: i64,
         stream: ShellStream,
         lines: Vec<String>,
+        /// How many lines before these were not kept.
+        earlier: u64,
     },
     /// Drops a run's live events (and its turn's prompt and reply when `turn_id` is given)
     /// without committing them.
@@ -1238,16 +1241,19 @@ pub fn reduce_session_state(
             shell_id,
             stream,
             lines,
+            earlier,
         } => {
             let mut state = state;
             for event in &mut state.active_events {
                 if let TimelineEvent::Shell(shell) = event
                     && shell.id == shell_id
                 {
-                    match stream {
-                        ShellStream::Stdout => shell.lines.extend(lines.iter().cloned()),
-                        ShellStream::Stderr => shell.stderr_lines.extend(lines.iter().cloned()),
-                    }
+                    let kept = match stream {
+                        ShellStream::Stdout => &mut shell.lines,
+                        ShellStream::Stderr => &mut shell.stderr_lines,
+                    };
+                    kept.extend(lines.iter().cloned());
+                    shell.earlier_lines += earlier + keep_last_lines(kept);
                 }
             }
             state
