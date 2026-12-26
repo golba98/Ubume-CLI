@@ -3,6 +3,8 @@
 pub mod app_data;
 pub mod attachments;
 pub mod checkpoints;
+pub mod command_rules;
+pub mod command_safety;
 pub mod conversation_store;
 pub mod launch_context;
 pub mod legacy_data_migration;

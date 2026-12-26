@@ -1,7 +1,7 @@
 //! Server-sent events, split as each SDK splits them.
 
 /// One event: its name, its data lines joined, and the lines it was read from.
-pub(super) struct SseEvent {
+pub(crate) struct SseEvent {
     pub name: Option<String>,
     pub data: String,
     pub raw: Vec<String>,
@@ -10,12 +10,12 @@ pub(super) struct SseEvent {
 /// Which SDK's line rules apply. They differ on a carriage return at the end of a read, and on
 /// an event that no blank line closes.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Dialect {
+pub(crate) enum Dialect {
     Openai,
     Anthropic,
 }
 
-pub(super) struct Sse {
+pub(crate) struct Sse {
     dialect: Dialect,
     buffer: Vec<u8>,
     name: Option<String>,

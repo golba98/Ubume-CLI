@@ -16,6 +16,8 @@
 //! - [`agent`] runs a session's turns: it asks the model and runs the tools it calls.
 //! - [`runtime`] holds what all agents share and puts them together.
 //! - [`browser`] is the program behind the browser tools; Ubume starts it on its own.
+//! - [`mcp`] talks to MCP servers, and [`hooks`] runs the programs a person wants run at certain
+//!   moments.
 //! - [`server`] answers Ubume.
 
 pub mod agent;
@@ -24,7 +26,9 @@ pub mod config;
 pub mod context;
 pub mod event;
 pub mod fs;
+pub mod hooks;
 pub mod jobs;
+pub mod mcp;
 pub mod message;
 pub mod model;
 pub mod runtime;

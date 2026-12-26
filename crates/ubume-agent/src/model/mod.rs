@@ -12,7 +12,7 @@ mod openai;
 mod partial_json;
 mod pi;
 pub mod retry;
-mod sse;
+pub(crate) mod sse;
 mod wire;
 
 pub use client::LocalModel;
