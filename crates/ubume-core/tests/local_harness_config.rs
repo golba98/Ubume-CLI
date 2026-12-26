@@ -8,17 +8,22 @@ use serde::Deserialize;
 use ubume_core::config::runtime_config::{default_runtime_config, resolve_runtime_config};
 use ubume_core::config::runtime_types::ResolvedSandboxMode;
 use ubume_core::env::{Env, Platform};
+use ubume_core::provider_launcher::types::ProviderWorkspaceOverride;
+use ubume_core::provider_runtime::anthropic_discovery::parse_anthropic_models;
 use ubume_core::provider_runtime::local_harness::config::{
-    HarnessConfig, build_harness_env, hash_json, resolve_default_max_output_tokens,
-    resolve_harness_config, resolve_harness_sandbox_mode, route_fingerprint, sanitized_endpoint,
-    secret_fingerprint, secret_fingerprint_with_salt, transcript_hash,
+    HarnessConfig, HarnessThinking, build_harness_env, hash_json,
+    resolve_default_max_output_tokens, resolve_harness_config, resolve_harness_sandbox_mode,
+    route_fingerprint, sanitized_endpoint, secret_fingerprint, secret_fingerprint_with_salt,
+    transcript_hash,
 };
 use ubume_core::provider_runtime::local_harness::messages::{
     describe_local_route, format_model_request_failure, format_tokens, redact_stderr,
     text_from_content,
 };
-use ubume_core::provider_runtime::types::{ProviderChatRequest, RunIntent};
-use ubume_json::{Object, Value, json};
+use ubume_core::provider_runtime::types::{
+    ProviderBackendKind, ProviderChatRequest, ProviderId, RunIntent,
+};
+use ubume_json::{Object, Tri, Value, json};
 use ubume_testkit::{Report, load_golden};
 
 #[derive(Deserialize)]
@@ -160,7 +165,8 @@ fn config_value(config: &HarnessConfig) -> Object {
         "reasoningEffort".into(),
         config
             .reasoning_effort
-            .map_or(Value::Null, |effort| Value::from(effort.id())),
+            .as_deref()
+            .map_or(Value::Null, Value::from),
     );
     object
 }
@@ -459,14 +465,11 @@ fn reasoning_effort_needs_the_model_to_opt_in_and_changes_the_fingerprint() {
     value["runtime"]["reasoningLevel"] = json!("low");
     let low_request: ProviderChatRequest = serde_json::from_value(value.clone()).unwrap();
     let low = resolve_harness_config(&low_request, &no_env()).unwrap();
-    assert_eq!(low.reasoning_effort.map(|effort| effort.id()), Some("low"));
+    assert_eq!(low.reasoning_effort.as_deref(), Some("low"));
     value["runtime"]["reasoningLevel"] = json!("high");
     let high_request: ProviderChatRequest = serde_json::from_value(value).unwrap();
     let high = resolve_harness_config(&high_request, &no_env()).unwrap();
-    assert_eq!(
-        high.reasoning_effort.map(|effort| effort.id()),
-        Some("high")
-    );
+    assert_eq!(high.reasoning_effort.as_deref(), Some("high"));
     assert_ne!(
         route_fingerprint(&low, &high_request),
         route_fingerprint(&high, &high_request)
@@ -521,5 +524,94 @@ fn workspace_identity_changes_the_route_fingerprint() {
     assert_ne!(
         route_fingerprint(&config, &first),
         route_fingerprint(&config, &second)
+    );
+}
+
+/// A Claude model as the API lists it, chosen with `level` for the API's agent mode.
+fn claude_request(level: Option<&str>, thinking: Value) -> ProviderChatRequest {
+    let descriptor = parse_anthropic_models(&json!({ "data": [{
+        "id": "claude-test",
+        "max_input_tokens": 1_000_000,
+        "max_tokens": 128_000,
+        "capabilities": {
+            "effort": {
+                "supported": true,
+                "low": { "supported": true },
+                "high": { "supported": true },
+                "max": { "supported": true },
+            },
+            "thinking": thinking,
+        },
+    }] }))
+    .unwrap()
+    .remove(0);
+    let mut req = request("claude-test");
+    req.route.provider_id = ProviderId::Anthropic;
+    req.route.backend_kind = ProviderBackendKind::AnthropicApiKey;
+    req.route.reasoning = level.map(str::to_string);
+    req.route.local_backend = None;
+    req.local_config = Tri::Value(ProviderWorkspaceOverride::default());
+    req.model_descriptor = Some(descriptor);
+    req
+}
+
+#[test]
+fn a_claude_model_gets_the_chosen_level_and_room_for_the_answer() {
+    let adaptive = json!({ "types": { "adaptive": { "supported": true } } });
+    let config = |level| {
+        resolve_harness_config(&claude_request(level, adaptive.clone()), &no_env()).unwrap()
+    };
+    let max = config(Some("max"));
+    assert_eq!(max.reasoning_effort.as_deref(), Some("max"));
+    assert_eq!(max.thinking, HarnessThinking::Adaptive);
+    assert_eq!((max.context_window, max.max_tokens), (200_000, 32_768));
+    // Default sends nothing; a level the model does not offer becomes the next lower one.
+    for level in [None, Some("")] {
+        assert_eq!(config(level).reasoning_effort, None, "{level:?}");
+    }
+    assert_eq!(
+        config(Some("medium")).reasoning_effort.as_deref(),
+        Some("low")
+    );
+    let old = json!({ "types": {
+        "adaptive": { "supported": false }, "enabled": { "supported": true },
+    } });
+    let budget = resolve_harness_config(&claude_request(Some("low"), old), &no_env()).unwrap();
+    assert_eq!(budget.thinking, HarnessThinking::Budget);
+}
+
+#[test]
+fn the_runtime_is_told_the_level_and_never_inherits_one() {
+    let adaptive = json!({ "types": { "adaptive": { "supported": true } } });
+    let mut outside = no_env();
+    outside.set("UBUME_DSH_REASONING_EFFORT", "max");
+    outside.set("UBUME_DSH_THINKING", "budget");
+    let env = |level| {
+        let request = claude_request(level, adaptive.clone());
+        let config = resolve_harness_config(&request, &outside).unwrap();
+        build_harness_env(&request, &config, "/dsh", &outside)
+    };
+    assert_eq!(env(None).get("UBUME_DSH_REASONING_EFFORT"), None);
+    assert_eq!(env(None).get("UBUME_DSH_THINKING"), None);
+    assert_eq!(
+        env(Some("low")).get("UBUME_DSH_REASONING_EFFORT"),
+        Some("low")
+    );
+    assert_eq!(env(Some("low")).get("UBUME_DSH_THINKING"), Some("adaptive"));
+}
+
+#[test]
+fn the_fingerprint_holds_the_level_as_the_text_it_always_was() {
+    // Saved chats resume only while the fingerprint is made of the same bytes.
+    let mut value = ubume_json::to_value(&request("gpt-oss-20b")).unwrap();
+    value["localConfig"]["models"]["gpt-oss-20b"]["supportsReasoningEffort"] = json!(true);
+    value["runtime"]["reasoningLevel"] = json!("medium");
+    let req: ProviderChatRequest = serde_json::from_value(value).unwrap();
+    let config = resolve_harness_config(&req, &no_env()).unwrap();
+    let mut other = config.clone();
+    other.thinking = HarnessThinking::Budget;
+    assert_eq!(
+        route_fingerprint(&config, &req),
+        route_fingerprint(&other, &req)
     );
 }

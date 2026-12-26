@@ -2,7 +2,7 @@
 //! `api/simple-options.js`.
 
 use ubume_core::CancelToken;
-use ubume_core::provider_runtime::local_harness::config::HarnessReasoningEffort;
+use ubume_core::provider_runtime::local_harness::config::HarnessThinking;
 use ubume_json::{Object, Value, json};
 
 use super::client::LocalModel;
@@ -11,7 +11,7 @@ use super::history::{self, Block, Part, Turn, UserContent};
 use super::pi::{self, Answer, Cut, count, field, sdk_message, truthy};
 use super::sse::{Dialect, Sse, SseEvent};
 use super::wire::Exchange;
-use super::{ModelRequest, partial_json};
+use super::{ModelRequest, Purpose, partial_json};
 use crate::stream::{FinishReason, StreamChunk};
 
 const API: &str = "anthropic-messages";
@@ -190,8 +190,8 @@ fn cache_last(messages: &mut [Value]) {
     }
 }
 
-fn budget(effort: HarnessReasoningEffort) -> u64 {
-    match effort.id() {
+fn budget(effort: &str) -> u64 {
+    match effort {
         "low" => 2048,
         "medium" => 8192,
         _ => 16_384,
@@ -207,8 +207,10 @@ fn body(model: &LocalModel, request: &ModelRequest, turns: Vec<Turn>) -> Value {
     let estimate = history::estimate(system, &turns, &request.tools);
     let clamp = |max| history::clamp(max, config.context_window, estimate);
     let mut max_tokens = clamp(request.max_tokens.unwrap_or(config.max_tokens));
+    let effort = config.reasoning_effort.as_deref();
+    let budgeted = effort.filter(|_| config.thinking == HarnessThinking::Budget);
     // Room to think is added to the answer's, out of the model's own limit.
-    let thinking = config.reasoning_effort.map(|effort| {
+    let budget_tokens = budgeted.map(|effort| {
         let mut budget = budget(effort);
         let total = (max_tokens + budget).min(config.max_tokens);
         if total <= budget {
@@ -217,6 +219,11 @@ fn body(model: &LocalModel, request: &ModelRequest, turns: Vec<Turn>) -> Value {
         max_tokens = clamp(total);
         budget.min(max_tokens.saturating_sub(1024))
     });
+    let adaptive = effort.is_some() && config.thinking == HarnessThinking::Adaptive;
+    // A summary has a limit of its own, which the thinking before it could use up.
+    if adaptive && request.purpose == Some(Purpose::Compaction) {
+        max_tokens = clamp(config.max_tokens.max(max_tokens));
+    }
     let turns = history::transform(turns, API, &request.model, &normalize_id);
     let mut body = Object::new();
     let mut put = |key: &str, value: Value| {
@@ -260,12 +267,21 @@ fn body(model: &LocalModel, request: &ModelRequest, turns: Vec<Turn>) -> Value {
     if !tools.is_empty() {
         put("tools", tools.into());
     }
-    if let Some(tokens) = thinking {
+    if let Some(tokens) = budget_tokens {
         let tokens = if tokens == 0 { 1024 } else { tokens };
         put(
             "thinking",
             json!({ "type": "enabled", "budget_tokens": tokens, "display": "summarized" }),
         );
+    }
+    if adaptive {
+        put(
+            "thinking",
+            json!({ "type": "adaptive", "display": "summarized" }),
+        );
+    }
+    if let Some(effort) = effort {
+        put("output_config", json!({ "effort": effort }));
     }
     Value::Object(body)
 }

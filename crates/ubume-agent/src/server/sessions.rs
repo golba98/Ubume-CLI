@@ -301,7 +301,7 @@ impl Sessions {
             provider: launch.provider,
             model: launch.model,
             max_tokens: launch.max_tokens,
-            reasoning_effort: model.reasoning_effort.map(|effort| effort.id().to_string()),
+            reasoning_effort: model.reasoning_effort.clone(),
             context_window: model.context_window,
         });
         if !model.tools {

@@ -137,6 +137,7 @@ mod tests {
     use std::time::Instant;
 
     use ubume_core::http::SystemHttp;
+    use ubume_core::provider_runtime::local_harness::config::HarnessThinking;
     use ubume_testkit::{LoopbackResponse, LoopbackServer};
 
     use super::super::RequestImage;
@@ -168,6 +169,7 @@ mod tests {
             tools,
             vision: false,
             reasoning_effort: None,
+            thinking: HarnessThinking::Adaptive,
         };
         let mut client = LocalModel::new(config, Arc::new(SystemHttp), Arc::new(NoPictures));
         client.idle_limit = limit;

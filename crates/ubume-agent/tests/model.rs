@@ -15,12 +15,10 @@ use ubume_agent::message::{Message, ToolSchema};
 use ubume_agent::model::{
     ImageSource, LocalModel, ModelClient, ModelRequest, Purpose, RequestImage,
 };
-use ubume_agent::stream::StreamChunk;
+use ubume_agent::stream::{BlockAssembler, StreamChunk};
 use ubume_core::CancelToken;
 use ubume_core::http::SystemHttp;
-use ubume_core::provider_runtime::local_harness::config::{
-    HarnessProtocol, HarnessReasoningEffort,
-};
+use ubume_core::provider_runtime::local_harness::config::{HarnessProtocol, HarnessThinking};
 use ubume_testkit::{LoopbackRequest, LoopbackResponse, LoopbackServer, Report, load_golden};
 
 /// The headers a model server acts on.
@@ -132,14 +130,9 @@ fn model(url: &str, config: &Config, pictures: &HashMap<String, Picture>) -> Loc
         streaming: config.streaming,
         tools: config.tools,
         vision: config.vision,
-        reasoning_effort: config
-            .reasoning_effort
-            .as_deref()
-            .map(|effort| match effort {
-                "low" => HarnessReasoningEffort::Low,
-                "medium" => HarnessReasoningEffort::Medium,
-                _ => HarnessReasoningEffort::High,
-            }),
+        reasoning_effort: config.reasoning_effort.clone(),
+        // The reference knows only the budget form.
+        thinking: HarnessThinking::Budget,
     };
     LocalModel::new(
         config,
@@ -373,10 +366,19 @@ fn replay(name: &str) {
                 &headers,
                 &sent.headers,
             );
+            // Beyond the reference: the level also goes as `output_config.effort`, after
+            // everything else in the body.
+            let mut body = sent.body.clone();
+            if case.config.protocol == "anthropic-messages"
+                && let Some(effort) = &case.config.reasoning_effort
+                && let Some(rest) = body.strip_suffix('}')
+            {
+                body = format!("{rest},\"output_config\":{{\"effort\":\"{effort}\"}}}}");
+            }
             report.check(
                 || format!("{}: body", case.name),
                 received.body_text(),
-                sent.body.clone(),
+                body,
             );
             report.check(
                 || format!("{}: user agent", case.name),
@@ -416,6 +418,7 @@ fn a_subscription_token_is_sent_like_any_other_key() {
         tools: true,
         vision: false,
         reasoning_effort: None,
+        thinking: HarnessThinking::Adaptive,
     };
     let client = LocalModel::new(
         config,
@@ -654,4 +657,235 @@ fn the_recorded_conversations_hand_over_the_same_chunks() {
         report.check(|| name.to_string(), written(&chunks), written(&want));
     }
     report.finish("the recorded conversations");
+}
+
+// ── Levels on the Anthropic API ─────────────────────────────────────────────────────────
+
+/// A stream of one answer made of `blocks` (a start and its deltas each), ended for `reason`.
+fn claude_stream(blocks: &[(Value, &[Value])], reason: &str) -> Vec<String> {
+    let mut events = vec![json!({ "type": "message_start", "message": { "id": "msg_1" } })];
+    for (index, (block, deltas)) in blocks.iter().enumerate() {
+        events
+            .push(json!({ "type": "content_block_start", "index": index, "content_block": block }));
+        for delta in *deltas {
+            events.push(json!({ "type": "content_block_delta", "index": index, "delta": delta }));
+        }
+        events.push(json!({ "type": "content_block_stop", "index": index }));
+    }
+    events.push(json!({ "type": "message_delta", "delta": { "stop_reason": reason } }));
+    events.push(json!({ "type": "message_stop" }));
+    events
+        .iter()
+        .map(|event| {
+            format!(
+                "event: {}\ndata: {event}\n\n",
+                event["type"].as_str().unwrap()
+            )
+        })
+        .collect()
+}
+
+fn claude_server(events: Vec<String>) -> LoopbackServer {
+    LoopbackServer::start(move |_| {
+        LoopbackResponse::stream("text/event-stream", events.clone(), Duration::ZERO)
+    })
+}
+
+fn claude_client(url: &str, level: Option<&str>, thinking: HarnessThinking) -> LocalModel {
+    let config = ModelConfig {
+        protocol: HarnessProtocol::AnthropicMessages,
+        base_url: url.into(),
+        api_key: "key".into(),
+        model: "claude-test".into(),
+        context_window: 200_000,
+        max_tokens: 32_768,
+        streaming: true,
+        tools: true,
+        vision: false,
+        reasoning_effort: level.map(str::to_string),
+        thinking,
+    };
+    LocalModel::new(
+        config,
+        Arc::new(SystemHttp),
+        Arc::new(Pictures(HashMap::new())),
+    )
+}
+
+fn user(text: &str) -> Message {
+    Message::from_value(&ubume_json::json!({
+        "id": "m1",
+        "role": "user",
+        "content": [{ "type": "text", "text": text }],
+        "source": { "kind": "user" },
+    }))
+    .unwrap()
+}
+
+fn claude_request(messages: Vec<Message>, purpose: Option<Purpose>) -> ModelRequest {
+    ModelRequest {
+        provider: "ubume-local".into(),
+        model: "claude-test".into(),
+        system: None,
+        messages,
+        tools: Vec::new(),
+        max_tokens: purpose.map(|_| 8192),
+        purpose,
+        session: None,
+    }
+}
+
+/// The body sent for one request, without the conversation itself.
+fn settings_sent(
+    level: Option<&str>,
+    thinking: HarnessThinking,
+    purpose: Option<Purpose>,
+) -> Value {
+    let server = claude_server(claude_stream(&[], "end_turn"));
+    let client = claude_client(server.url(), level, thinking);
+    client.stream(
+        &claude_request(vec![user("Hi")], purpose),
+        &CancelToken::new(),
+        &mut |_| {},
+    );
+    let mut body: Value = serde_json::from_slice(&server.requests()[0].body).unwrap();
+    let fields = body.as_object_mut().unwrap();
+    fields.remove("messages");
+    body
+}
+
+fn plain_settings(max_tokens: u64) -> Value {
+    json!({ "model": "claude-test", "max_tokens": max_tokens, "stream": true })
+}
+
+#[test]
+fn each_level_is_sent_as_the_effort_with_adaptive_thinking() {
+    for level in ["low", "medium", "high", "xhigh", "max"] {
+        let mut want = plain_settings(32_768);
+        want["thinking"] = json!({ "type": "adaptive", "display": "summarized" });
+        want["output_config"] = json!({ "effort": level });
+        let sent = settings_sent(Some(level), HarnessThinking::Adaptive, None);
+        assert_eq!(sent, want, "{level}");
+    }
+}
+
+#[test]
+fn default_sends_neither_thinking_nor_an_effort() {
+    for thinking in [
+        HarnessThinking::Adaptive,
+        HarnessThinking::Budget,
+        HarnessThinking::Unsupported,
+    ] {
+        assert_eq!(settings_sent(None, thinking, None), plain_settings(32_768));
+    }
+}
+
+#[test]
+fn a_model_without_adaptive_thinking_gets_a_budget_and_leaves_room_to_answer() {
+    for (level, budget) in [("low", 2048), ("medium", 8192), ("high", 16_384)] {
+        let mut want = plain_settings(32_768);
+        want["thinking"] =
+            json!({ "type": "enabled", "budget_tokens": budget, "display": "summarized" });
+        want["output_config"] = json!({ "effort": level });
+        assert_eq!(
+            settings_sent(Some(level), HarnessThinking::Budget, None),
+            want
+        );
+    }
+}
+
+#[test]
+fn a_model_that_does_not_think_gets_only_the_effort() {
+    let mut want = plain_settings(32_768);
+    want["output_config"] = json!({ "effort": "low" });
+    let sent = settings_sent(Some("low"), HarnessThinking::Unsupported, None);
+    assert_eq!(sent, want);
+}
+
+#[test]
+fn a_summary_is_asked_at_the_same_level_with_room_to_think() {
+    let mut want = plain_settings(32_768);
+    want["thinking"] = json!({ "type": "adaptive", "display": "summarized" });
+    want["output_config"] = json!({ "effort": "max" });
+    let compaction = Some(Purpose::Compaction);
+    let sent = settings_sent(Some("max"), HarnessThinking::Adaptive, compaction);
+    assert_eq!(sent, want);
+    // At Default the summary keeps its own limit and names no level.
+    let sent = settings_sent(None, HarnessThinking::Adaptive, compaction);
+    assert_eq!(sent, plain_settings(8192));
+}
+
+#[test]
+fn thinking_goes_back_with_its_signature_on_the_next_turn() {
+    let tool = json!({ "type": "tool_use", "id": "toolu_1", "name": "read", "input": {} });
+    // One block with a readable summary, one with none, one redacted.
+    let server = claude_server(claude_stream(
+        &[
+            (
+                json!({ "type": "thinking", "thinking": "", "signature": "" }),
+                &[
+                    json!({ "type": "thinking_delta", "thinking": "Look first." }),
+                    json!({ "type": "signature_delta", "signature": "sig-1" }),
+                ],
+            ),
+            (
+                json!({ "type": "thinking", "thinking": "", "signature": "" }),
+                &[json!({ "type": "signature_delta", "signature": "sig-2" })],
+            ),
+            (
+                json!({ "type": "redacted_thinking", "data": "opaque" }),
+                &[],
+            ),
+            (tool, &[]),
+        ],
+        "tool_use",
+    ));
+    let client = claude_client(server.url(), Some("high"), HarnessThinking::Adaptive);
+    let mut answer = BlockAssembler::new();
+    let mut request = claude_request(vec![user("Read it")], None);
+    request.tools = vec![ToolSchema {
+        name: "read".into(),
+        description: "Reads a file.".into(),
+        parameters: ubume_json::Object::new(),
+    }];
+    client.stream(&request, &CancelToken::new(), &mut |chunk| {
+        answer.push(&chunk);
+    });
+    let reply = answer.message("ubume-local", "claude-test").unwrap();
+    request.messages.push(reply);
+    client.stream(&request, &CancelToken::new(), &mut |_| {});
+    let second: Value = serde_json::from_slice(&server.requests()[1].body).unwrap();
+    let content = &second["messages"][1]["content"];
+    assert_eq!(
+        content.as_array().unwrap()[..3],
+        [
+            json!({ "type": "thinking", "thinking": "Look first.", "signature": "sig-1" }),
+            json!({ "type": "thinking", "thinking": "", "signature": "sig-2" }),
+            json!({ "type": "redacted_thinking", "data": "opaque" }),
+        ],
+        "{content}"
+    );
+}
+
+#[test]
+fn the_apis_own_words_about_a_level_are_shown() {
+    let words = "output_config.effort: xhigh is not supported by this model.";
+    let server = LoopbackServer::start(move |_| {
+        LoopbackResponse::json(
+            400,
+            &ubume_json::json!({
+                "type": "error",
+                "error": { "type": "invalid_request_error", "message": words },
+            }),
+        )
+    });
+    let client = claude_client(server.url(), Some("xhigh"), HarnessThinking::Adaptive);
+    let mut finished = Vec::new();
+    client.stream(
+        &claude_request(vec![user("Hi")], None),
+        &CancelToken::new(),
+        &mut |chunk| finished.push(value(&chunk)),
+    );
+    let shown = finished.last().unwrap().to_string();
+    assert!(shown.contains(words), "{shown}");
 }

@@ -21,6 +21,7 @@ use crate::http::{HttpClient, Request};
 use crate::models::codex_model_capabilities::ReasoningEffortCapability;
 use crate::provider_launcher::local_connection::is_https_or_loopback_http_without_credentials;
 use crate::provider_launcher::types::ProviderWorkspaceOverride;
+use crate::provider_runtime::local_harness::config::{HarnessThinking, is_level_name};
 
 /// The configured or environment API base, with `/v1` appended when missing. Only https, or
 /// http on loopback, without embedded credentials is used; any other address (or text that
@@ -62,6 +63,36 @@ fn effort_label(id: &str) -> String {
         }
         Some(_) => id.to_string(),
         None => "undefined".to_string(),
+    }
+}
+
+/// The levels in the order they are offered; a level the API adds later comes after them.
+const LEVEL_ORDER: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
+/// The most tokens the API says `model` can write in one answer.
+pub fn anthropic_output_limit(model: &ProviderModel) -> Option<u64> {
+    let raw = model.raw.value()?.as_object()?;
+    valid_positive_integer(raw.get("max_tokens"))
+}
+
+/// How the API says `model` is asked to think: adaptively unless it reports otherwise.
+pub fn anthropic_thinking(model: &ProviderModel) -> HarnessThinking {
+    let thinking = model
+        .raw
+        .value()
+        .and_then(|raw| raw.get("capabilities"))
+        .and_then(|capabilities| capabilities.get("thinking"));
+    let supported = |kind: &str| {
+        thinking
+            .and_then(|thinking| thinking.get("types"))
+            .and_then(|types| types.get(kind))
+            .and_then(|kind| kind.get("supported"))
+            .and_then(Value::as_bool)
+    };
+    match (supported("adaptive"), supported("enabled")) {
+        (Some(false), Some(true)) => HarnessThinking::Budget,
+        (Some(false), _) => HarnessThinking::Unsupported,
+        _ => HarnessThinking::Adaptive,
     }
 }
 
@@ -108,11 +139,12 @@ pub fn parse_anthropic_models(body: &Value) -> Result<Vec<ProviderModel>, String
             .unwrap_or(&empty);
         let effort = capabilities.get("effort").and_then(Value::as_object);
         let effort_supported = effort.and_then(|effort| effort.get("supported"));
-        let levels: Vec<ReasoningEffortCapability> = match effort {
+        let mut levels: Vec<ReasoningEffortCapability> = match effort {
             Some(effort) if effort_supported == Some(&Value::Bool(true)) => effort
                 .iter()
                 .filter(|(key, value)| {
                     *key != "supported"
+                        && is_level_name(key)
                         && value
                             .as_object()
                             .is_some_and(|value| value.get("supported") == Some(&Value::Bool(true)))
@@ -125,12 +157,12 @@ pub fn parse_anthropic_models(body: &Value) -> Result<Vec<ProviderModel>, String
                 .collect(),
             _ => Vec::new(),
         };
-        let preferred = levels
-            .iter()
-            .find(|level| level.id == "high")
-            .or_else(|| levels.first())
-            .map(|level| level.id.clone())
-            .unwrap_or_default();
+        levels.sort_by_key(|level| {
+            LEVEL_ORDER
+                .iter()
+                .position(|known| *known == level.id)
+                .unwrap_or(LEVEL_ORDER.len())
+        });
         let supported = |key: &str| {
             capabilities
                 .get(key)
@@ -151,7 +183,8 @@ pub fn parse_anthropic_models(body: &Value) -> Result<Vec<ProviderModel>, String
         } else {
             ReasoningControl::Levels {
                 levels: levels.clone(),
-                r#default: preferred.clone(),
+                // The API names no default, so none is claimed.
+                r#default: String::new(),
                 transport: ReasoningTransport::Parameter,
             }
         };
@@ -174,7 +207,7 @@ pub fn parse_anthropic_models(body: &Value) -> Result<Vec<ProviderModel>, String
             model_id: id.clone(),
             label,
             description: None,
-            default_reasoning_level: (!preferred.is_empty()).then_some(preferred),
+            default_reasoning_level: None,
             supported_reasoning_levels: (!levels.is_empty()).then_some(levels),
             source: Some(ProviderModelSource::Discovered),
             canonical_id: None,

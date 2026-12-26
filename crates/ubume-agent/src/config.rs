@@ -4,7 +4,7 @@
 
 use ubume_core::Env;
 use ubume_core::provider_runtime::local_harness::config::{
-    HARNESS_MAX_RSS_BYTES, HarnessProtocol, HarnessReasoningEffort,
+    HARNESS_MAX_RSS_BYTES, HarnessProtocol, HarnessThinking, is_level_name,
 };
 use ubume_core::provider_runtime::local_harness::runtime::PROTOCOL_ENV;
 
@@ -32,7 +32,10 @@ pub struct ModelConfig {
     pub streaming: bool,
     pub tools: bool,
     pub vision: bool,
-    pub reasoning_effort: Option<HarnessReasoningEffort>,
+    /// `None` sends nothing, so the server's default applies.
+    pub reasoning_effort: Option<String>,
+    /// Only the Anthropic messages API reads it.
+    pub thinking: HarnessThinking,
 }
 
 /// Everything the runtime is started with.
@@ -71,6 +74,11 @@ impl RuntimeConfig {
             Some("anthropic-messages") => HarnessProtocol::AnthropicMessages,
             Some(other) => return Err(format!("{PROTOCOL_ENV} names no protocol: {other}")),
         };
+        let thinking = match env.get("UBUME_DSH_THINKING") {
+            None => HarnessThinking::Adaptive,
+            Some(name) => HarnessThinking::from_id(name)
+                .ok_or_else(|| format!("UBUME_DSH_THINKING names no kind: {name}"))?,
+        };
         Ok(RuntimeConfig {
             home: text("DSH_HOME")?,
             sandbox: SandboxMode::from_id(&mode)
@@ -89,7 +97,9 @@ impl RuntimeConfig {
                 vision: env.get("UBUME_DSH_VISION") == Some("1"),
                 reasoning_effort: env
                     .get("UBUME_DSH_REASONING_EFFORT")
-                    .and_then(HarnessReasoningEffort::from_id),
+                    .filter(|level| is_level_name(level))
+                    .map(str::to_string),
+                thinking,
             },
             max_rss_bytes: number("UBUME_DSH_MAX_RSS_BYTES").unwrap_or(HARNESS_MAX_RSS_BYTES),
         })
@@ -142,5 +152,28 @@ mod tests {
             let error = RuntimeConfig::from_env(&env).unwrap_err();
             assert!(error.contains(name), "{name}={value}: {error}");
         }
+    }
+
+    #[test]
+    fn a_level_is_any_short_name_and_anything_else_is_default() {
+        let read = |level: &str, thinking: &str| {
+            let mut env = complete();
+            env.set("UBUME_DSH_REASONING_EFFORT", level);
+            if !thinking.is_empty() {
+                env.set("UBUME_DSH_THINKING", thinking);
+            }
+            RuntimeConfig::from_env(&env).map(|config| config.model)
+        };
+        for level in ["low", "xhigh", "max", "ultra_2", "a-b"] {
+            let model = read(level, "").unwrap();
+            assert_eq!(model.reasoning_effort.as_deref(), Some(level));
+            assert_eq!(model.thinking, HarnessThinking::Adaptive);
+        }
+        for level in ["", "High", "a b", "x\"}", &"a".repeat(33)] {
+            assert_eq!(read(level, "").unwrap().reasoning_effort, None, "{level}");
+        }
+        let budget = read("low", "budget").unwrap();
+        assert_eq!(budget.thinking, HarnessThinking::Budget);
+        assert!(read("low", "some").is_err());
     }
 }

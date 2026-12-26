@@ -12,11 +12,15 @@ use ubume_text::js;
 
 use crate::config::runtime_types::ResolvedSandboxMode;
 use crate::env::Env;
+use crate::models::reasoning_control::reasoning_for_model;
 use crate::provider_launcher::types::{
     LocalBackendId, ProviderInteractionMode, ProviderModelWorkspaceOverride,
     ProviderWorkspaceOverride,
 };
-use crate::provider_runtime::types::{ProviderBackendKind, ProviderChatRequest, RunIntent};
+use crate::provider_runtime::anthropic_discovery::{anthropic_output_limit, anthropic_thinking};
+use crate::provider_runtime::types::{
+    ProviderBackendKind, ProviderChatRequest, ProviderId, RunIntent,
+};
 use crate::workspace::conversation_store::ConversationMessage;
 
 /// The version of the harness whose sessions these are; it is part of their folder's name.
@@ -44,12 +48,30 @@ pub const MIN_DEFAULT_MAX_OUTPUT_TOKENS: u64 = 8_192;
 /// The largest output budget given to a model that states none of its own.
 pub const MAX_DEFAULT_MAX_OUTPUT_TOKENS: u64 = 32_768;
 
+/// The levels a Local server is asked for.
+const LOCAL_LEVELS: [&str; 3] = ["low", "medium", "high"];
+
+/// The most of a Claude model's context window the agent fills before it summarizes.
+const MAX_ANTHROPIC_CONTEXT_WINDOW: u64 = 200_000;
+
+/// Whether `name` can be sent as a reasoning level: a short name of lower-case letters,
+/// digits, `-` and `_`.
+pub fn is_level_name(name: &str) -> bool {
+    (1..=32).contains(&name.len())
+        && name
+            .bytes()
+            .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_'))
+}
+
 crate::string_enum! {
-    /// A reasoning effort the harness can request.
-    pub enum HarnessReasoningEffort {
-        Low = "low",
-        Medium = "medium",
-        High = "high",
+    /// How a model on the Anthropic messages API is asked to think when a level is chosen.
+    pub enum HarnessThinking {
+        /// The model decides how much to think; the level is its `effort`.
+        Adaptive = "adaptive",
+        /// An older model: a token budget for each level.
+        Budget = "budget",
+        /// A model that does not think.
+        Unsupported = "unsupported",
     }
 }
 
@@ -85,8 +107,10 @@ pub struct HarnessConfig {
     pub supports_vision: bool,
     pub streaming: bool,
     pub tools: bool,
-    /// The reasoning effort to request; `None` when the model has not opted in.
-    pub reasoning_effort: Option<HarnessReasoningEffort>,
+    /// The reasoning level to request; `None` sends nothing, so the server's default applies.
+    pub reasoning_effort: Option<String>,
+    /// Only the Anthropic messages API reads it.
+    pub thinking: HarnessThinking,
 }
 
 impl HarnessConfig {
@@ -111,19 +135,32 @@ pub(crate) fn model_config<'a>(
     local?.models.as_ref()?.get(model)
 }
 
-/// The reasoning effort to request: only when the selected model has opted in through its
-/// settings, and only for the levels the harness knows.
+/// Whether the harness talks to Anthropic itself for this request.
+fn is_claude(request: &ProviderChatRequest) -> bool {
+    request.route.provider_id == ProviderId::Anthropic
+        && request.route.backend_kind == ProviderBackendKind::AnthropicApiKey
+}
+
+/// The reasoning level to request. A Local model gets one only when it has opted in through
+/// its settings; a Claude model gets the route's level, or the next lower one it offers.
 pub fn resolve_harness_reasoning_effort(
     request: &ProviderChatRequest,
     model: &str,
-) -> Option<HarnessReasoningEffort> {
+) -> Option<String> {
+    if is_claude(request) {
+        let picked = request
+            .route
+            .reasoning
+            .as_deref()
+            .filter(|level| !level.is_empty())?;
+        let level = reasoning_for_model(request.model_descriptor.as_ref(), picked);
+        return Some(level).filter(|level| is_level_name(level));
+    }
     let opted_in = model_config(local_config(request), model)
         .and_then(|config| config.supports_reasoning_effort)
         == Some(true);
-    if !opted_in {
-        return None;
-    }
-    HarnessReasoningEffort::from_id(&request.runtime.reasoning_level)
+    let level = request.runtime.reasoning_level.as_str();
+    (opted_in && LOCAL_LEVELS.contains(&level)).then(|| level.to_string())
 }
 
 /// The harness sandbox for a request: planning is always read-only, otherwise the runtime
@@ -239,7 +276,8 @@ pub fn route_fingerprint(config: &HarnessConfig, request: &ProviderChatRequest) 
         "reasoningEffort",
         config
             .reasoning_effort
-            .map_or(Value::Null, |effort| Value::from(effort.id())),
+            .as_deref()
+            .map_or(Value::Null, Value::from),
     );
     put(
         "sandbox",
@@ -371,12 +409,27 @@ pub fn resolve_harness_config(
             .and_then(|resolved| resolved.supports_tool_calls)
             .or_else(|| model_settings.and_then(|config| config.supports_tool_calls))
             != Some(false);
+    // What the API reports about a Claude model. Thinking counts towards the output limit, so
+    // a guess for a small local model would leave no room for the answer.
+    let claude = request
+        .model_descriptor
+        .as_ref()
+        .filter(|_| is_claude(request));
     let window = resolved
         .map(|resolved| resolved.context_window)
-        .or_else(|| model_settings.and_then(|config| config.context_length));
+        .or_else(|| model_settings.and_then(|config| config.context_length))
+        .or_else(|| {
+            claude?
+                .context_window
+                .value()
+                .map(|window| (*window).min(MAX_ANTHROPIC_CONTEXT_WINDOW))
+        });
     let max_tokens = resolved
         .map(|resolved| resolved.max_tokens)
         .or_else(|| model_settings.and_then(|config| config.max_output_tokens))
+        .or_else(|| {
+            anthropic_output_limit(claude?).map(|limit| limit.min(MAX_DEFAULT_MAX_OUTPUT_TOKENS))
+        })
         .unwrap_or_else(|| resolve_default_max_output_tokens(window.map(|window| window as f64)));
     let supports_vision = match resolved {
         Some(resolved) => resolved.supports_vision,
@@ -388,6 +441,7 @@ pub fn resolve_harness_config(
         base_url: base_url.trim_end_matches('/').to_string(),
         api_key,
         reasoning_effort: resolve_harness_reasoning_effort(request, &model),
+        thinking: claude.map_or(HarnessThinking::Adaptive, anthropic_thinking),
         model,
         context_window: window.unwrap_or(32_768),
         max_tokens,
@@ -408,6 +462,9 @@ pub fn build_harness_env(
 ) -> Env {
     let sandbox = resolve_harness_sandbox_mode(request).id();
     let mut env = host_env.clone();
+    // Set below or not at all: a value inherited from outside must not choose for the person.
+    env.remove("UBUME_DSH_REASONING_EFFORT");
+    env.remove("UBUME_DSH_THINKING");
     let heap = format!("--max-old-space-size={HARNESS_HEAP_LIMIT_MIB}");
     let node_options = match host_env.get("NODE_OPTIONS").map(js::trim) {
         Some(existing) if !existing.is_empty() => format!("{existing} {heap}"),
@@ -442,8 +499,9 @@ pub fn build_harness_env(
     for (name, value) in pairs {
         env.set(name, &value);
     }
-    if let Some(effort) = config.reasoning_effort {
-        env.set("UBUME_DSH_REASONING_EFFORT", effort.id());
+    if let Some(effort) = &config.reasoning_effort {
+        env.set("UBUME_DSH_REASONING_EFFORT", effort);
+        env.set("UBUME_DSH_THINKING", config.thinking.id());
     }
     env
 }
