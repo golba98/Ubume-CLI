@@ -41,6 +41,9 @@ pub(super) struct Answer {
     pub error: Option<String>,
     pub response_id: Option<Value>,
     pub response_model: Option<String>,
+    /// Saved with the answer on the protocol that checks thinking against it.
+    pub prefix: Option<String>,
+    pub earlier_thinking_left_out: bool,
 }
 
 impl Answer {
@@ -54,6 +57,8 @@ impl Answer {
             error: None,
             response_id: None,
             response_model: None,
+            prefix: None,
+            earlier_thinking_left_out: false,
         }
     }
 
@@ -105,6 +110,12 @@ impl Answer {
             put("responseId", id.clone());
         }
         put("stopReason", self.stop_reason.into());
+        if let Some(prefix) = &self.prefix {
+            put("prefix", prefix.as_str().into());
+        }
+        if self.earlier_thinking_left_out {
+            put("earlierThinkingLeftOut", true.into());
+        }
         let blocks: Value = self
             .blocks
             .iter()
@@ -294,39 +305,71 @@ pub(super) fn open(
     refused: fn(u16, &str) -> String,
     guard: &mut Guard<'_>,
 ) -> Result<Option<Exchange>, Stop> {
+    open_or_again(
+        model,
+        request,
+        cancel,
+        answer,
+        refused,
+        &mut |_, _| None,
+        guard,
+    )
+}
+
+/// [`open`], where `again` may answer a refusal with another request to send in its place.
+pub(super) fn open_or_again(
+    model: &LocalModel,
+    mut request: Request,
+    cancel: &CancelToken,
+    answer: &mut Answer,
+    refused: fn(u16, &str) -> String,
+    again: &mut dyn FnMut(u16, &str) -> Option<Request>,
+    guard: &mut Guard<'_>,
+) -> Result<Option<Exchange>, Stop> {
     let window = model.config.context_window;
-    if cancel.is_cancelled() {
-        answer.failed("This operation was aborted".into(), true, window, guard)?;
-        return Ok(None);
-    }
-    let sent = Exchange::send(model.http.clone(), request, cancel, model.idle_limit);
-    let exchange = match sent {
-        Ok(exchange) => exchange,
-        Err(error) => {
-            answer.failed(unreachable(&error), false, window, guard)?;
-            return Ok(None);
-        }
-    };
     let failed = |broken: Broken| match broken {
         Broken::Cancelled => Cut::Cancelled,
         Broken::TimedOut => Cut::Idle,
         Broken::Http(error) => Cut::Failed(unreachable(&error)),
     };
-    let head = exchange.next().map_err(failed).and_then(|head| match head {
-        Arrived::Head(status) => Ok(status),
-        _ => Err(Cut::Failed("Connection error.".into())),
-    });
-    let message = match head {
-        Ok(status) if (200..300).contains(&status) => return Ok(Some(exchange)),
-        Ok(status) => {
-            let body = match exchange.body() {
-                Ok(body) => Ok(wire::text(&body)),
-                Err(Broken::Http(_)) => Ok("terminated".to_string()),
-                Err(other) => Err(failed(other)),
-            };
-            body.map(|body| refused(status, &body))
+    let message = loop {
+        if cancel.is_cancelled() {
+            answer.failed("This operation was aborted".into(), true, window, guard)?;
+            return Ok(None);
         }
-        Err(cut) => Err(cut),
+        let sent = Exchange::send(model.http.clone(), request, cancel, model.idle_limit);
+        let exchange = match sent {
+            Ok(exchange) => exchange,
+            Err(error) => {
+                answer.failed(unreachable(&error), false, window, guard)?;
+                return Ok(None);
+            }
+        };
+        let head = exchange.next().map_err(failed).and_then(|head| match head {
+            Arrived::Head(status) => Ok(status),
+            _ => Err(Cut::Failed("Connection error.".into())),
+        });
+        break match head {
+            Ok(status) if (200..300).contains(&status) => return Ok(Some(exchange)),
+            Ok(status) => {
+                let body = match exchange.body() {
+                    Ok(body) => Ok(wire::text(&body)),
+                    Err(Broken::Http(_)) => Ok("terminated".to_string()),
+                    Err(other) => Err(failed(other)),
+                };
+                match body {
+                    Ok(body) => {
+                        if let Some(next) = again(status, &body) {
+                            request = next;
+                            continue;
+                        }
+                        Ok(refused(status, &body))
+                    }
+                    Err(cut) => Err(cut),
+                }
+            }
+            Err(cut) => Err(cut),
+        };
     };
     match message {
         Ok(message) => answer.failed(message, false, window, guard)?,

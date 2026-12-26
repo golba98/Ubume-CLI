@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -11,7 +12,7 @@ use base64::Engine;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use ubume_agent::config::ModelConfig;
-use ubume_agent::message::{Message, ToolSchema};
+use ubume_agent::message::{ContentBlock, Message, ToolSchema};
 use ubume_agent::model::{
     ImageSource, LocalModel, ModelClient, ModelRequest, Purpose, RequestImage,
 };
@@ -272,7 +273,16 @@ fn written(chunks: &[Value]) -> Vec<String> {
 }
 
 fn value(chunk: &StreamChunk) -> Value {
-    serde_json::to_value(chunk).unwrap()
+    let mut value = serde_json::to_value(chunk).unwrap();
+    // A Messages answer is saved with the fingerprint of what it rested on, which the
+    // reference did not keep. Only that key is taken out; everything else is compared.
+    if let Some(response) = value.pointer_mut("/replayState/response")
+        && response["api"] == "anthropic-messages"
+    {
+        let fingerprint = response.as_object_mut().unwrap().shift_remove("prefix");
+        assert!(fingerprint.is_some_and(|found| found.as_str().is_some_and(|f| f.len() == 64)));
+    }
+    value
 }
 
 fn replay(name: &str) {
@@ -888,4 +898,278 @@ fn the_apis_own_words_about_a_level_are_shown() {
     );
     let shown = finished.last().unwrap().to_string();
     assert!(shown.contains(words), "{shown}");
+}
+
+// Thinking is only sent back while what stood before it is what stands before it now.
+
+const UNBOUND: &str = "messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation.";
+
+/// A conversation with a server whose answers each hold one signed thinking block: `sig-1` for
+/// the first request it gets, `sig-2` for the second, and so on.
+struct Talk {
+    server: LoopbackServer,
+    client: LocalModel,
+    request: ModelRequest,
+}
+
+fn signed(number: usize) -> Vec<String> {
+    claude_stream(
+        &[
+            (
+                json!({ "type": "thinking", "thinking": "", "signature": "" }),
+                &[json!({ "type": "signature_delta", "signature": format!("sig-{number}") })],
+            ),
+            (
+                json!({ "type": "text", "text": format!("Answer {number}.") }),
+                &[],
+            ),
+        ],
+        "end_turn",
+    )
+}
+
+fn has_thinking(body: &[u8]) -> bool {
+    !signatures(&serde_json::from_slice(body).unwrap()).is_empty()
+}
+
+fn signatures(body: &Value) -> Vec<String> {
+    body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|message| message["content"].as_array().cloned().unwrap_or_default())
+        .filter_map(|block| block["signature"].as_str().map(str::to_string))
+        .collect()
+}
+
+fn refusal(words: &str) -> LoopbackResponse {
+    LoopbackResponse::json(
+        400,
+        &ubume_json::json!({
+            "type": "error",
+            "error": { "type": "invalid_request_error", "message": words },
+        }),
+    )
+}
+
+impl Talk {
+    /// `refuses` says which request bodies the server turns down, and with what words.
+    fn refusing(
+        thinking: HarnessThinking,
+        refuses: impl Fn(&[u8]) -> Option<&'static str> + Send + Sync + 'static,
+    ) -> Talk {
+        let asked = AtomicUsize::new(0);
+        let server = LoopbackServer::start(move |request| {
+            let number = asked.fetch_add(1, Ordering::SeqCst) + 1;
+            match refuses(&request.body) {
+                Some(words) => refusal(words),
+                None => {
+                    LoopbackResponse::stream("text/event-stream", signed(number), Duration::ZERO)
+                }
+            }
+        });
+        let client = claude_client(server.url(), Some("high"), thinking);
+        let mut request = claude_request(Vec::new(), None);
+        request.system = Some("Be brief.".into());
+        Talk {
+            server,
+            client,
+            request,
+        }
+    }
+
+    fn new() -> Talk {
+        Talk::refusing(HarnessThinking::Adaptive, |_| None)
+    }
+
+    /// Sends the conversation as it stands, without keeping the answer. Returns the answer and
+    /// the signatures that went out.
+    fn send(&self) -> (BlockAssembler, Vec<String>) {
+        let mut answer = BlockAssembler::new();
+        self.client
+            .stream(&self.request, &CancelToken::new(), &mut |chunk| {
+                answer.push(&chunk);
+            });
+        let last = self.server.requests().pop().unwrap();
+        (
+            answer,
+            signatures(&serde_json::from_slice(&last.body).unwrap()),
+        )
+    }
+
+    /// One turn: says something, sends, and keeps the answer. Returns what went out.
+    fn say(&mut self, text: &str) -> Vec<String> {
+        self.request.messages.push(user(text));
+        let (answer, sent) = self.send();
+        let reply = answer.message("ubume-local", "claude-test").unwrap();
+        self.request.messages.push(reply);
+        sent
+    }
+
+    fn rewrite(&mut self, index: usize, text: &str) {
+        self.request.messages[index].content = vec![ContentBlock::text(text)];
+    }
+}
+
+fn read_tool(description: &str) -> ToolSchema {
+    ToolSchema {
+        name: "read".into(),
+        description: description.into(),
+        parameters: ubume_json::Object::new(),
+    }
+}
+
+#[test]
+fn an_unchanged_conversation_sends_all_its_thinking_back() {
+    let mut talk = Talk::new();
+    talk.say("one");
+    assert_eq!(talk.say("two"), ["sig-1"]);
+    assert_eq!(talk.say("three"), ["sig-1", "sig-2"]);
+
+    // The request for a summary repeats the system prompt and tools, so it keeps its own.
+    let mut head = talk.request.messages[..4].to_vec();
+    head.push(user("Summarize."));
+    talk.request.messages = head;
+    talk.request.purpose = Some(Purpose::Compaction);
+    talk.request.max_tokens = Some(8192);
+    assert_eq!(talk.send().1, ["sig-1", "sig-2"]);
+}
+
+#[test]
+fn thinking_made_before_a_shortened_message_is_left_out_and_later_thinking_stays() {
+    let mut talk = Talk::new();
+    talk.say("one");
+    talk.say("two, at great length");
+    talk.say("three, at great length");
+    // Messages: user, answer 1, user, answer 2, user, answer 3.
+    talk.rewrite(2, "two, shortened");
+    assert_eq!(talk.say("four"), ["sig-1"]);
+    assert_eq!(talk.say("five"), ["sig-1", "sig-4"]);
+    // Shortening a later message takes what was made after that one, and no earlier one.
+    talk.rewrite(4, "three, shortened");
+    assert_eq!(talk.say("six"), ["sig-1"]);
+    assert_eq!(talk.say("seven"), ["sig-1", "sig-6"]);
+    // The answers themselves are all still there.
+    let last = talk.server.requests().pop().unwrap();
+    let text = String::from_utf8(last.body).unwrap();
+    for number in 1..=6 {
+        assert!(text.contains(&format!("Answer {number}.")), "{number}");
+    }
+}
+
+#[test]
+fn a_summary_in_the_place_of_old_turns_takes_the_thinking_of_the_turns_kept() {
+    let mut talk = Talk::new();
+    talk.say("one");
+    talk.say("two");
+    talk.say("three");
+    talk.request
+        .messages
+        .splice(0..2, [user("Summary of the start.")]);
+    assert_eq!(talk.say("four"), Vec::<String>::new());
+    assert_eq!(talk.say("five"), ["sig-4"]);
+}
+
+#[test]
+fn a_changed_system_prompt_or_changed_tools_take_the_thinking_made_before() {
+    let mut talk = Talk::new();
+    talk.say("one");
+    talk.request.system = Some("Be thorough.".into());
+    assert_eq!(talk.say("two"), Vec::<String>::new());
+    assert_eq!(talk.say("three"), ["sig-2"]);
+    talk.request.tools = vec![read_tool("Reads a file.")];
+    assert_eq!(talk.say("four"), Vec::<String>::new());
+    assert_eq!(talk.say("five"), ["sig-4"]);
+    talk.request.tools = vec![read_tool("Reads one file.")];
+    assert_eq!(talk.say("six"), Vec::<String>::new());
+}
+
+#[test]
+fn a_saved_conversation_keeps_its_thinking_in_a_new_process() {
+    let mut talk = Talk::new();
+    talk.say("one");
+    talk.say("two");
+    let saved: Vec<ubume_json::Value> = talk
+        .request
+        .messages
+        .iter()
+        .map(Message::to_value)
+        .collect();
+
+    let mut again = Talk::new();
+    again.request.messages = saved
+        .iter()
+        .map(|message| Message::from_value(message).unwrap())
+        .collect();
+    assert_eq!(again.say("three"), ["sig-1", "sig-2"]);
+}
+
+#[test]
+fn an_answer_saved_without_a_fingerprint_is_sent_without_its_thinking() {
+    let mut talk = Talk::new();
+    talk.say("one");
+    // As an older version saved it.
+    let mut saved = talk.request.messages[1].to_value();
+    let removed = saved["source"]["replayState"]["response"]
+        .as_object_mut()
+        .unwrap()
+        .shift_remove("prefix");
+    assert!(removed.is_some(), "{saved:?}");
+    talk.request.messages[1] = Message::from_value(&saved).unwrap();
+    assert_eq!(talk.say("two"), Vec::<String>::new());
+    let last = talk.server.requests().pop().unwrap();
+    assert!(String::from_utf8(last.body).unwrap().contains("Answer 1."));
+}
+
+#[test]
+fn a_model_on_token_budgets_keeps_its_thinking_whatever_changed() {
+    let mut talk = Talk::refusing(HarnessThinking::Budget, |_| None);
+    talk.say("one");
+    talk.request.system = Some("Be thorough.".into());
+    assert_eq!(talk.say("two"), ["sig-1"]);
+}
+
+#[test]
+fn thinking_the_api_will_not_take_back_is_left_out_from_then_on() {
+    static REFUSE: AtomicBool = AtomicBool::new(false);
+    let mut talk = Talk::refusing(HarnessThinking::Adaptive, |body| {
+        (REFUSE.load(Ordering::SeqCst) && has_thinking(body)).then_some(UNBOUND)
+    });
+    talk.say("one");
+    talk.say("two");
+    REFUSE.store(true, Ordering::SeqCst);
+    assert_eq!(talk.say("three"), Vec::<String>::new());
+    assert_eq!(talk.server.requests().len(), 4);
+    REFUSE.store(false, Ordering::SeqCst);
+    // The answer that came without the old thinking is the first whose thinking goes back.
+    assert_eq!(talk.say("four"), ["sig-4"]);
+}
+
+#[test]
+fn a_refusal_is_tried_again_once_and_only_for_thinking_that_no_longer_fits() {
+    static SEEN: AtomicBool = AtomicBool::new(false);
+    // The server takes the first turn and then turns down everything, thinking or not.
+    let mut talk = Talk::refusing(HarnessThinking::Adaptive, |_| {
+        SEEN.swap(true, Ordering::SeqCst).then_some(UNBOUND)
+    });
+    talk.say("one");
+    talk.request.messages.push(user("two"));
+    let (answer, _) = talk.send();
+    assert_eq!(talk.server.requests().len(), 3);
+    assert!(format!("{:?}", answer.finish()).contains("different conversation"));
+    // Without thinking in the request there is nothing to leave out.
+    talk.request.messages = vec![user("again")];
+    talk.send();
+    assert_eq!(talk.server.requests().len(), 4);
+
+    static OTHER: AtomicBool = AtomicBool::new(false);
+    let mut talk = Talk::refusing(HarnessThinking::Adaptive, |_| {
+        OTHER
+            .swap(true, Ordering::SeqCst)
+            .then_some("max_tokens: too large")
+    });
+    talk.say("one");
+    talk.request.messages.push(user("two"));
+    talk.send();
+    assert_eq!(talk.server.requests().len(), 2);
 }

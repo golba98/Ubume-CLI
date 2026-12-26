@@ -50,6 +50,10 @@ pub(super) struct Assistant {
     provider: String,
     model: String,
     stop_reason: String,
+    /// The fingerprint of what the answer rested on, when it was saved with one.
+    pub prefix: Option<String>,
+    /// The API would not take the thinking before this answer, which was made without it.
+    pub earlier_thinking_left_out: bool,
 }
 
 pub(super) enum Turn {
@@ -148,6 +152,11 @@ fn replayed(message: &Message, provider: &str, model: &str, state: &Value) -> Op
         provider: from_provider.to_string(),
         model: from_model.to_string(),
         stop_reason: stop_reason.to_string(),
+        prefix: text("prefix").map(str::to_string),
+        earlier_thinking_left_out: response
+            .get("earlierThinkingLeftOut")
+            .and_then(Value::as_bool)
+            == Some(true),
     })
 }
 
@@ -199,6 +208,8 @@ fn assistant(message: &Message) -> Assistant {
         provider,
         model,
         stop_reason: if called { "toolUse" } else { "stop" }.into(),
+        prefix: None,
+        earlier_thinking_left_out: false,
     }
 }
 
