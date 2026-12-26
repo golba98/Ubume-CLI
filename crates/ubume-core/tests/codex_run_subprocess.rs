@@ -107,7 +107,7 @@ fn record(event: &ProviderEvent) -> Option<Value> {
         ProviderEvent::ToolActivity(activity) => {
             // Nor does it know the row details.
             let mut activity = activity.clone();
-            activity.details = Default::default();
+            *activity.details = Default::default();
             json!({
                 "kind": "toolActivity",
                 "activity": zero_times(serde_json::to_value(activity).unwrap()),

@@ -128,7 +128,7 @@ fn transcript_reading_matches_the_reference() {
             // No golden knows the row details.
             let mut emit = |mut event| {
                 if let TranscriptEvent::ToolActivity(activity) = &mut event {
-                    activity.details = Default::default();
+                    *activity.details = Default::default();
                 }
                 events.push((position, event));
             };
@@ -177,7 +177,7 @@ impl Recorder {
             TranscriptEvent::AssistantDelta(chunk) => self.assistant.push(chunk),
             // No golden knows the row details.
             TranscriptEvent::ToolActivity(mut activity) => {
-                activity.details = Default::default();
+                *activity.details = Default::default();
                 self.tools.push(activity);
             }
         }

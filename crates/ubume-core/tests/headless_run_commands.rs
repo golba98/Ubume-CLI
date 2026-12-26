@@ -255,6 +255,10 @@ fn loosen(path: &str, content: &str) -> String {
                 }
             }
             Value::Object(object) => {
+                // The reference saves no row details with a tool's activity.
+                if object.contains_key("command") && object.contains_key("startedAt") {
+                    object.retain(|key, _| key != "details");
+                }
                 let kind = object.get("type").and_then(Value::as_str);
                 if everything || in_progress || matches!(kind, Some("user" | "assistant")) {
                     object.sort_keys();

@@ -49,7 +49,7 @@ impl Clock for Ticks {
 
 /// The activity as the reference reports it: no golden knows the row details.
 fn recorded_tool(mut activity: ubume_core::session::types::RunToolActivity) -> Value {
-    activity.details = Default::default();
+    *activity.details = Default::default();
     serde_json::to_value(&activity).unwrap()
 }
 

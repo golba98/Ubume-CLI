@@ -272,7 +272,7 @@ impl RunHandlers for FakeHandlers {
             ProviderEvent::AssistantDelta(delta) => outcome.deltas.push(delta),
             // No golden knows the row details.
             ProviderEvent::ToolActivity(mut tool) => {
-                tool.details = Default::default();
+                *tool.details = Default::default();
                 outcome.tools.push(tool);
             }
             ProviderEvent::NativeSession(session) => outcome.sessions.push(session),

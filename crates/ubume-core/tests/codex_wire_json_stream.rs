@@ -120,7 +120,7 @@ fn run(lines: &[String], clock: &TickingClock) -> Outcome {
                 file_change = true;
             }
             CodexJsonEvent::ToolActivity(mut activity) => {
-                activity.details = Default::default();
+                *activity.details = Default::default();
                 events.push((index, CodexJsonEvent::ToolActivity(activity)));
             }
             event => events.push((index, event)),

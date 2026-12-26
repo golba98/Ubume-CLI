@@ -206,7 +206,7 @@ impl RunHandlers for Handlers {
             ProviderEvent::Progress(update) => outcome.progress.push(update.text),
             // No golden knows the row details.
             ProviderEvent::ToolActivity(mut tool) => {
-                tool.details = Default::default();
+                *tool.details = Default::default();
                 outcome.tools.push(tool);
             }
             ProviderEvent::NativeSession(session) => outcome.sessions.push(session),

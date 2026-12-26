@@ -294,6 +294,20 @@ fn sort_own_keys(value: &mut Value) {
     }
 }
 
+/// Takes out the row details of tools' activities, which the reference does not save.
+fn drop_tool_details(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            if map.contains_key("command") && map.contains_key("startedAt") {
+                map.retain(|key, _| key != "details");
+            }
+            map.values_mut().for_each(drop_tool_details);
+        }
+        Value::Array(items) => items.iter_mut().for_each(drop_tool_details),
+        _ => {}
+    }
+}
+
 /// A saved conversation with the keys of its events and of their progress entries sorted, the
 /// one order that differs (`DIVERGENCES.md` 46). Everything else keeps its order, and the size
 /// of the text as it was written is kept beside it, so that its layout is compared too. Any
@@ -302,6 +316,12 @@ fn settle_events(text: String) -> String {
     let Ok(mut value) = ubume_json::from_str::<Value>(&text) else {
         return text;
     };
+    // The size and line count are those of the text without the details.
+    let written = ubume_json::stringify_pretty(&value);
+    drop_tool_details(&mut value);
+    let kept = ubume_json::stringify_pretty(&value);
+    let size = text.len() - (written.len() - kept.len());
+    let lines = text.lines().count() - (written.lines().count() - kept.lines().count());
     let Some(Value::Array(events)) = value
         .get_mut("session")
         .and_then(|session| session.get_mut("events"))
@@ -315,10 +335,8 @@ fn settle_events(text: String) -> String {
         sort_own_keys(event);
     }
     format!(
-        "{}\n{} bytes, {} lines",
-        ubume_json::stringify_pretty(&value),
-        text.len(),
-        text.lines().count()
+        "{}\n{size} bytes, {lines} lines",
+        ubume_json::stringify_pretty(&value)
     )
 }
 

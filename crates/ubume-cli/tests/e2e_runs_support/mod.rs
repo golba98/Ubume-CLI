@@ -1020,6 +1020,8 @@ fn sort_tool_activity_keys(text: &str) -> String {
                 if let Some(Value::Array(items)) = map.get_mut("toolActivities") {
                     for item in items.iter_mut() {
                         if let Value::Object(tool) = item {
+                            // The reference saves no row details with a tool's activity.
+                            tool.retain(|key, _| key != "details");
                             let mut pairs: Vec<(String, Value)> =
                                 std::mem::take(tool).into_iter().collect();
                             pairs.sort_by(|a, b| a.0.cmp(&b.0));
