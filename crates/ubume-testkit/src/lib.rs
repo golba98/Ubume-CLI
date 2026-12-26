@@ -1,14 +1,16 @@
-//! Test support for Ubume: goldens, isolated environments, pseudo-terminals, cell grids, fake
-//! provider tools and a loopback HTTP server.
+//! Test support for Ubume: goldens, snapshots, isolated environments, pseudo-terminals, cell
+//! grids, fake provider tools and a loopback HTTP server.
 
 mod fake_exe;
 mod golden;
 mod grid;
 mod isolated;
+mod keys;
 mod loopback;
 mod pty;
 mod reference;
 mod screen;
+mod snapshot;
 
 use std::path::PathBuf;
 
@@ -16,10 +18,12 @@ pub use fake_exe::{FAKE_STDIO_READER, FakeExecutable, make_executable, without_c
 pub use golden::{Report, by_conversation, load_golden};
 pub use grid::{Cell, CellColor, Grid};
 pub use isolated::IsolatedEnv;
+pub use keys::{KeyCase, KeyStep, rerun_keys};
 pub use loopback::{LoopbackRequest, LoopbackResponse, LoopbackServer};
 pub use pty::PtySession;
 pub use reference::{chromium, oracle_dir, skip, strict};
 pub use screen::Screen;
+pub use snapshot::{Snapshots, load_records};
 
 /// The repository root. The path contains a space, so always pass it as one argument.
 pub fn repo_root() -> PathBuf {
