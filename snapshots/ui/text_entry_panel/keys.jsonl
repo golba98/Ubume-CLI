@@ -1,0 +1,247 @@
+{"case":"defaults","props":{"initialValue":""},"state":{"value":"","cursor":0,"focused":true}}
+{"keys":"a","state":{"value":"a","cursor":1,"focused":true}}
+{"keys":"b","state":{"value":"ab","cursor":2,"focused":true}}
+{"keys":"cd","state":{"value":"abcd","cursor":4,"focused":true}}
+{"keys":"\u001b[D","state":{"value":"abcd","cursor":3,"focused":true}}
+{"keys":"\u001b[D","state":{"value":"abcd","cursor":2,"focused":true}}
+{"keys":"X","state":{"value":"abXcd","cursor":3,"focused":true}}
+{"keys":"\u001b[C","state":{"value":"abXcd","cursor":4,"focused":true}}
+{"keys":"\u001b[C","state":{"value":"abXcd","cursor":5,"focused":true}}
+{"keys":"\u001b[C"}
+{"keys":"\u001b[C"}
+{"keys":"","state":{"value":"abXc","cursor":4,"focused":true}}
+{"keys":"\u001b[D\u001b[D\u001b[D\u001b[D\u001b[D","state":{"value":"abXc","cursor":0,"focused":true}}
+{"keys":"\u001b[D"}
+{"keys":""}
+{"keys":"\u001b[3~"}
+{"keys":"雪","state":{"value":"雪abXc","cursor":1,"focused":true}}
+{"keys":" spaced  ","state":{"value":"雪 spaced  abXc","cursor":10,"focused":true}}
+{"keys":"\u0001"}
+{"keys":"\u001ba"}
+{"keys":"\u001b[<0;3;4M"}
+{"keys":"q\u001b[<0;5;6Mz","state":{"value":"雪 spaced  zqabXc","cursor":12,"focused":true}}
+{"keys":"\t"}
+{"keys":"\u001b[200~pasted text\u001b[201~","state":{"value":"雪 spaced  zqpasted textabXc","cursor":23,"focused":true}}
+{"keys":"\r","calls":[{"submit":"雪 spaced  zqpasted textabXc"}]}
+{"case":"defaults","props":{"initialValue":""},"state":{"value":"","cursor":0,"focused":true}}
+{"case":"defaults","props":{"initialValue":""},"state":{"value":"","cursor":0,"focused":true}}
+{"keys":"abc","state":{"value":"abc","cursor":3,"focused":true}}
+{"keys":"","state":{"value":"ab","cursor":1,"focused":true}}
+{"keys":"\u001b[Dx","state":{"value":"axb","cursor":1,"focused":true}}
+{"keys":"y\u001b[D\u001b[Dz","state":{"value":"azyxb","cursor":1,"focused":true}}
+{"keys":"\u001b[D\u001b[D\u001b[D\u001b[D","state":{"value":"azyxb","cursor":0,"focused":true}}
+{"keys":"q","state":{"value":"qazyxb","cursor":1,"focused":true}}
+{"keys":"k\r","state":{"value":"qk\razyxb","cursor":3,"focused":true}}
+{"keys":"\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C","state":{"value":"qk\razyxb","cursor":8,"focused":true}}
+{"keys":"  \r","state":{"value":"qk\razyxb  \r","cursor":11,"focused":true}}
+{"case":"defaults","props":{"initialValue":""},"state":{"value":"","cursor":0,"focused":true}}
+{"keys":"abc","state":{"value":"abc","cursor":3,"focused":true}}
+{"keys":"\u001b","wait":60,"calls":["cancel"],"state":{"value":"abc","cursor":3,"focused":false}}
+{"keys":"d"}
+{"keys":"\r"}
+{"keys":"\t","state":{"value":"abc","cursor":3,"focused":true}}
+{"keys":"e","state":{"value":"abce","cursor":4,"focused":true}}
+{"keys":"\u001b[27u","calls":["cancel"]}
+{"keys":"f\r","state":{"value":"abcef\r","cursor":6,"focused":true}}
+{"keys":"g\u001b","wait":60,"calls":["cancel"],"state":{"value":"abcef\rg","cursor":7,"focused":false}}
+{"keys":"\u001b[Z","state":{"value":"abcef\rg","cursor":7,"focused":true}}
+{"keys":"\r","calls":[{"submit":"abcef\rg"}]}
+{"case":"relocate","props":{"initialValue":"RELO"},"state":{"value":"RELO","cursor":4,"focused":true}}
+{"keys":"a","state":{"value":"RELOa","cursor":5,"focused":true}}
+{"keys":"b","state":{"value":"RELOab","cursor":6,"focused":true}}
+{"keys":"cd","state":{"value":"RELOabcd","cursor":8,"focused":true}}
+{"keys":"\u001b[D","state":{"value":"RELOabcd","cursor":7,"focused":true}}
+{"keys":"\u001b[D","state":{"value":"RELOabcd","cursor":6,"focused":true}}
+{"keys":"X","state":{"value":"RELOabXcd","cursor":7,"focused":true}}
+{"keys":"\u001b[C","state":{"value":"RELOabXcd","cursor":8,"focused":true}}
+{"keys":"\u001b[C","state":{"value":"RELOabXcd","cursor":9,"focused":true}}
+{"keys":"\u001b[C"}
+{"keys":"\u001b[C"}
+{"keys":"","state":{"value":"RELOabXc","cursor":8,"focused":true}}
+{"keys":"\u001b[D\u001b[D\u001b[D\u001b[D\u001b[D","state":{"value":"RELOabXc","cursor":3,"focused":true}}
+{"keys":"\u001b[D","state":{"value":"RELOabXc","cursor":2,"focused":true}}
+{"keys":"","state":{"value":"RLOabXc","cursor":1,"focused":true}}
+{"keys":"\u001b[3~","state":{"value":"LOabXc","cursor":0,"focused":true}}
+{"keys":"雪","state":{"value":"雪LOabXc","cursor":1,"focused":true}}
+{"keys":" spaced  ","state":{"value":"雪 spaced  LOabXc","cursor":10,"focused":true}}
+{"keys":"\u0001"}
+{"keys":"\u001ba"}
+{"keys":"\u001b[<0;3;4M"}
+{"keys":"q\u001b[<0;5;6Mz","state":{"value":"雪 spaced  zqLOabXc","cursor":12,"focused":true}}
+{"keys":"\t"}
+{"keys":"\u001b[200~pasted text\u001b[201~","state":{"value":"雪 spaced  zqpasted textLOabXc","cursor":23,"focused":true}}
+{"keys":"\r","calls":[{"submit":"雪 spaced  zqpasted textLOabXc"}]}
+{"case":"relocate","props":{"initialValue":"RELO"},"state":{"value":"RELO","cursor":4,"focused":true}}
+{"case":"relocate","props":{"initialValue":"RELO"},"state":{"value":"RELO","cursor":4,"focused":true}}
+{"keys":"abc","state":{"value":"RELOabc","cursor":7,"focused":true}}
+{"keys":"","state":{"value":"RELOab","cursor":5,"focused":true}}
+{"keys":"\u001b[Dx","state":{"value":"RELOaxb","cursor":5,"focused":true}}
+{"keys":"y\u001b[D\u001b[Dz","state":{"value":"RELOazyxb","cursor":5,"focused":true}}
+{"keys":"\u001b[D\u001b[D\u001b[D\u001b[D","state":{"value":"RELOazyxb","cursor":1,"focused":true}}
+{"keys":"q","state":{"value":"EqLOazyxb","cursor":1,"focused":true}}
+{"keys":"k\r","state":{"value":"Ek\rqLOazyxb","cursor":3,"focused":true}}
+{"keys":"\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C","state":{"value":"Ek\rqLOazyxb","cursor":9,"focused":true}}
+{"keys":"  \r","state":{"value":"Ek\rqLOazy  \rxb","cursor":12,"focused":true}}
+{"case":"relocate","props":{"initialValue":"RELO"},"state":{"value":"RELO","cursor":4,"focused":true}}
+{"keys":"abc","state":{"value":"RELOabc","cursor":7,"focused":true}}
+{"keys":"\u001b","wait":60,"calls":["cancel"],"state":{"value":"RELOabc","cursor":7,"focused":false}}
+{"keys":"d"}
+{"keys":"\r"}
+{"keys":"\t","state":{"value":"RELOabc","cursor":7,"focused":true}}
+{"keys":"e","state":{"value":"RELOabce","cursor":8,"focused":true}}
+{"keys":"\u001b[27u","calls":["cancel"]}
+{"keys":"f\r","state":{"value":"RELOabcef\r","cursor":10,"focused":true}}
+{"keys":"g\u001b","wait":60,"calls":["cancel"],"state":{"value":"RELOabcef\rg","cursor":11,"focused":false}}
+{"keys":"\u001b[Z","state":{"value":"RELOabcef\rg","cursor":11,"focused":true}}
+{"keys":"\r","calls":[{"submit":"RELOabcef\rg"}]}
+{"case":"initial","props":{"initialValue":"/home/me/projects/雪 project/src"},"state":{"value":"/home/me/projects/雪 project/src","cursor":31,"focused":true}}
+{"keys":"a","state":{"value":"/home/me/projects/雪 project/srca","cursor":32,"focused":true}}
+{"keys":"b","state":{"value":"/home/me/projects/雪 project/srcab","cursor":33,"focused":true}}
+{"keys":"cd","state":{"value":"/home/me/projects/雪 project/srcabcd","cursor":35,"focused":true}}
+{"keys":"\u001b[D","state":{"value":"/home/me/projects/雪 project/srcabcd","cursor":34,"focused":true}}
+{"keys":"\u001b[D","state":{"value":"/home/me/projects/雪 project/srcabcd","cursor":33,"focused":true}}
+{"keys":"X","state":{"value":"/home/me/projects/雪 project/srcabXcd","cursor":34,"focused":true}}
+{"keys":"\u001b[C","state":{"value":"/home/me/projects/雪 project/srcabXcd","cursor":35,"focused":true}}
+{"keys":"\u001b[C","state":{"value":"/home/me/projects/雪 project/srcabXcd","cursor":36,"focused":true}}
+{"keys":"\u001b[C"}
+{"keys":"\u001b[C"}
+{"keys":"","state":{"value":"/home/me/projects/雪 project/srcabXc","cursor":35,"focused":true}}
+{"keys":"\u001b[D\u001b[D\u001b[D\u001b[D\u001b[D","state":{"value":"/home/me/projects/雪 project/srcabXc","cursor":30,"focused":true}}
+{"keys":"\u001b[D","state":{"value":"/home/me/projects/雪 project/srcabXc","cursor":29,"focused":true}}
+{"keys":"","state":{"value":"/home/me/projects/雪 project/rcabXc","cursor":28,"focused":true}}
+{"keys":"\u001b[3~","state":{"value":"/home/me/projects/雪 projectrcabXc","cursor":27,"focused":true}}
+{"keys":"雪","state":{"value":"/home/me/projects/雪 project雪rcabXc","cursor":28,"focused":true}}
+{"keys":" spaced  ","state":{"value":"/home/me/projects/雪 project雪 spaced  rcabXc","cursor":37,"focused":true}}
+{"keys":"\u0001"}
+{"keys":"\u001ba"}
+{"keys":"\u001b[<0;3;4M"}
+{"keys":"q\u001b[<0;5;6Mz","state":{"value":"/home/me/projects/雪 project雪 spaced  zqrcabXc","cursor":39,"focused":true}}
+{"keys":"\t"}
+{"keys":"\u001b[200~pasted text\u001b[201~","state":{"value":"/home/me/projects/雪 project雪 spaced  zqpasted textrcabXc","cursor":50,"focused":true}}
+{"keys":"\r","calls":[{"submit":"/home/me/projects/雪 project雪 spaced  zqpasted textrcabXc"}]}
+{"case":"initial","props":{"initialValue":"/home/me/projects/雪 project/src"},"state":{"value":"/home/me/projects/雪 project/src","cursor":31,"focused":true}}
+{"case":"initial","props":{"initialValue":"/home/me/projects/雪 project/src"},"state":{"value":"/home/me/projects/雪 project/src","cursor":31,"focused":true}}
+{"keys":"abc","state":{"value":"/home/me/projects/雪 project/srcabc","cursor":34,"focused":true}}
+{"keys":"","state":{"value":"/home/me/projects/雪 project/srcab","cursor":32,"focused":true}}
+{"keys":"\u001b[Dx","state":{"value":"/home/me/projects/雪 project/srcaxb","cursor":32,"focused":true}}
+{"keys":"y\u001b[D\u001b[Dz","state":{"value":"/home/me/projects/雪 project/srcazyxb","cursor":32,"focused":true}}
+{"keys":"\u001b[D\u001b[D\u001b[D\u001b[D","state":{"value":"/home/me/projects/雪 project/srcazyxb","cursor":28,"focused":true}}
+{"keys":"q","state":{"value":"/home/me/projects/雪 projectsqrcazyxb","cursor":28,"focused":true}}
+{"keys":"k\r","state":{"value":"/home/me/projects/雪 projectsk\rqrcazyxb","cursor":30,"focused":true}}
+{"keys":"\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C","state":{"value":"/home/me/projects/雪 projectsk\rqrcazyxb","cursor":36,"focused":true}}
+{"keys":"  \r","state":{"value":"/home/me/projects/雪 projectsk\rqrcazy  \rxb","cursor":39,"focused":true}}
+{"case":"initial","props":{"initialValue":"/home/me/projects/雪 project/src"},"state":{"value":"/home/me/projects/雪 project/src","cursor":31,"focused":true}}
+{"keys":"abc","state":{"value":"/home/me/projects/雪 project/srcabc","cursor":34,"focused":true}}
+{"keys":"\u001b","wait":60,"calls":["cancel"],"state":{"value":"/home/me/projects/雪 project/srcabc","cursor":34,"focused":false}}
+{"keys":"d"}
+{"keys":"\r"}
+{"keys":"\t","state":{"value":"/home/me/projects/雪 project/srcabc","cursor":34,"focused":true}}
+{"keys":"e","state":{"value":"/home/me/projects/雪 project/srcabce","cursor":35,"focused":true}}
+{"keys":"\u001b[27u","calls":["cancel"]}
+{"keys":"f\r","state":{"value":"/home/me/projects/雪 project/srcabcef\r","cursor":37,"focused":true}}
+{"keys":"g\u001b","wait":60,"calls":["cancel"],"state":{"value":"/home/me/projects/雪 project/srcabcef\rg","cursor":38,"focused":false}}
+{"keys":"\u001b[Z","state":{"value":"/home/me/projects/雪 project/srcabcef\rg","cursor":38,"focused":true}}
+{"keys":"\r","calls":[{"submit":"/home/me/projects/雪 project/srcabcef\rg"}]}
+{"case":"long","props":{"initialValue":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"},"state":{"value":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv","cursor":180,"focused":true}}
+{"keys":"a","state":{"value":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvva","cursor":181,"focused":true}}
+{"keys":"b","state":{"value":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvab","cursor":182,"focused":true}}
+{"keys":"cd","state":{"value":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvabcd","cursor":184,"focused":true}}
+{"keys":"\u001b[D","state":{"value":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvabcd","cursor":183,"focused":true}}
+{"keys":"\u001b[D","state":{"value":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvabcd","cursor":182,"focused":true}}
+{"keys":"X","state":{"value":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvabXcd","cursor":183,"focused":true}}
+{"keys":"\u001b[C","state":{"value":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvabXcd","cursor":184,"focused":true}}
+{"keys":"\u001b[C","state":{"value":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvabXcd","cursor":185,"focused":true}}
+{"keys":"\u001b[C"}
+{"keys":"\u001b[C"}
+{"keys":"","state":{"value":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvabXc","cursor":184,"focused":true}}
+{"keys":"\u001b[D\u001b[D\u001b[D\u001b[D\u001b[D","state":{"value":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvabXc","cursor":179,"focused":true}}
+{"keys":"\u001b[D","state":{"value":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvabXc","cursor":178,"focused":true}}
+{"keys":"","state":{"value":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvabXc","cursor":177,"focused":true}}
+{"keys":"\u001b[3~","state":{"value":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvabXc","cursor":176,"focused":true}}
+{"keys":"雪","state":{"value":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv雪vvabXc","cursor":177,"focused":true}}
+{"keys":" spaced  ","state":{"value":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv雪 spaced  vvabXc","cursor":186,"focused":true}}
+{"keys":"\u0001"}
+{"keys":"\u001ba"}
+{"keys":"\u001b[<0;3;4M"}
+{"keys":"q\u001b[<0;5;6Mz","state":{"value":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv雪 spaced  zqvvabXc","cursor":188,"focused":true}}
+{"keys":"\t"}
+{"keys":"\u001b[200~pasted text\u001b[201~","state":{"value":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv雪 spaced  zqpasted textvvabXc","cursor":199,"focused":true}}
+{"keys":"\r","calls":[{"submit":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv雪 spaced  zqpasted textvvabXc"}]}
+{"case":"long","props":{"initialValue":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"},"state":{"value":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv","cursor":180,"focused":true}}
+{"case":"long","props":{"initialValue":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"},"state":{"value":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv","cursor":180,"focused":true}}
+{"keys":"abc","state":{"value":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvabc","cursor":183,"focused":true}}
+{"keys":"","state":{"value":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvab","cursor":181,"focused":true}}
+{"keys":"\u001b[Dx","state":{"value":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvaxb","cursor":181,"focused":true}}
+{"keys":"y\u001b[D\u001b[Dz","state":{"value":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvazyxb","cursor":181,"focused":true}}
+{"keys":"\u001b[D\u001b[D\u001b[D\u001b[D","state":{"value":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvazyxb","cursor":177,"focused":true}}
+{"keys":"q","state":{"value":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvqvvazyxb","cursor":177,"focused":true}}
+{"keys":"k\r","state":{"value":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvk\rqvvazyxb","cursor":179,"focused":true}}
+{"keys":"\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C","state":{"value":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvk\rqvvazyxb","cursor":185,"focused":true}}
+{"keys":"  \r","state":{"value":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvk\rqvvazy  \rxb","cursor":188,"focused":true}}
+{"case":"long","props":{"initialValue":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"},"state":{"value":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv","cursor":180,"focused":true}}
+{"keys":"abc","state":{"value":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvabc","cursor":183,"focused":true}}
+{"keys":"\u001b","wait":60,"calls":["cancel"],"state":{"value":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvabc","cursor":183,"focused":false}}
+{"keys":"d"}
+{"keys":"\r"}
+{"keys":"\t","state":{"value":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvabc","cursor":183,"focused":true}}
+{"keys":"e","state":{"value":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvabce","cursor":184,"focused":true}}
+{"keys":"\u001b[27u","calls":["cancel"]}
+{"keys":"f\r","state":{"value":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvabcef\r","cursor":186,"focused":true}}
+{"keys":"g\u001b","wait":60,"calls":["cancel"],"state":{"value":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvabcef\rg","cursor":187,"focused":false}}
+{"keys":"\u001b[Z","state":{"value":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvabcef\rg","cursor":187,"focused":true}}
+{"keys":"\r","calls":[{"submit":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvabcef\rg"}]}
+{"case":"hostile","props":{"initialValue":"\r\n\thello"},"state":{"value":"\r\n\thello","cursor":8,"focused":true}}
+{"keys":"a","state":{"value":"\r\n\thelloa","cursor":9,"focused":true}}
+{"keys":"b","state":{"value":"\r\n\thelloab","cursor":10,"focused":true}}
+{"keys":"cd","state":{"value":"\r\n\thelloabcd","cursor":12,"focused":true}}
+{"keys":"\u001b[D","state":{"value":"\r\n\thelloabcd","cursor":11,"focused":true}}
+{"keys":"\u001b[D","state":{"value":"\r\n\thelloabcd","cursor":10,"focused":true}}
+{"keys":"X","state":{"value":"\r\n\thelloabXcd","cursor":11,"focused":true}}
+{"keys":"\u001b[C","state":{"value":"\r\n\thelloabXcd","cursor":12,"focused":true}}
+{"keys":"\u001b[C","state":{"value":"\r\n\thelloabXcd","cursor":13,"focused":true}}
+{"keys":"\u001b[C"}
+{"keys":"\u001b[C"}
+{"keys":"","state":{"value":"\r\n\thelloabXc","cursor":12,"focused":true}}
+{"keys":"\u001b[D\u001b[D\u001b[D\u001b[D\u001b[D","state":{"value":"\r\n\thelloabXc","cursor":7,"focused":true}}
+{"keys":"\u001b[D","state":{"value":"\r\n\thelloabXc","cursor":6,"focused":true}}
+{"keys":"","state":{"value":"\r\n\theloabXc","cursor":5,"focused":true}}
+{"keys":"\u001b[3~","state":{"value":"\r\n\thloabXc","cursor":4,"focused":true}}
+{"keys":"雪","state":{"value":"\r\n\th雪loabXc","cursor":5,"focused":true}}
+{"keys":" spaced  ","state":{"value":"\r\n\th雪 spaced  loabXc","cursor":14,"focused":true}}
+{"keys":"\u0001"}
+{"keys":"\u001ba"}
+{"keys":"\u001b[<0;3;4M"}
+{"keys":"q\u001b[<0;5;6Mz","state":{"value":"\r\n\th雪 spaced  zqloabXc","cursor":16,"focused":true}}
+{"keys":"\t"}
+{"keys":"\u001b[200~pasted text\u001b[201~","state":{"value":"\r\n\th雪 spaced  zqpasted textloabXc","cursor":27,"focused":true}}
+{"keys":"\r","calls":[{"submit":"h雪 spaced  zqpasted textloabXc"}]}
+{"case":"hostile","props":{"initialValue":"\r\n\thello"},"state":{"value":"\r\n\thello","cursor":8,"focused":true}}
+{"case":"hostile","props":{"initialValue":"\r\n\thello"},"state":{"value":"\r\n\thello","cursor":8,"focused":true}}
+{"keys":"abc","state":{"value":"\r\n\thelloabc","cursor":11,"focused":true}}
+{"keys":"","state":{"value":"\r\n\thelloab","cursor":9,"focused":true}}
+{"keys":"\u001b[Dx","state":{"value":"\r\n\thelloaxb","cursor":9,"focused":true}}
+{"keys":"y\u001b[D\u001b[Dz","state":{"value":"\r\n\thelloazyxb","cursor":9,"focused":true}}
+{"keys":"\u001b[D\u001b[D\u001b[D\u001b[D","state":{"value":"\r\n\thelloazyxb","cursor":5,"focused":true}}
+{"keys":"q","state":{"value":"\r\n\thlqloazyxb","cursor":5,"focused":true}}
+{"keys":"k\r","state":{"value":"\r\n\thlk\rqloazyxb","cursor":7,"focused":true}}
+{"keys":"\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C\u001b[C","state":{"value":"\r\n\thlk\rqloazyxb","cursor":13,"focused":true}}
+{"keys":"  \r","state":{"value":"\r\n\thlk\rqloazy  \rxb","cursor":16,"focused":true}}
+{"case":"hostile","props":{"initialValue":"\r\n\thello"},"state":{"value":"\r\n\thello","cursor":8,"focused":true}}
+{"keys":"abc","state":{"value":"\r\n\thelloabc","cursor":11,"focused":true}}
+{"keys":"\u001b","wait":60,"calls":["cancel"],"state":{"value":"\r\n\thelloabc","cursor":11,"focused":false}}
+{"keys":"d"}
+{"keys":"\r"}
+{"keys":"\t","state":{"value":"\r\n\thelloabc","cursor":11,"focused":true}}
+{"keys":"e","state":{"value":"\r\n\thelloabce","cursor":12,"focused":true}}
+{"keys":"\u001b[27u","calls":["cancel"]}
+{"keys":"f\r","state":{"value":"\r\n\thelloabcef\r","cursor":14,"focused":true}}
+{"keys":"g\u001b","wait":60,"calls":["cancel"],"state":{"value":"\r\n\thelloabcef\rg","cursor":15,"focused":false}}
+{"keys":"\u001b[Z","state":{"value":"\r\n\thelloabcef\rg","cursor":15,"focused":true}}
+{"keys":"\r","calls":[{"submit":"helloabcef\rg"}]}
+{"case":"writable-root","props":{"initialValue":""},"state":{"value":"","cursor":0,"focused":true}}
+{"keys":"a","state":{"value":"a","cursor":1,"focused":true}}
+{"keys":"b","state":{"value":"ab","cursor":2,"focused":true}}
+{"keys":"cd","state":{"value":"abcd","cursor":4,"focused":true}}
+{"keys":"\u001b[D","state":{"value":"abcd","cursor":3,"focused":true}}
+{"keys":"\u001b[D","state":{"value":"abcd","cursor":2,"focused":true}}
+{"keys":"X","state":{"value":"abXcd","cursor":3,"focused":true}}

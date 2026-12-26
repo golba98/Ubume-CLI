@@ -192,6 +192,14 @@ impl LogoRenderingPanelState {
         self.selected
     }
 
+    /// The list's highlight and scroll position; `None` on the preview-only screen.
+    pub fn list(&self) -> Option<&SelectionPanelState> {
+        match &self.keys {
+            Keys::List(list) => Some(list),
+            _ => None,
+        }
+    }
+
     /// Whether the preview-only screen is shown.
     pub fn preview_only(&self) -> bool {
         self.preview_only

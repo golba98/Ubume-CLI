@@ -8,7 +8,7 @@ use panel_support::{Driven, InkInput, Recorded, StepFrame, check_frame, theme};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use ubume_term::input::Key;
-use ubume_testkit::{Report, load_golden};
+use ubume_testkit::{KeyCase, KeyStep, Report, Snapshots, load_golden, rerun_keys};
 use ubume_ui::layout::{LayoutMode, PanelLayout};
 use ubume_ui::panels::selection_panel::{
     SelectionItem, SelectionPanelAction, SelectionPanelProps, SelectionPanelState, view,
@@ -174,6 +174,81 @@ impl Panel {
     }
 }
 
+const RECORDING: &str = "ui/selection_panel";
+
+/// What a recording opens or re-renders the panel with: the item values and the rows. Labels,
+/// title and width are only drawn.
+fn recorded_props(props: &PropsJson, layout: Option<PanelLayout>) -> Value {
+    let items: Vec<&str> = props.items.iter().map(|item| item.value.as_str()).collect();
+    json!({
+        "items": items,
+        "initialValue": props.initial_value,
+        "replay": props.replay,
+        "rows": layout.map(|layout| layout.available_rows),
+    })
+}
+
+fn recorded_items(props: &Value) -> (Vec<SelectionItem>, Option<PanelLayout>) {
+    let values: Vec<String> = serde_json::from_value(props["items"].clone()).expect("items");
+    let items = values
+        .into_iter()
+        .map(|value| SelectionItem::new(value.clone(), value))
+        .collect();
+    let layout = props["rows"].as_u64().map(|rows| PanelLayout {
+        mode: LayoutMode::Regular,
+        available_rows: rows as usize,
+        available_cols: 80,
+    });
+    (items, layout)
+}
+
+impl Panel {
+    fn opened(props: &Value) -> Panel {
+        let (items, layout) = recorded_items(props);
+        let mut panel = Panel {
+            state: SelectionPanelState::new(&items, props["initialValue"].as_str()),
+            title: String::new(),
+            subtitle: String::new(),
+            items,
+            replay: props["replay"].as_bool().expect("replay"),
+            layout,
+        };
+        panel.effects();
+        panel
+    }
+
+    fn recorded_state(&self, focused: bool) -> Value {
+        let selected = self.items.get(self.state.selected_index);
+        json!({
+            "index": self.state.selected_index,
+            "selected": selected.map(|item| &item.value),
+            "scroll": self.state.scroll_offset,
+            "focused": focused,
+        })
+    }
+}
+
+fn record(recorded: &[KeyCase]) {
+    let mut snapshots = Snapshots::new(RECORDING);
+    snapshots.keys("keys", recorded);
+    snapshots.finish();
+    rerun_keys(RECORDING, "keys", |case| {
+        let mut panel = Panel::opened(&case.props);
+        let mut ink = InkInput::new();
+        let mut index = 0;
+        case.rerun((Vec::new(), panel.recorded_state(ink.focused)), |step| {
+            // The application may give the panel other items or rows before a key.
+            if let Some(rerender) = case.props["rerenders"].get(index.to_string()) {
+                (panel.items, panel.layout) = recorded_items(rerender);
+                panel.effects();
+            }
+            index += 1;
+            let calls = ink.step(&mut panel, step.keys.as_deref(), step.wait as f64);
+            (calls, panel.recorded_state(ink.focused))
+        })
+    });
+}
+
 fn calls(actions: Vec<SelectionPanelAction>) -> Vec<Value> {
     actions
         .into_iter()
@@ -219,6 +294,7 @@ impl Driven for Panel {
 fn selection_panel_frames_match_the_reference() {
     let golden: Golden = load_golden("ui", "panels_generic_selection_panel.json");
     let mut report = Report::default();
+    let mut recorded = Vec::new();
     for case in &golden.cases {
         let mut panel = Panel::mount(&case.props, case.panel_layout.as_ref().map(panel_layout));
         let what = |step: &str| {
@@ -233,6 +309,13 @@ fn selection_panel_frames_match_the_reference() {
             Vec::<Value>::new(),
             case.initial.calls.clone(),
         );
+        let mut keys = KeyCase {
+            case: case.name.clone(),
+            props: recorded_props(&case.props, panel.layout),
+            calls: Vec::new(),
+            state: panel.recorded_state(ink.focused),
+            steps: Vec::new(),
+        };
         check_frame(
             &mut report,
             || what("initial"),
@@ -244,7 +327,7 @@ fn selection_panel_frames_match_the_reference() {
             let got = ink.step(&mut panel, step.write.as_deref(), step.wait);
             report.check(
                 || what(&format!("calls after step {index} {:?}", step.write)),
-                got,
+                got.clone(),
                 step.calls.clone(),
             );
             check_frame(
@@ -254,13 +337,28 @@ fn selection_panel_frames_match_the_reference() {
                 case.columns,
                 &step.frame,
             );
+            keys.steps.push(KeyStep {
+                keys: step.write.clone(),
+                wait: step.wait as u64,
+                calls: got,
+                state: panel.recorded_state(ink.focused),
+            });
         }
+        recorded.push(keys);
     }
     for rerun in &golden.reruns {
         let mut panel = Panel::mount(&rerun.props, Some(panel_layout(&rerun.panel_layout)));
         let mut columns = rerun.columns;
         let mut ink = InkInput::new();
         let what = |step: &str| format!("rerun {} {step}", rerun.theme);
+        let mut keys = KeyCase {
+            case: "re-rendered".to_string(),
+            props: recorded_props(&rerun.props, panel.layout),
+            calls: Vec::new(),
+            state: panel.recorded_state(ink.focused),
+            steps: Vec::new(),
+        };
+        let mut rerenders = serde_json::Map::new();
         check_frame(
             &mut report,
             || what("initial"),
@@ -276,11 +374,15 @@ fn selection_panel_frames_match_the_reference() {
                 columns = ubume_ui::layout::content_width(Some(rerender.cols as u16));
                 let _ = rerender.rows;
                 panel.effects();
+                rerenders.insert(
+                    index.to_string(),
+                    recorded_props(&rerender.props, panel.layout),
+                );
             }
             got.extend(ink.step(&mut panel, step.write.as_deref(), step.wait));
             report.check(
                 || what(&format!("calls after step {index} {:?}", step.write)),
-                got,
+                got.clone(),
                 step.calls.clone(),
             );
             check_frame(
@@ -290,9 +392,18 @@ fn selection_panel_frames_match_the_reference() {
                 columns,
                 &step.frame,
             );
+            keys.steps.push(KeyStep {
+                keys: step.write.clone(),
+                wait: step.wait as u64,
+                calls: got,
+                state: panel.recorded_state(ink.focused),
+            });
         }
+        keys.props["rerenders"] = Value::Object(rerenders);
+        recorded.push(keys);
     }
     report.finish("panels_generic_selection_panel");
+    record(&recorded);
 }
 
 // The colocated reference test, `SelectionPanel.test.tsx`.

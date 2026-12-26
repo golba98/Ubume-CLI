@@ -11,7 +11,7 @@ use ubume_core::models::codex_model_capabilities::ReasoningEffortCapability;
 use ubume_core::provider_runtime::types::ReasoningControl;
 use ubume_layout::Element;
 use ubume_term::input::Key;
-use ubume_testkit::{Report, load_golden};
+use ubume_testkit::{KeyCase, KeyStep, Report, Snapshots, load_golden, rerun_keys};
 use ubume_ui::layout::{LayoutMode, PanelLayout};
 use ubume_ui::panels::reasoning_budget_picker::{
     self, ReasoningBudgetPickerAction, ReasoningBudgetPickerProps, ReasoningBudgetPickerState,
@@ -74,7 +74,7 @@ struct Case {
     rows: usize,
     columns: usize,
     panel_layout: PanelLayoutJson,
-    props: PropsJson,
+    props: Value,
     initial: Recorded,
     frames: Vec<StepFrame>,
 }
@@ -236,6 +236,43 @@ impl Driven for Panel {
     }
 }
 
+const RECORDING: &str = "ui/simple_pickers";
+
+/// The picker a recording opens: a budget editor, or a list picker in that many rows.
+fn opened(props: &Value) -> Panel {
+    let picker = props["picker"].as_str().expect("picker");
+    // A budget editor opened by itself has no picker inputs and no rows.
+    if props.get("props").is_none() {
+        let control = serde_json::from_value(props["control"].clone()).expect("control");
+        return Panel::budget(control, props["value"].as_str().expect("value"));
+    }
+    let layout = PanelLayout {
+        mode: LayoutMode::Regular,
+        available_rows: props["rows"].as_u64().expect("rows") as usize,
+        available_cols: 80,
+    };
+    let inputs: PropsJson = serde_json::from_value(props["props"].clone()).expect("props");
+    Panel::mount(picker, &inputs, layout)
+}
+
+impl Panel {
+    fn recorded_state(&self, focused: bool) -> Value {
+        match self {
+            Panel::List { spec, state, .. } => json!({
+                "index": state.selected_index,
+                "selected": spec.items.get(state.selected_index).map(|item| &item.value),
+                "scroll": state.scroll_offset,
+                "focused": focused,
+            }),
+            Panel::Budget { state, .. } => json!({
+                "draft": state.draft,
+                "typed": state.entry,
+                "focused": focused,
+            }),
+        }
+    }
+}
+
 fn replay(
     report: &mut Report,
     what: &dyn Fn(&str) -> String,
@@ -244,8 +281,16 @@ fn replay(
     columns: usize,
     initial: &Recorded,
     frames: &[StepFrame],
-) {
+    case: (&str, Value),
+) -> KeyCase {
     let mut ink = InkInput::new();
+    let mut keys = KeyCase {
+        case: case.0.to_string(),
+        props: case.1,
+        calls: Vec::new(),
+        state: panel.recorded_state(ink.focused),
+        steps: Vec::new(),
+    };
     report.check(
         || what("initial calls"),
         Vec::<Value>::new(),
@@ -262,7 +307,7 @@ fn replay(
         let got = ink.step(&mut panel, step.write.as_deref(), step.wait);
         report.check(
             || what(&format!("calls after step {index} {:?}", step.write)),
-            got,
+            got.clone(),
             step.calls.clone(),
         );
         check_frame(
@@ -272,22 +317,37 @@ fn replay(
             columns,
             &step.frame,
         );
+        keys.steps.push(KeyStep {
+            keys: step.write.clone(),
+            wait: step.wait as u64,
+            calls: got,
+            state: panel.recorded_state(ink.focused),
+        });
     }
+    keys
 }
 
 #[test]
 fn simple_pickers_match_the_reference() {
     let golden: Golden = load_golden("ui", "panels_generic_simple_pickers.json");
     let mut report = Report::default();
+    let mut recorded = Vec::new();
     for case in &golden.cases {
-        let panel = Panel::mount(&case.picker, &case.props, panel_layout(&case.panel_layout));
+        let props: PropsJson = serde_json::from_value(case.props.clone()).expect("props");
+        let layout = panel_layout(&case.panel_layout);
+        let panel = Panel::mount(&case.picker, &props, layout);
+        let recorded_props = json!({
+            "picker": case.picker,
+            "props": case.props,
+            "rows": layout.available_rows,
+        });
         let what = |step: &str| {
             format!(
                 "{} {} {}x{} {step}",
                 case.name, case.theme, case.cols, case.rows
             )
         };
-        replay(
+        recorded.push(replay(
             &mut report,
             &what,
             panel,
@@ -295,13 +355,19 @@ fn simple_pickers_match_the_reference() {
             case.columns,
             &case.initial,
             &case.frames,
-        );
+            (&case.name, recorded_props),
+        ));
     }
     for direct in &golden.direct {
         let panel = Panel::budget(direct.control.clone(), &direct.value);
         let what = |step: &str| format!("budget editor {:?} {step}", direct.value);
+        let props = json!({
+            "picker": "budget",
+            "control": direct.control,
+            "value": direct.value,
+        });
         // The editor draws without theme colors, so any theme serves.
-        replay(
+        recorded.push(replay(
             &mut report,
             &what,
             panel,
@@ -309,7 +375,20 @@ fn simple_pickers_match_the_reference() {
             direct.columns,
             &direct.initial,
             &direct.frames,
-        );
+            ("budget editor", props),
+        ));
     }
     report.finish("panels_generic_simple_pickers");
+
+    let mut snapshots = Snapshots::new(RECORDING);
+    snapshots.keys("keys", &recorded);
+    snapshots.finish();
+    rerun_keys(RECORDING, "keys", |case| {
+        let mut panel = opened(&case.props);
+        let mut ink = InkInput::new();
+        case.rerun((Vec::new(), panel.recorded_state(ink.focused)), |step| {
+            let calls = ink.step(&mut panel, step.keys.as_deref(), step.wait as f64);
+            (calls, panel.recorded_state(ink.focused))
+        })
+    });
 }

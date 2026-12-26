@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use ubume_json::Object;
 use ubume_layout::Element;
 use ubume_term::input::Key;
-use ubume_testkit::{Report, load_golden};
+use ubume_testkit::{KeyCase, KeyStep, Report, Snapshots, load_golden, rerun_keys};
 use ubume_ui::panels::codexa_settings_panel::{
     CODEXA_SETTINGS_TITLE, CodexaSettingsForm, codexa_settings_form, invalid_view,
     save_codexa_settings,
@@ -63,7 +63,25 @@ struct Panel {
     form: Option<(CodexaSettingsForm, SettingsPanelState)>,
 }
 
+const RECORDING: &str = "ui/codexa_settings_panel";
+
 impl Panel {
+    fn recorded_state(&self, focused: bool) -> Value {
+        // Invalid saved settings show an error line and no form.
+        let Some((form, state)) = &self.form else {
+            return json!({ "form": null, "focused": focused });
+        };
+        let selected = usize::try_from(state.selected_index)
+            .ok()
+            .and_then(|index| form.settings.get(index));
+        json!({
+            "index": state.selected_index,
+            "selected": selected.map(|setting| &setting.key),
+            "draft": state.draft,
+            "focused": focused,
+        })
+    }
+
     fn new(options: Option<Object>) -> Panel {
         let form = codexa_settings_form(options.as_ref()).map(|form| {
             let state = SettingsPanelState::new(&form.values);
@@ -133,6 +151,7 @@ fn codexa_settings_panel_frames_match_the_reference() {
     let golden: Golden = load_golden("ui", "panels_generic_codexa_settings_panel.json");
     let mut report = Report::default();
     let mut live_differs = 0;
+    let mut recorded = Vec::new();
     for case in &golden.cases {
         live_differs += usize::from(case.initial.live.is_some());
         live_differs += case
@@ -144,6 +163,11 @@ fn codexa_settings_panel_frames_match_the_reference() {
             None
         } else {
             Some(case.options.clone().unwrap_or_default())
+        };
+        // Without `options` there are no saved settings at all.
+        let props = match &options {
+            Some(options) => json!({ "options": options }),
+            None => json!({}),
         };
         let mut panel = Panel::new(options);
         let theme = theme(&case.theme);
@@ -159,6 +183,13 @@ fn codexa_settings_panel_frames_match_the_reference() {
             Vec::<Value>::new(),
             case.initial.calls.clone(),
         );
+        let mut keys = KeyCase {
+            case: case.name.clone(),
+            props,
+            calls: Vec::new(),
+            state: panel.recorded_state(ink.focused),
+            steps: Vec::new(),
+        };
         check_frame(
             &mut report,
             || what("initial"),
@@ -170,7 +201,7 @@ fn codexa_settings_panel_frames_match_the_reference() {
             let got = ink.step(&mut panel, step.write.as_deref(), step.wait);
             report.check(
                 || what(&format!("calls after step {index} {:?}", step.write)),
-                got,
+                got.clone(),
                 step.calls.clone(),
             );
             check_frame(
@@ -180,8 +211,33 @@ fn codexa_settings_panel_frames_match_the_reference() {
                 case.columns,
                 &step.frame,
             );
+            keys.steps.push(KeyStep {
+                keys: step.write.clone(),
+                wait: step.wait as u64,
+                calls: got,
+                state: panel.recorded_state(ink.focused),
+            });
         }
+        recorded.push(keys);
     }
     eprintln!("{live_differs} recorded frames differ in the live instance's cached layout");
     report.finish("panels_generic_codexa_settings_panel");
+
+    let mut snapshots = Snapshots::new(RECORDING);
+    snapshots.keys("keys", &recorded);
+    snapshots.finish();
+    rerun_keys(RECORDING, "keys", |case| {
+        let options = case.props.get("options").map(|options| {
+            options
+                .as_object()
+                .cloned()
+                .expect("saved settings are a record")
+        });
+        let mut panel = Panel::new(options);
+        let mut ink = InkInput::new();
+        case.rerun((Vec::new(), panel.recorded_state(ink.focused)), |step| {
+            let calls = ink.step(&mut panel, step.keys.as_deref(), step.wait as f64);
+            (calls, panel.recorded_state(ink.focused))
+        })
+    });
 }
