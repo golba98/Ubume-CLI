@@ -85,7 +85,7 @@ fn color_depth_detection_matches_the_reference() {
         }
     };
     for case in &golden.cases {
-        let stream = stream_color_bits(&case.env);
+        let stream = stream_color_bits(&case.env, false);
         check("getColorDepth", case, stream, case.stream);
         check(
             "measuredColorDepth",
@@ -106,11 +106,51 @@ fn color_depth_detection_matches_the_reference() {
         check(
             "chalk level",
             case,
-            chalk_level(&case.env, &case.argv, case.is_tty),
+            chalk_level(&case.env, &case.argv, case.is_tty, false),
             case.chalk,
         );
     }
     fail_if_any("color depth", checked, &failures);
+}
+
+/// The variables, whether there is a terminal, the arguments, then chalk's level and the bits
+/// of the stream.
+type OnWindows = (
+    &'static [(&'static str, &'static str)],
+    bool,
+    &'static [&'static str],
+    u8,
+    u8,
+);
+
+/// The golden cannot hold these: the reference asks the system it runs on for its version.
+#[test]
+fn windows_has_every_color_although_its_terminals_set_no_variable() {
+    let cases: [OnWindows; 10] = [
+        (&[], true, &[], 3, 24),
+        (&[("WT_SESSION", "1")], true, &[], 3, 24),
+        (&[("TERM", "xterm")], true, &[], 3, 24),
+        (&[("CI", "1")], true, &[], 3, 24),
+        (&[("TERM", "dumb")], true, &[], 0, 1),
+        (&[("NO_COLOR", "1")], true, &[], 3, 1),
+        (&[("FORCE_COLOR", "0")], true, &[], 0, 1),
+        (&[("FORCE_COLOR", "1")], true, &[], 3, 4),
+        (&[], true, &["--no-color"], 0, 24),
+        (&[], false, &[], 0, 24),
+    ];
+    for (variables, is_tty, arguments, level, bits) in cases {
+        let env: BTreeMap<String, String> = variables
+            .iter()
+            .map(|(name, value)| ((*name).to_string(), (*value).to_string()))
+            .collect();
+        let argv: Vec<String> = arguments.iter().map(|text| (*text).to_string()).collect();
+        let case = format!("{variables:?} tty={is_tty} argv={arguments:?}");
+        assert_eq!(chalk_level(&env, &argv, is_tty, true), level, "{case}");
+        assert_eq!(stream_color_bits(&env, true), bits, "{case}");
+    }
+    let none = BTreeMap::new();
+    assert_eq!(chalk_level(&none, &[], true, false), 0, "elsewhere");
+    assert_eq!(stream_color_bits(&none, false), 1, "elsewhere");
 }
 
 #[test]

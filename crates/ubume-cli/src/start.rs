@@ -11,7 +11,6 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use ubume_core::Host;
 use ubume_core::clock::SystemClock as WallClock;
 use ubume_core::config::launch_args::{LaunchArgs, parse_launch_args};
 use ubume_core::config::settings::APP_VERSION;
@@ -25,6 +24,7 @@ use ubume_core::workspace::launch_context::ResolveLaunchContextOptions;
 use ubume_core::workspace::workspace_handoff::{
     HandoffSignal, WorkspaceHandoff, run_workspace_handoff, signal_handoff_child,
 };
+use ubume_core::{Host, Platform};
 use ubume_term::sys::{self, InputReader, Signal};
 use ubume_term::{ColorProfile, EnvVars, RenderOptions, stream_color_bits};
 use ubume_ui::layout::create_terminal_viewport;
@@ -199,7 +199,10 @@ impl Session<'_> {
             ),
             output: Output {
                 is_tty: true,
-                color_bits: Some(u32::from(stream_color_bits(&Vars(&host.env)))),
+                color_bits: Some(u32::from(stream_color_bits(
+                    &Vars(&host.env),
+                    host.platform == Platform::Win32,
+                ))),
             },
             version: APP_VERSION.to_string(),
         });
@@ -217,7 +220,8 @@ impl Session<'_> {
     }
 
     fn render_options(&self) -> RenderOptions {
-        let colors = ColorProfile::detect(&Vars(&self.host.env), self.args, true);
+        let windows = self.host.platform == Platform::Win32;
+        let colors = ColorProfile::detect(&Vars(&self.host.env), self.args, true, windows);
         RenderOptions {
             depth: colors.ink,
             history_depth: colors.measured,
@@ -282,6 +286,8 @@ pub fn package_root(executable: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use ubume_term::ColorDepth;
+
     use super::*;
 
     #[test]
@@ -298,6 +304,28 @@ mod tests {
         }
         let found = package_root(&program.display().to_string());
         assert_eq!(found, root.display().to_string());
+    }
+
+    #[test]
+    fn a_windows_terminal_gets_its_colors() {
+        let depths = |platform: Platform| {
+            let host = Arc::new(Host::new(platform, Env::new(platform), "", ""));
+            let session = Session {
+                host: &host,
+                args: &[],
+                package_root: "",
+                kitty_keyboard: false,
+            };
+            let options = session.render_options();
+            (options.depth, options.history_depth)
+        };
+        let (every, none) = (ColorDepth::TrueColor, ColorDepth::None);
+        assert_eq!(depths(Platform::Win32), (every, every));
+        assert_eq!(
+            depths(Platform::Linux),
+            (none, none),
+            "a terminal that says nothing about itself"
+        );
     }
 
     #[test]
