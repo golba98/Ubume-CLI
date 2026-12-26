@@ -397,7 +397,14 @@ fn validation_and_its_consequences_match_the_reference() {
             .lock()
             .unwrap()
             .iter()
-            .filter(|call| call["args"][0] != "-p")
+            .filter(|call| {
+                let asked = [
+                    &ubume_core::provider_runtime::claude_code_control::CLAUDE_CONTROL_ARGS[..],
+                    &["--setting-sources", "user"],
+                ]
+                .concat();
+                call["args"] != json!(asked)
+            })
             .cloned()
             .collect();
         let calls = Value::Array(calls);

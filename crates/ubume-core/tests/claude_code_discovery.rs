@@ -346,6 +346,11 @@ fn run(scenario: &Value, now: f64) -> Outcome {
     }
 }
 
+/// The arguments of the one call that asks for the models.
+fn discovery_args() -> Vec<&'static str> {
+    [&CLAUDE_CONTROL_ARGS[..], &["--setting-sources", "user"]].concat()
+}
+
 #[cfg(unix)]
 #[test]
 fn discovery_matches_the_reference_goldens() {
@@ -363,7 +368,7 @@ fn discovery_matches_the_reference_goldens() {
             .as_array()
             .unwrap()
             .iter()
-            .filter(|call| call["args"][0] != "-p")
+            .filter(|call| call["args"] != json!(discovery_args()))
             .cloned()
             .collect();
         report.check(
@@ -589,6 +594,7 @@ fn claude_model(value: &str, source: ClaudeCodeModelSource, levels: &[&str]) -> 
         effort_verified: false,
         description: None,
         reasoning_control: None,
+        is_default: false,
     }
 }
 
@@ -941,7 +947,8 @@ let input = "";
 process.stdin.on("data", (chunk) => { input += chunk; });
 process.stdin.on("end", () => {
   for (const line of input.split("\n").filter(Boolean)) log({ stdin: JSON.parse(line) });
-  const reply = (body) => JSON.stringify({ type: "control_response", response: { request_id: "ubume-init", ...body } }) + "\n";
+  const id = scenario.mode === "other-id" ? "someone-else" : "ubume-init";
+  const reply = (body) => JSON.stringify({ type: "control_response", response: { request_id: id, ...body } }) + "\n";
   const answer = reply({ subtype: "success", response: { commands: [], models: scenario.models } });
   if (scenario.mode === "hang") return setInterval(() => {}, 1000);
   if (scenario.mode === "error") process.stdout.write(reply({ subtype: "error", error: "boom" }));
@@ -1101,11 +1108,12 @@ fn claude_code_tells_its_own_models_and_levels() {
 
     let unknown = find_claude_model("claude-next-9", &models).unwrap();
     assert_eq!(levels(unknown), ["high", "max"]);
-    assert_eq!(unknown.default_reasoning_level.as_deref(), Some("high"));
+    // The table does not know it, so no default is claimed.
+    assert_eq!(unknown.default_reasoning_level, None);
 
     // One exchange, with no tools and no hooks, and no user message.
     assert_eq!(log.len(), 2);
-    assert_eq!(log[0]["args"], serde_json::json!(CLAUDE_CONTROL_ARGS));
+    assert_eq!(log[0]["args"], serde_json::json!(discovery_args()));
     assert_eq!(log[1]["stdin"]["request"]["subtype"], "initialize");
 }
 
@@ -1167,6 +1175,7 @@ fn without_a_usable_answer_discovery_goes_the_old_way() {
         "too-long",
         "signed-out",
         "old",
+        "other-id",
     ] {
         let started = std::time::Instant::now();
         let (discovery, log) = ask_fake_claude(mode, listed_models(), &[], &[], None);
@@ -1287,4 +1296,164 @@ fn the_effort_variable_beats_every_setting() {
     let models = claude_code_models_to_provider_models(&discovery.models);
     let opus = find_claude_model("claude-opus-5-6", &models).unwrap();
     assert_eq!(opus.default_reasoning_level.as_deref(), Some("low"));
+}
+
+/// The capability list every screen reads, for `current` in use with these listed models.
+#[cfg(unix)]
+fn capability_of(
+    models: &[ProviderModel],
+    current: &str,
+) -> ubume_core::models::codex_model_capabilities::CodexModelCapability {
+    use ubume_core::provider_runtime::models::provider_models_to_codex_capabilities;
+    let list = provider_models_to_codex_capabilities(models, current, &ManualClock::new(0.0));
+    let found: Vec<_> = list
+        .models
+        .into_iter()
+        .filter(|entry| entry.model == current)
+        .collect();
+    assert_eq!(found.len(), 1, "{current}");
+    found[0].clone()
+}
+
+#[cfg(unix)]
+fn offered(
+    capability: &ubume_core::models::codex_model_capabilities::CodexModelCapability,
+) -> Vec<&str> {
+    capability
+        .supported_reasoning_levels
+        .iter()
+        .flatten()
+        .map(|level| level.id.as_str())
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_model_in_use_that_claude_code_does_not_list_stays_described() {
+    let listed = json!([
+        { "value": "default", "resolvedModel": "claude-sonnet-5-6", "supportsEffort": true,
+          "supportedEffortLevels": ["low", "medium", "high"] },
+        { "value": "sonnet", "resolvedModel": "claude-sonnet-5-6", "supportsEffort": true,
+          "supportedEffortLevels": ["low", "medium", "high"] },
+        { "value": "claude-opus-5-6", "resolvedModel": "claude-opus-5-6", "supportsEffort": true,
+          "supportedEffortLevels": ["low", "max"] },
+    ]);
+    let (discovery, _) = ask_fake_claude("models", listed, &[], &[], None);
+    let models = claude_code_models_to_provider_models(&discovery.models);
+
+    // Another name of a listed model: described like it, and not listed twice.
+    for (current, levels) in [
+        ("default", vec!["low", "medium", "high"]),
+        ("sonnet[1m]", vec!["low", "medium", "high"]),
+        ("opus", vec!["low", "max"]),
+    ] {
+        let entry = capability_of(&models, current);
+        assert_eq!(offered(&entry), levels, "{current}");
+        assert!(entry.hidden, "{current}");
+    }
+    // A full name: the table's levels, or Claude Code's own where it names that model.
+    let older = capability_of(&models, "claude-opus-4-8");
+    assert_eq!(offered(&older), ["low", "medium", "high", "xhigh", "max"]);
+    assert_eq!(older.default_reasoning_level.as_deref(), Some("high"));
+    assert_eq!(older.label, "Claude Opus 4.8");
+    assert!(!older.hidden);
+    let named = capability_of(&models, "claude-sonnet-5-6");
+    assert_eq!(offered(&named), ["low", "medium", "high"]);
+    assert!(!named.hidden);
+    // Nothing is claimed for a name nobody knows, or an alias nothing listed stands for.
+    for current in ["my-gateway/model-x", "claude-opus-9-9", "fable"] {
+        let entry = capability_of(&models, current);
+        assert!(offered(&entry).is_empty(), "{current}");
+        assert_eq!(entry.default_reasoning_level, None, "{current}");
+        assert!(!entry.hidden, "{current}");
+    }
+}
+
+#[test]
+fn another_providers_list_gains_no_entry_for_the_model_in_use() {
+    use ubume_core::provider_runtime::models::provider_models_to_codex_capabilities;
+    let models = provider_models(json!([{
+        "id": "claude-sonnet-4-6", "modelId": "claude-sonnet-4-6",
+        "label": "Through another provider", "source": "discovered",
+    }]));
+    let list = provider_models_to_codex_capabilities(&models, "opus", &ManualClock::new(0.0));
+    assert_eq!(list.models.len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_default_without_its_real_model_means_claude_code_is_too_old() {
+    let listed = json!([
+        { "value": "default", "description": "Opus 5.6" },
+        { "value": "sonnet", "resolvedModel": "claude-sonnet-5-6" },
+    ]);
+    let (discovery, _) = ask_fake_claude("models", listed, &[], &[], None);
+    assert_eq!(discovery.model_source, ClaudeCodeModelSource::Fallback);
+}
+
+#[cfg(unix)]
+#[test]
+fn levels_listed_out_of_order_are_read_by_rank() {
+    let listed = json!([{ "value": "opus", "resolvedModel": "claude-opus-5-6",
+        "supportsEffort": true, "supportedEffortLevels": ["high", "low"] }]);
+    let (discovery, _) = ask_fake_claude(
+        "models",
+        listed,
+        &[],
+        &[("CLAUDE_CODE_EFFORT_LEVEL", "medium")],
+        None,
+    );
+    assert_eq!(discovery.models[0].effort_levels, ["low", "high"]);
+    assert_eq!(discovery.models[0].default_effort, "low");
+}
+
+#[cfg(unix)]
+#[test]
+fn no_default_is_claimed_for_a_model_the_table_does_not_know() {
+    let listed = json!([{ "value": "claude-next-9", "supportsEffort": true,
+        "supportedEffortLevels": ["low", "medium", "high"] }]);
+    let default = |settings: &[(&str, &str)], vars: &[(&str, &str)]| {
+        let (discovery, _) = ask_fake_claude("models", listed.clone(), settings, vars, None);
+        claude_code_models_to_provider_models(&discovery.models)
+            .remove(0)
+            .default_reasoning_level
+    };
+    let medium = r#"{"effortLevel":"medium"}"#;
+    assert_eq!(default(&[], &[]), None);
+    assert_eq!(default(&[("user", medium)], &[]), None);
+    assert_eq!(
+        default(&[("project", medium)], &[]).as_deref(),
+        Some("medium")
+    );
+    let per_model = r#"{"modelSettings":{"claude-next-9":{"effortLevel":"low"}}}"#;
+    assert_eq!(default(&[("user", per_model)], &[]).as_deref(), Some("low"));
+    assert_eq!(
+        default(&[], &[("CLAUDE_CODE_EFFORT_LEVEL", "high")]).as_deref(),
+        Some("high")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_third_party_provider_keeps_the_models_claude_code_names() {
+    let listed = json!([{ "value": "sonnet", "resolvedModel": "claude-sonnet-4-6" }]);
+    let (discovery, _) = ask_fake_claude(
+        "models",
+        listed,
+        &[],
+        &[("CLAUDE_CODE_USE_BEDROCK", "1")],
+        None,
+    );
+    assert_eq!(discovery.models[0].canonical_id, "claude-sonnet-4-6");
+    assert_eq!(discovery.models[0].label, "Claude Sonnet 4.6");
+}
+
+#[cfg(unix)]
+#[test]
+fn no_more_than_64_listed_models_are_taken() {
+    let listed: Vec<Value> = (0..100)
+        .map(|index| json!({ "value": format!("model-{index}") }))
+        .collect();
+    let (discovery, _) = ask_fake_claude("models", json!(listed), &[], &[], None);
+    assert_eq!(discovery.models.len(), 64);
 }
