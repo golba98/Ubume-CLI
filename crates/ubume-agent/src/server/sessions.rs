@@ -142,11 +142,10 @@ impl Sessions {
         launch.vision = flag(params, "supportsVision");
         let browser = params.get("browserCapability");
         launch.browser = browser.is_some_and(|browser| browser["status"] == "available");
-        // What Ubume can do with; more names may come.
+        // What Ubume can make use of; more names may come.
         let capabilities = params.get("capabilities").and_then(Value::as_array);
-        let has =
-            |wanted: &str| capabilities.is_some_and(|names| names.iter().any(|n| n == wanted));
-        launch.tool_details = has("tool-details");
+        launch.tool_details =
+            capabilities.is_some_and(|names| names.iter().any(|name| name == "tool-details"));
         json!({ "serverInfo": { "name": "ubume-local-harness-runtime", "version": "1" } })
     }
 
