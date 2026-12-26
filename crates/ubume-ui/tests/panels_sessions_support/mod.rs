@@ -3,7 +3,7 @@
 
 #![allow(dead_code)]
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ubume_core::Platform;
 use ubume_core::external_sessions::types::{ExternalSessionSource, ExternalSessionSummary};
@@ -17,7 +17,7 @@ use ubume_core::workspace::conversation_store::ConversationListEntry;
 use ubume_core::{Env, Host};
 use ubume_ui::layout::{LayoutMode, PanelLayout};
 
-#[derive(Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct PanelLayoutJson {
     pub mode: String,

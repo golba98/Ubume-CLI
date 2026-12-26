@@ -350,6 +350,23 @@ impl TranscriptViewerState {
         self.searching
     }
 
+    /// The entry highlighted in a viewer drawn with `layout`, by its place and id.
+    pub fn selected_entry(&self, layout: Option<&PanelLayout>) -> Option<(usize, String)> {
+        let derived = self.derive(layout);
+        let entry = derived.entries.get(derived.selected_index)?;
+        Some((derived.selected_index, entry.id.clone()))
+    }
+
+    /// The first row shown by a viewer drawn with `layout`.
+    pub fn first_row(&self, layout: Option<&PanelLayout>) -> usize {
+        self.derive(layout).start
+    }
+
+    /// Whether the entry with this id is unfolded.
+    pub fn expanded(&self, id: &str) -> bool {
+        self.expanded.contains(id)
+    }
+
     /// How many times entry text has been wrapped since the state was made; a key press that
     /// only moves the selection leaves it as it is.
     pub fn wrap_count(&self) -> usize {

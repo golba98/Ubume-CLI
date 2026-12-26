@@ -2,6 +2,11 @@
 //! `parity/ui/panels_sessions_external_session_viewer.ts`: every frame the reference's Ink
 //! drew, cell for cell, and the callbacks after every key, load answer and re-layout; plus the
 //! cases of the colocated reference test (`ExternalSessionViewer.test.tsx`).
+//!
+//! Every replayed case is also recorded without its frames, in
+//! `snapshots/ui/external_session_viewer/`: what each key asks for, and the search, selection,
+//! scrolling and folding that follow. The recording is then typed again from what it holds
+//! alone, with the transcripts of `panels_sessions_support/external_session_viewer.json`.
 
 mod panel_support;
 mod panels_sessions_support;
@@ -11,17 +16,18 @@ use std::rc::Rc;
 
 use panel_support::{Driven, InkInput, Recorded, check_frame, theme};
 use panels_sessions_support::{PanelLayoutJson, panel_layout, zone};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use ubume_core::external_sessions::types::ExternalTranscriptEntry;
 use ubume_term::input::Key;
-use ubume_testkit::{Report, load_golden};
+use ubume_testkit::{KeyCase, KeyStep, Report, Snapshots, load_golden, rerun_keys};
 use ubume_ui::layout::PanelLayout;
 use ubume_ui::panels::external_session_viewer::{
-    TranscriptContent, TranscriptViewerAction, TranscriptViewerProps, TranscriptViewerState, view,
+    TranscriptContent, TranscriptLoad, TranscriptViewerAction, TranscriptViewerProps,
+    TranscriptViewerState, view,
 };
 
-#[derive(Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct PropsJson {
     title: String,
@@ -33,7 +39,7 @@ struct PropsJson {
     continue_label: Option<String>,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone)]
 struct Act {
     kind: String,
     key: u64,
@@ -41,7 +47,7 @@ struct Act {
     message: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct Rerender {
     load_key: u64,
@@ -190,10 +196,120 @@ impl Driven for Panel {
     }
 }
 
-fn replay(file: &str, name: &str) {
+/// What a recording opens the viewer with, and what then reaches it from the application.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Opening {
+    #[serde(flatten)]
+    props: PropsJson,
+    layout: Option<PanelLayoutJson>,
+    answers: Vec<Answer>,
+}
+
+/// A new layout or load, or the end of a load, ahead of the keys of one step.
+#[derive(Serialize, Deserialize)]
+struct Answer {
+    step: usize,
+    rerender: Option<Rerender>,
+    act: Option<Act>,
+}
+
+impl Panel {
+    fn open(
+        props: PropsJson,
+        offset: i32,
+        layout: Option<&PanelLayoutJson>,
+        contents: Rc<HashMap<String, Value>>,
+    ) -> (Panel, Vec<Value>) {
+        let mut panel = Panel {
+            state: TranscriptViewerState::new(),
+            props,
+            load_key: 0,
+            offset,
+            layout: layout.map(panel_layout),
+            contents,
+        };
+        let calls = panel.settle();
+        (panel, calls)
+    }
+
+    fn answer(&mut self, rerender: Option<&Rerender>, act: Option<&Act>) -> Vec<Value> {
+        let mut calls = Vec::new();
+        if let Some(rerender) = rerender {
+            self.layout = Some(panel_layout(&rerender.panel_layout));
+            self.load_key = rerender.load_key;
+            calls.extend(self.settle());
+        }
+        if let Some(act) = act {
+            calls.extend(self.act(act));
+        }
+        calls
+    }
+}
+
+/// Everything a person could see change.
+fn state(panel: &Panel) -> Value {
+    let layout = panel.layout.as_ref();
+    // The load, and one digit for each entry: 1 is unfolded.
+    let (load, open) = match panel.state.load() {
+        TranscriptLoad::Loading => (json!("loading"), String::new()),
+        TranscriptLoad::Error(message) => (json!({ "error": message }), String::new()),
+        TranscriptLoad::Ready(content) => {
+            let open = |entry: &ExternalTranscriptEntry| {
+                if panel.state.expanded(&entry.id) {
+                    '1'
+                } else {
+                    '0'
+                }
+            };
+            (json!("ready"), content.entries.iter().map(open).collect())
+        }
+    };
+    json!({
+        "load": load,
+        "query": panel.state.query(),
+        "searching": panel.state.searching(),
+        "selected": panel.state.selected_entry(layout),
+        "firstRow": panel.state.first_row(layout),
+        "open": open,
+    })
+}
+
+#[derive(Deserialize)]
+struct Fixtures {
+    contents: HashMap<String, Value>,
+}
+
+fn rerun(case: &KeyCase) -> KeyCase {
+    let opening: Opening = serde_json::from_value(case.props.clone()).expect("props");
+    let fixtures: Fixtures = serde_json::from_str(include_str!(
+        "panels_sessions_support/external_session_viewer.json"
+    ))
+    .expect("fixtures");
+    let (mut panel, calls) = Panel::open(
+        opening.props,
+        0,
+        opening.layout.as_ref(),
+        Rc::new(fixtures.contents),
+    );
+    let mut ink = InkInput::new();
+    let mut index = 0;
+    case.rerun((calls, state(&panel)), |step| {
+        let mut calls = Vec::new();
+        if let Some(answer) = opening.answers.iter().find(|answer| answer.step == index) {
+            calls.extend(panel.answer(answer.rerender.as_ref(), answer.act.as_ref()));
+        }
+        calls.extend(ink.step(&mut panel, step.keys.as_deref(), step.wait as f64));
+        index += 1;
+        (calls, state(&panel))
+    })
+}
+
+fn replay(file: &str, name: &str, part: &str) {
     let golden: Golden = load_golden("ui", file);
     let contents = Rc::new(golden.contents);
     let mut report = Report::default();
+    let mut recorded = Vec::new();
     for case in &golden.cases {
         let what = |step: &str| {
             format!(
@@ -201,17 +317,26 @@ fn replay(file: &str, name: &str) {
                 case.name, case.theme, case.cols, case.rows
             )
         };
-        let mut panel = Panel {
-            state: TranscriptViewerState::new(),
-            props: case.props.clone(),
-            load_key: 0,
-            offset: case.offset,
-            layout: case.panel_layout.as_ref().map(panel_layout),
-            contents: Rc::clone(&contents),
-        };
-        let initial_calls = panel.settle();
+        let (mut panel, initial_calls) = Panel::open(
+            case.props.clone(),
+            case.offset,
+            case.panel_layout.as_ref(),
+            Rc::clone(&contents),
+        );
         let mut columns = case.columns;
         let mut ink = InkInput::new();
+        let mut opening = Opening {
+            props: case.props.clone(),
+            layout: case.panel_layout.clone(),
+            answers: Vec::new(),
+        };
+        let mut keys = KeyCase {
+            case: what(""),
+            props: Value::Null,
+            calls: initial_calls.clone(),
+            state: state(&panel),
+            steps: Vec::new(),
+        };
         report.check(
             || what("initial calls"),
             initial_calls,
@@ -225,17 +350,24 @@ fn replay(file: &str, name: &str) {
             &case.initial.frame,
         );
         for (index, step) in case.frames.iter().enumerate() {
-            let mut got = Vec::new();
             if let Some(rerender) = &step.rerender {
-                panel.layout = Some(panel_layout(&rerender.panel_layout));
-                panel.load_key = rerender.load_key;
                 columns = ubume_ui::layout::content_width(Some(rerender.cols as u16));
-                got.extend(panel.settle());
             }
-            if let Some(act) = &step.act {
-                got.extend(panel.act(act));
+            if step.rerender.is_some() || step.act.is_some() {
+                opening.answers.push(Answer {
+                    step: index,
+                    rerender: step.rerender.clone(),
+                    act: step.act.clone(),
+                });
             }
+            let mut got = panel.answer(step.rerender.as_ref(), step.act.as_ref());
             got.extend(ink.step(&mut panel, step.write.as_deref(), step.wait));
+            keys.steps.push(KeyStep {
+                keys: step.write.clone(),
+                wait: step.wait as u64,
+                calls: got.clone(),
+                state: state(&panel),
+            });
             report.check(
                 || what(&format!("calls after step {index} {:?}", step.write)),
                 got,
@@ -249,8 +381,15 @@ fn replay(file: &str, name: &str) {
                 &step.frame,
             );
         }
+        keys.props = serde_json::to_value(&opening).expect("props");
+        recorded.push(keys);
     }
     report.finish(name);
+    let folder = format!("ui/external_session_viewer/{part}");
+    let mut snapshots = Snapshots::new(&folder);
+    snapshots.keys("keys", &recorded);
+    snapshots.finish();
+    rerun_keys(&folder, "keys", rerun);
 }
 
 #[test]
@@ -258,6 +397,7 @@ fn transcript_viewer_states_match_the_reference_a() {
     replay(
         "panels_sessions_external_session_viewer_frames_a.json",
         "panels_sessions_external_session_viewer_frames_a",
+        "frames_a",
     );
 }
 
@@ -266,6 +406,7 @@ fn transcript_viewer_states_match_the_reference_b() {
     replay(
         "panels_sessions_external_session_viewer_frames_b.json",
         "panels_sessions_external_session_viewer_frames_b",
+        "frames_b",
     );
 }
 
@@ -274,6 +415,7 @@ fn transcript_viewer_key_sequences_match_the_reference() {
     replay(
         "panels_sessions_external_session_viewer_keys.json",
         "panels_sessions_external_session_viewer_keys",
+        "keys",
     );
 }
 
