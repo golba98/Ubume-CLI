@@ -266,6 +266,13 @@ fn escape_closes_the_reasoning_screen_even_with_no_levels_to_show() {
     assert!(notices(&ran.app).is_empty());
 }
 
+/// The saved route with a token budget for its model.
+fn with_budget() -> Setup {
+    let mut setup = Setup::claude();
+    setup.providers["activeRoute"]["reasoning"] = "budget:2048".into();
+    setup
+}
+
 /// The active model takes a token budget, as Claude Code's live discovery can report.
 fn budget_model() -> Vec<Step> {
     let mut opus = model("opus");
@@ -295,7 +302,7 @@ fn a_typed_budget_is_saved_with_enter() {
     steps.push(Step::Snap);
     steps.extend(keys(&[ENTER]));
     steps.extend(settle(3));
-    let (ran, held) = run(&Setup::claude(), steps);
+    let (ran, held) = run(&with_budget(), steps);
     let before = shown(&ran.pictures[0]);
     assert!(before.contains("Thinking budget: "), "{before}");
     assert!(before.contains("1024–32000 tokens"), "{before}");
@@ -317,9 +324,9 @@ fn a_budget_out_of_range_is_not_taken_and_escape_leaves_the_old_one() {
     }));
     steps.extend(keys(&[ESC]));
     steps.extend(settle(3));
-    let (ran, held) = run(&Setup::claude(), steps);
+    let (ran, held) = run(&with_budget(), steps);
     assert_eq!(ran.screen, Screen::Main);
     assert!(notices(&ran.app).is_empty());
     let route = saved(&held.host).active_route.expect("a route");
-    assert_eq!(route.reasoning.as_deref(), Some("high"));
+    assert_eq!(route.reasoning.as_deref(), Some("budget:2048"));
 }

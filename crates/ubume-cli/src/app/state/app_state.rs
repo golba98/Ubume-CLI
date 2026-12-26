@@ -283,6 +283,9 @@ stateful! {
             preserve_saved_route: bool,
             /// Why the user must choose a route before sending.
             route_choice_required: Option<String>,
+            /// Whether reasoning was picked in this session. Until then the level given on
+            /// the command line counts.
+            reasoning_picked: bool,
             startup_resume_handled: bool,
             /// The sessions listed for the picker since it was opened, by what it lists.
             catalog_lists: HashMap<ExternalListScope, Later<App, Arc<SessionCatalogResult>>>,
@@ -482,6 +485,7 @@ pub fn start(startup: Startup) -> (Services, AppState) {
         workspace_lease: None,
         preserve_saved_route: false,
         route_choice_required: None,
+        reasoning_picked: false,
         startup_resume_handled: false,
         catalog_lists: HashMap::new(),
         resume_picker_position: None,
@@ -538,8 +542,9 @@ pub fn start(startup: Startup) -> (Services, AppState) {
     (services, state)
 }
 
-/// The saved route's model and reasoning, as if chosen in this session. A model given on the
-/// command line wins over the saved one.
+/// The saved route's model, as if chosen in this session. A model given on the command line
+/// wins over the saved one. The route's reasoning is worked out for every frame, in
+/// [`Derived`](super::derived::Derived).
 fn initial_runtime_override(
     config: &ProviderWorkspaceConfig,
     launch_args: &LaunchArgs,
@@ -559,7 +564,6 @@ fn initial_runtime_override(
                 .clone()
                 .unwrap_or_else(|| route.model_id.clone()),
         ),
-        reasoning_level: route.reasoning.clone().filter(|level| !level.is_empty()),
         ..PartialRuntimeConfig::default()
     }
 }

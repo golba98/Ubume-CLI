@@ -316,18 +316,19 @@ impl Pieces for Vec<Action> {
     }
 }
 
-/// Saves the provider route of a scenario: `openai`, `anthropic`, or `default` for none.
+/// Saves the provider route of a scenario: `openai`, `anthropic`, or `default` for none. Both
+/// routes have no level, because the reference does not show the one it would send.
 pub fn route(host: &Host, which: &str) {
     use ubume_core::provider_launcher::workspace_config::get_provider_workspace_config_file;
     use ubume_core::workspace::workspace_root::resolve_workspace_root;
     let saved = match which {
         "openai" => {
-            r#"{"activeRoute":{"providerId":"openai","modelId":"gpt-5.4","backendKind":"codex-cli-auth","reasoning":"high"}}"#
+            r#"{"activeRoute":{"providerId":"openai","modelId":"gpt-5.4","backendKind":"codex-cli-auth"}}"#
         }
         "anthropic" => {
-            r#"{"activeRoute":{"providerId":"anthropic","modelId":"opus","backendKind":"claude-code-auth","reasoning":"high"}}"#
+            r#"{"activeRoute":{"providerId":"anthropic","modelId":"opus","backendKind":"claude-code-auth"}}"#
         }
-        _ => return,
+        _ => return crate::app_overlays::use_the_references_level(host),
     };
     let workspace = resolve_workspace_root(host);
     write(

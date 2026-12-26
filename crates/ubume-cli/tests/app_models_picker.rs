@@ -163,7 +163,6 @@ fn the_picker_shows_what_the_reference_hook_shows() {
             "modelPickerProviderId": picker.provider_id,
             "modelPickerModels": picker.models,
             "modelPickerCurrentModel": picker.current_model,
-            "modelPickerCurrentReasoning": picker.current_reasoning,
             "modelPickerProviderLabel": picker.provider_label,
             "modelPickerEmptyMessage": picker.empty_message,
         });
@@ -172,7 +171,6 @@ fn the_picker_shows_what_the_reference_hook_shows() {
             "modelPickerProviderId",
             "modelPickerModels",
             "modelPickerCurrentModel",
-            "modelPickerCurrentReasoning",
             "modelPickerProviderLabel",
             "modelPickerEmptyMessage",
         ] {

@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use app_models::{
     FakeRuntime, Gate, contents, model, notices, open_gate_on_next_commit, ready, refused,
+    with_levels,
 };
 use app_support::{app, prepared, run_app, saved_config};
 use ubume_cli::app::App;
@@ -28,7 +29,8 @@ use ubume_core::models::selection_coordinator::SelectedModelStatus;
 use ubume_core::provider_launcher::types::{
     ProviderId, ProviderWorkspaceConfig, ProviderWorkspaceOverride,
 };
-use ubume_core::provider_runtime::types::ProviderBackendKind;
+use ubume_core::provider_launcher::workspace_config::saved_model_reasoning;
+use ubume_core::provider_runtime::types::{ProviderBackendKind, ProviderModel, ReasoningControl};
 use ubume_core::session::types::Screen;
 use ubume_testkit::IsolatedEnv;
 
@@ -124,8 +126,8 @@ fn a_validated_model_is_saved_then_published_then_the_picker_closes() {
     );
     assert_eq!(app.derived.active_route.provider_id, ProviderId::Google);
     assert_eq!(app.derived.runtime().model, "working");
-    // An empty level is the default again once the configuration is settled.
-    assert_eq!(app.derived.runtime().reasoning_level, "high");
+    // No level was picked, so the provider's own default applies.
+    assert_eq!(app.derived.runtime().reasoning_level, "");
     assert_eq!(*app.state.screen.get(), Screen::Main);
     assert_eq!(*app.state.pending_route_provider_id.get(), None);
     assert!(!app.state.model_selection_in_flight);
@@ -529,88 +531,96 @@ fn a_selection_without_a_provider_goes_to_the_one_the_picker_shows() {
 }
 
 #[test]
-fn a_model_that_excludes_the_reasoning_is_rejected_before_any_check() {
-    use ubume_core::models::codex_model_capabilities::ReasoningEffortCapability;
+fn a_model_that_lacks_the_picked_level_is_selected_with_the_next_lower_one() {
     let mut setup = setup();
-    let level = |id: &str| ReasoningEffortCapability {
-        id: id.to_string(),
-        label: id.to_string(),
-        description: None,
-    };
     let efforts = ["low", "medium", "high", "xhigh", "max"];
-    let with_levels = |id: &str, ids: &[&str]| {
-        let mut entry = model(id);
-        entry.supported_reasoning_levels = Some(ids.iter().map(|id| level(id)).collect());
-        entry.default_reasoning_level = Some("high".to_string());
-        entry
-    };
     setup.anthropic = FakeRuntime::new(
         ProviderId::Anthropic,
         CLAUDE,
         vec![
-            with_levels("claude-opus-5-5", &efforts),
-            with_levels("claude-sonnet-5-5", &efforts),
-            with_levels("claude-opus-4-6", &["low", "medium", "high", "max"]),
+            // The one that is in use.
+            model("opus"),
+            with_levels("claude-opus-5-5", &efforts, Some("medium")),
+            with_levels("claude-sonnet-5-5", &efforts, Some("medium")),
+            with_levels(
+                "claude-opus-4-6",
+                &["low", "medium", "high", "max"],
+                Some("high"),
+            ),
         ],
         |_| Ok(ready(ProviderId::Anthropic, CLAUDE)),
     );
     setup.anthropic.install(&setup.app.services.registry);
     for effort in ["xhigh", "max"] {
-        run_app(&mut setup.app, move |app, cx| {
-            set_model_and_reasoning_with_notice(
-                app,
-                cx,
-                "claude-sonnet-5-5",
-                effort,
-                Some(ProviderId::Anthropic),
-                None,
-            );
-        });
+        select(
+            &mut setup,
+            "claude-sonnet-5-5",
+            effort,
+            ProviderId::Anthropic,
+        );
         assert_eq!(setup.app.derived.runtime().reasoning_level, effort);
         let config: ProviderWorkspaceConfig = saved_config(&setup.host);
-        let route = config.active_route.expect("a route");
+        let route = config.active_route.as_ref().expect("a route");
         assert_eq!(route.reasoning.as_deref(), Some(effort));
-        let preference = config.providers.expect("providers")[&ProviderId::Anthropic]
-            .models
-            .as_ref()
-            .and_then(|models| models.get("claude-sonnet-5-5"))
-            .and_then(|entry| entry.reasoning_preference.clone());
-        assert_eq!(preference.as_deref(), Some(effort));
-    }
-    run_app(&mut setup.app, |app, cx| {
-        set_model_and_reasoning_with_notice(
-            app,
-            cx,
-            "claude-opus-4-6",
-            "xhigh",
-            Some(ProviderId::Anthropic),
-            None,
+        assert_eq!(
+            saved_model_reasoning(&config, ProviderId::Anthropic, "claude-sonnet-5-5", None)
+                .as_deref(),
+            Some(effort)
         );
-    });
-    let app = &setup.app;
-    assert_eq!(
-        setup.anthropic.validations.lock().expect("seen").len(),
-        2,
-        "unsupported effort is rejected before validation"
+    }
+    select(
+        &mut setup,
+        "claude-opus-4-6",
+        "xhigh",
+        ProviderId::Anthropic,
     );
-    assert_eq!(app.derived.active_route.model_id, "claude-sonnet-5-5");
-    assert_eq!(app.derived.runtime().reasoning_level, "max");
-    assert!(
-        contents(app, "error")
-            .last()
-            .expect("a notice")
-            .contains("does not support")
+    let app = &setup.app;
+    assert_eq!(app.derived.active_route.model_id, "claude-opus-4-6");
+    assert_eq!(app.derived.runtime().reasoning_level, "high");
+    let checked = setup.anthropic.validations.lock().expect("seen");
+    assert_eq!(checked.len(), 3);
+    assert_eq!(checked[2].reasoning.as_deref(), Some("high"));
+    // What was picked stays saved, for when the model offers it.
+    let route = saved_config(&setup.host).active_route.expect("a route");
+    assert_eq!(route.reasoning.as_deref(), Some("xhigh"));
+    assert_eq!(contents(app, "error"), [""; 0]);
+    assert_eq!(
+        notices(app).last().cloned(),
+        Some((
+            "system",
+            "Reasoning adjusted".to_string(),
+            "claude-opus-4-6 does not offer XHigh reasoning, so High is used.".to_string()
+        ))
     );
 }
 
 #[test]
-fn a_claude_model_without_an_effort_control_is_saved_without_one() {
+fn a_claude_model_that_takes_no_level_is_selected_without_one() {
     let mut setup = setup();
+    let without = ProviderModel {
+        reasoning_control: Some(ReasoningControl::Unsupported),
+        ..model("haiku")
+    };
+    setup.anthropic = FakeRuntime::new(
+        ProviderId::Anthropic,
+        CLAUDE,
+        vec![without, model("sonnet")],
+        |_| Ok(ready(ProviderId::Anthropic, CLAUDE)),
+    );
+    setup.anthropic.install(&setup.app.services.registry);
+    select(&mut setup, "haiku", "high", ProviderId::Anthropic);
+    assert_eq!(setup.app.derived.active_route.model_id, "haiku");
+    assert_eq!(setup.app.derived.active_route.reasoning, None);
+    assert_eq!(setup.app.derived.runtime().reasoning_level, "");
+    // Nothing is known about this one, and Claude Code judges a level itself.
     select(&mut setup, "sonnet", "high", ProviderId::Anthropic);
-    let route = saved_config(&setup.host).active_route.expect("a route");
-    assert_eq!(route.model_id, "sonnet");
-    assert_eq!(route.reasoning, None);
     assert_eq!(setup.app.derived.runtime().reasoning_level, "high");
+    let checked = setup.anthropic.validations.lock().expect("seen");
+    let sent: Vec<_> = checked
+        .iter()
+        .map(|route| route.reasoning.as_deref())
+        .collect();
+    assert_eq!(sent, [Some(""), Some("high")]);
 }
 
 #[test]
@@ -645,28 +655,68 @@ fn modes_plan_mode_and_reasoning_say_what_changed() {
 }
 
 #[test]
-fn reasoning_the_model_does_not_advertise_is_refused_and_a_block_comes_first() {
+fn reasoning_the_model_does_not_offer_is_refused_and_a_block_comes_first() {
     let mut setup = setup();
+    FakeRuntime::new(
+        ProviderId::Anthropic,
+        CLAUDE,
+        vec![
+            with_levels("opus", &["low", "medium"], Some("medium")),
+            model("sonnet"),
+        ],
+        |_| Ok(ready(ProviderId::Anthropic, CLAUDE)),
+    )
+    .install(&setup.app.services.registry);
     run_app(&mut setup.app, |app, cx| {
         app.state.route_choice_required = Some("Pick a model first.".to_string());
         set_reasoning_with_notice(app, cx, "high");
     });
     assert_eq!(
+        notices(&setup.app),
+        [
+            (
+                "error",
+                "Select a route first".to_string(),
+                "Pick a model first.".to_string()
+            ),
+            // The saved level, which this list of models does not have.
+            (
+                "system",
+                "Reasoning adjusted".to_string(),
+                "opus does not offer High reasoning, so Medium is used.".to_string()
+            ),
+        ]
+    );
+    setup.app.state.route_choice_required = None;
+    run_app(&mut setup.app, |app, cx| {
+        set_reasoning_with_notice(app, cx, "max");
+    });
+    assert_eq!(
         notices(&setup.app).last().cloned(),
         Some((
             "error",
-            "Select a route first".to_string(),
-            "Pick a model first.".to_string()
+            "Reasoning unavailable".to_string(),
+            "opus does not offer Max reasoning. It offers Low, Medium.".to_string()
         ))
     );
+    assert_eq!(setup.app.derived.runtime().reasoning_level, "medium");
     run_app(&mut setup.app, |app, cx| {
-        app.state.route_choice_required = None;
-        set_reasoning_with_notice(app, cx, "high");
+        set_reasoning_with_notice(app, cx, "low");
     });
-    let last = notices(&setup.app).pop().expect("a notice");
-    assert_eq!(last.1, "Reasoning unavailable");
+    assert_eq!(setup.app.derived.runtime().reasoning_level, "low");
     assert_eq!(
-        last.2,
-        "opus does not advertise High reasoning in the detected Codex runtime."
+        notices(&setup.app).pop().expect("a notice").2,
+        "Reasoning level is now Low."
     );
+    // Nothing is known about this one: only a name that no model uses is refused.
+    select(&mut setup, "sonnet", "", ProviderId::Anthropic);
+    for (level, title) in [
+        ("hihg", "Reasoning unavailable"),
+        ("high", "Reasoning updated"),
+    ] {
+        run_app(&mut setup.app, move |app, cx| {
+            set_reasoning_with_notice(app, cx, level);
+        });
+        assert_eq!(notices(&setup.app).pop().expect("a notice").1, title);
+    }
 }

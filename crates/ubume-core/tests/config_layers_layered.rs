@@ -15,7 +15,7 @@ use ubume_core::config::trust_store::set_project_trust;
 use ubume_core::host::home_dir;
 use ubume_core::{Env, Host, Platform};
 use ubume_json::{Object, Tri, Value};
-use ubume_testkit::{Report, load_golden};
+use ubume_testkit::{Report, load_golden, reference_reasoning};
 
 /// A partial configuration from the JSON object the reference was given.
 fn partial_from_json(value: &Value) -> PartialRuntimeConfig {
@@ -197,8 +197,20 @@ fn outcome(
     user_data: &Object,
     fix: &dyn Fn(String) -> String,
 ) -> Outcome {
-    let applied =
-        apply_layered_runtime_override(result, &partial_from_json(&case.patch), &case.label, host);
+    // The only difference: the reference has a built-in level where Ubume has none.
+    let as_reference = |mut result: LayeredConfigResult| {
+        let level = &mut result.runtime.reasoning_level;
+        *level = reference_reasoning(level);
+        result
+    };
+    let result = &as_reference(result.clone());
+    let patch = partial_from_json(&case.patch);
+    let applied = as_reference(apply_layered_runtime_override(
+        result,
+        &patch,
+        &case.label,
+        host,
+    ));
     let json = |value: &dyn erased::Json| fix(value.json());
     Outcome {
         runtime: json(&result.runtime),

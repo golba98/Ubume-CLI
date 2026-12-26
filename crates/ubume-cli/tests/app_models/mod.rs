@@ -7,6 +7,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use ubume_cli::app::App;
 use ubume_core::cancel::CancelToken;
+use ubume_core::models::codex_model_capabilities::ReasoningEffortCapability;
 use ubume_core::provider_launcher::types::ProviderId;
 use ubume_core::provider_runtime::registry::ProviderRegistry;
 use ubume_core::provider_runtime::types::{
@@ -44,6 +45,20 @@ pub fn model(id: &str) -> ProviderModel {
         effort_source: None,
         effort_verified: None,
         raw: Tri::Absent,
+    }
+}
+
+/// A model that offers these levels, the way a provider reports them.
+pub fn with_levels(id: &str, levels: &[&str], default: Option<&str>) -> ProviderModel {
+    let level = |id: &&str| ReasoningEffortCapability {
+        id: (*id).to_string(),
+        label: (*id).to_string(),
+        description: None,
+    };
+    ProviderModel {
+        supported_reasoning_levels: Some(levels.iter().map(level).collect()),
+        default_reasoning_level: default.map(str::to_string),
+        ..model(id)
     }
 }
 

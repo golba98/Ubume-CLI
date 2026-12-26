@@ -11,7 +11,7 @@
 //! Enter saves (nothing happens when the value is not allowed), Esc cancels.
 
 use ubume_core::models::reasoning_control::{
-    BudgetStep, is_supported_reasoning, reconcile_reasoning, step_reasoning_budget,
+    BudgetStep, default_reasoning, is_supported_reasoning, step_reasoning_budget,
 };
 use ubume_core::provider_runtime::types::ReasoningControl;
 use ubume_layout::{BorderStyle, BoxNode, Element, FlexDirection, TextNode};
@@ -80,11 +80,15 @@ pub struct ReasoningBudgetPickerState {
 }
 
 impl ReasoningBudgetPickerState {
-    /// The state when the editor mounts: `value` brought inside the control (its default when
-    /// the control does not allow it), and nothing typed.
+    /// The state when the editor mounts: `value`, or the model's own default where nothing was
+    /// chosen or the control does not allow it, and nothing typed.
     pub fn new(control: &ReasoningControl, value: &str) -> ReasoningBudgetPickerState {
+        let draft = Some(value.to_string())
+            .filter(|value| is_supported_reasoning(Some(control), value))
+            .or_else(|| default_reasoning(control))
+            .unwrap_or_default();
         ReasoningBudgetPickerState {
-            draft: reconcile_reasoning(Some(control), value),
+            draft,
             entry: String::new(),
         }
     }

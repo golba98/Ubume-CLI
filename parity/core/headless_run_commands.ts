@@ -243,6 +243,13 @@ const add = (name: string, steps: Step[], env?: Record<string, string | null>) =
   scenarios.push({ name, steps, env });
 };
 const run = (...argv: string[]): Step => ({ run: argv });
+/**
+ * The reasoning level of Codex's own configuration. Every scenario that shows a level sets it:
+ * without one the reference falls back to `high`, and Ubume leaves the level to Codex.
+ */
+const codexConfig = (more = ""): Step => ({
+  write: { "{HOME}/codex/config.toml": `model_reasoning_effort = "high"\n${more}` },
+});
 const withEnv = (env: Record<string, string | null>, ...argv: string[]): Step => ({ run: argv, env });
 
 /** Places `--json` first, last or in the middle, as the generator decides. */
@@ -368,11 +375,12 @@ add("stdin", [
 ]);
 
 // inspection commands in a bare workspace
+const inEveryForm = (command: string): Step[] => [
+  run(command),
+  ...jsonPlaced([command]).map((argv) => run(...argv)),
+];
 add("inspect_bare", [
-  ...["status", "config", "providers", "doctor", "models"].flatMap((command) => [
-    run(command),
-    ...jsonPlaced([command]).map((argv) => run(...argv)),
-  ]),
+  ...["providers", "doctor", "models"].flatMap(inEveryForm),
   run("sessions", "list"),
   run("sessions", "list", "--json"),
   run("--json", "sessions", "list"),
@@ -383,17 +391,23 @@ add("inspect_bare", [
   run("models", "--provider", "mistral"),
   run("models", "--provider", "openai", "--refresh"),
   run("models", "--provider", "anthropic", "--refresh", "--json"),
-  run("status", "--cwd", "{WS}"),
-  run("status", "--cwd={WS}", "--json"),
-  { run: ["status", "--json"], interrupt: "immediately" },
-  { run: ["status"], interrupt: "immediately" },
   { run: ["config", "--bogus"], interrupt: "immediately" },
   { run: ["help"], interrupt: "immediately" },
 ]);
 
+// the inspection commands that show the route or the configuration
+add("inspect_route", [
+  codexConfig(),
+  ...["status", "config"].flatMap(inEveryForm),
+  run("status", "--cwd", "{WS}"),
+  run("status", "--cwd={WS}", "--json"),
+  { run: ["status", "--json"], interrupt: "immediately" },
+  { run: ["status"], interrupt: "immediately" },
+]);
+
 // inspection with configuration: layers, profiles, ignored entries, providers.json
 add("inspect_configured", [
-  { write: { "{HOME}/.codex/config.toml": 'model = "gpt-5.5"\nmodel_reasoning_effort = "high"\nunknown_key = 1\n\n[profiles.fast]\nmodel = "gpt-5.5-mini"\n' } },
+  codexConfig('model = "gpt-5.5"\nunknown_key = 1\n\n[profiles.fast]\nmodel = "gpt-5.5-mini"\n'),
   { write: { "{WS}/.codex/config.toml": 'sandbox_mode = "workspace-write"\n' } },
   run("config"),
   run("config", "--json"),
@@ -402,7 +416,7 @@ add("inspect_configured", [
   run("config", "--json"),
   run("doctor"),
   run("exec", "--profile", "fast", "--no-save", "--json", "PLAIN prompt"),
-  { providers: { activeRoute: { providerId: "anthropic", modelId: "sonnet", backendKind: "claude-code-auth" }, providers: { anthropic: { apiKey: "sk-ant-secret-config-value-0001", enabled: true } } } },
+  { providers: { activeRoute: { providerId: "anthropic", modelId: "sonnet", backendKind: "claude-code-auth", reasoning: "high" }, providers: { anthropic: { apiKey: "sk-ant-secret-config-value-0001", enabled: true } } } },
   run("status", "--json"),
   run("config", "--json"),
   run("providers", "--json"),
@@ -440,6 +454,7 @@ const CODEX = { CODEX_EXECUTABLE: FIXTURE };
 const VARIANT_ENV = { CODEX_EXECUTABLE: VARIANT_EXE };
 
 add("exec_success", [
+  codexConfig(),
   { write: { "{WS}/demo.ts": "export const result = 0;\n" } },
   run("exec", "hello world"),
   run("sessions", "list"),
@@ -479,6 +494,7 @@ add("exec_success", [
 ], CODEX);
 
 add("exec_files", [
+  codexConfig(),
   { write: { "{WS}/demo.ts": "export const result = 0;\n", "{WS}/notes.txt": "some notes\n", "{WS}/empty.txt": "" } },
   run("exec", "CHANGE_FILE", "--json", "--file", "demo.ts"),
   run("sessions", "diff", "{CHAT1}"),
@@ -498,6 +514,7 @@ add("exec_files", [
 ], CODEX);
 
 add("exec_variants", [
+  codexConfig(),
   run("exec", "plain"),
   run("exec", "TOOLS please", "--json"),
   run("exec", "TOOLS please"),
@@ -525,6 +542,7 @@ add("exec_variants", [
 ], VARIANT_ENV);
 
 add("exec_locks", [
+  codexConfig(),
   run("exec", "first"),
   { hold: "execution" },
   run("exec", "blocked by workspace"),
@@ -543,6 +561,7 @@ add("exec_locks", [
 ], CODEX);
 
 add("exec_interrupt", [
+  codexConfig(),
   run("exec", "first answer"),
   { run: ["exec", "WAIT_FOR_INTERRUPT"], interrupt: "pid-file" },
   { run: ["exec", "WAIT_FOR_INTERRUPT", "--json"], interrupt: "pid-file" },
@@ -558,6 +577,7 @@ add("exec_interrupt", [
 ], CODEX);
 
 add("exec_providers", [
+  codexConfig(),
   { write: { "{WS}/demo.ts": "x\n" } },
   withEnv({ CODEX_EXECUTABLE: FIXTURE }, "exec", "--provider", "openai", "to openai"),
   withEnv({ CLAUDE_EXECUTABLE: FIXTURE }, "exec", "--provider", "anthropic", "to anthropic"),
@@ -586,6 +606,7 @@ add("exec_local", [
 ]);
 
 add("exec_missing", [
+  codexConfig(),
   run("exec", "no codex"),
   run("exec", "no codex", "--json"),
   run("exec", "no claude", "--provider", "anthropic"),
@@ -599,6 +620,7 @@ add("exec_missing", [
 ]);
 
 add("exec_resume_edges", [
+  codexConfig(),
   run("exec", "start"),
   { write: { "{WS}/AGENTS.md": "Rules.\n" } },
   run("exec", "--resume", "{CHAT1}", "--provider", "anthropic", "switch provider", "--json"),
@@ -736,6 +758,17 @@ interface RecordedStep {
   note?: string;
 }
 
+/**
+ * The reference writes the level of Codex's configuration into the conversations of every
+ * provider. Ubume writes one into another provider's only when it was chosen.
+ */
+function ownLevel(path: string, content: string): string {
+  if (!path.endsWith("snapshot.json")) return content;
+  const { metadata } = JSON.parse(content);
+  if (metadata.providerId === "openai" || metadata.reasoning !== undefined) return content;
+  return content.replace(/"reasoningLevel": "[^"]*"/g, '"reasoningLevel": ""');
+}
+
 const recorded: { name: string; env?: Record<string, string | null>; steps: Step[]; outcomes: RecordedStep[] }[] = [];
 
 for (const scenario of scenarios) {
@@ -804,7 +837,7 @@ for (const scenario of scenarios) {
       const after = snapshot(world);
       const changed: Record<string, string> = {};
       for (const [path, content] of after) {
-        if (before.get(path) !== content) changed[normalizer.apply(path)] = normalizer.apply(content);
+        if (before.get(path) !== content) changed[normalizer.apply(path)] = normalizer.apply(ownLevel(path, content));
       }
       const removed = [...before.keys()].filter((path) => !after.has(path)).map((path) => normalizer.apply(path));
       before = after;

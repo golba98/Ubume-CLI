@@ -223,7 +223,8 @@ pub fn build_codex_exec_args(
     {
         return Err("Invalid Codex model identifier.".to_string());
     }
-    if !is_safe_reasoning(&runtime.reasoning_level) {
+    let level = Some(&runtime.reasoning_level).filter(|level| !level.is_empty());
+    if level.is_some_and(|level| !is_safe_reasoning(level)) {
         return Err("Invalid Codex reasoning effort.".to_string());
     }
     let images = options.image_attachments.unwrap_or(&[]);
@@ -260,10 +261,10 @@ pub fn build_codex_exec_args(
         };
         config("approval_policy", json_string(policy.approval_policy.id()));
         config("sandbox_mode", json_string(policy.sandbox_mode.id()));
-        config(
-            "model_reasoning_effort",
-            json_string(&runtime.reasoning_level),
-        );
+        // Without a level Codex uses its own default, or the one in the user's configuration.
+        if let Some(level) = level {
+            config("model_reasoning_effort", json_string(level));
+        }
         config(
             "sandbox_workspace_write.writable_roots",
             json_strings(&policy.writable_roots),
@@ -308,10 +309,12 @@ pub fn build_codex_exec_args(
 
     if !capabilities.config {
         return Err([
-            format!(
-                "Installed Codex CLI cannot safely apply the selected reasoning level \"{}\".",
-                runtime.reasoning_level
-            ),
+            match level {
+                Some(level) => format!(
+                    "Installed Codex CLI cannot safely apply the selected reasoning level \"{level}\"."
+                ),
+                None => "Installed Codex CLI cannot safely apply Ubume's settings.".to_string(),
+            },
             format!(
                 "Detected launch controls: {}.",
                 capability_summary(capabilities)
@@ -321,13 +324,12 @@ pub fn build_codex_exec_args(
         .join("\n"));
     }
 
-    args.extend([
-        "--config".into(),
-        format!(
-            "model_reasoning_effort={}",
-            json_string(&runtime.reasoning_level)
-        ),
-    ]);
+    if let Some(level) = level {
+        args.extend([
+            "--config".into(),
+            format!("model_reasoning_effort={}", json_string(level)),
+        ]);
+    }
 
     let policy_args = runtime_policy_args(runtime, capabilities)?;
     args.extend(policy_args.args);

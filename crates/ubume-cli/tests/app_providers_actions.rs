@@ -12,6 +12,7 @@ use ubume_core::provider_launcher::types::{
     ProviderActiveRoute, ProviderConfig, ProviderId, ProviderRouteMode, ProviderWorkspaceConfig,
     ProviderWorkspaceOverride,
 };
+use ubume_core::provider_launcher::workspace_config::set_model_reasoning;
 use ubume_core::provider_runtime::types::{
     DiagnosticValue, Diagnostics, ProviderBackendKind, ProviderModel, ProviderModelDiscoveryResult,
     RouteReadiness,
@@ -43,7 +44,6 @@ struct ActivationJson {
     discovery: PartialDiscovery,
     rejected: bool,
     catalog_marks_unavailable: bool,
-    session_reasoning_level: String,
 }
 
 #[derive(Deserialize)]
@@ -171,7 +171,6 @@ fn the_picker_decisions_match_the_reference() {
             discovery: &result,
             rejected: input.rejected,
             catalog_marks_unavailable: input.catalog_marks_unavailable,
-            session_reasoning_level: &input.session_reasoning_level,
         });
         let want = match &row.output {
             ActivationOutput::Activate { model, reasoning } => {
@@ -329,7 +328,6 @@ fn activation(
     discovery: &ProviderModelDiscoveryResult,
     rejected: bool,
     marks_unavailable: bool,
-    session_reasoning: &str,
 ) -> ProviderActivation {
     resolve_provider_activation(&ActivationInput {
         provider,
@@ -337,7 +335,6 @@ fn activation(
         discovery,
         rejected,
         catalog_marks_unavailable: marks_unavailable,
-        session_reasoning_level: session_reasoning,
     })
 }
 
@@ -405,7 +402,7 @@ fn a_usable_saved_model_activates_with_the_providers_saved_reasoning() {
     );
     let result = discovery_of(vec![model("gemini-3.8-flash")], true, None);
     assert_eq!(
-        activation(&google(), &config, &result, false, false, "high"),
+        activation(&google(), &config, &result, false, false),
         ProviderActivation::Activate {
             model: "gemini-3.8-flash".to_string(),
             reasoning: "low".to_string()
@@ -418,11 +415,11 @@ fn a_saved_model_rejected_this_session_opens_the_picker_instead_of_retrying_it()
     let config = config_for(ProviderId::Google, saved(Some("gemini-gone"), None));
     let result = discovery_of(Vec::new(), true, None);
     assert_eq!(
-        activation(&google(), &config, &result, true, false, ""),
+        activation(&google(), &config, &result, true, false),
         ProviderActivation::PickModel
     );
     assert_eq!(
-        activation(&google(), &config, &result, false, true, ""),
+        activation(&google(), &config, &result, false, true),
         ProviderActivation::PickModel
     );
 }
@@ -432,13 +429,13 @@ fn an_authoritative_catalog_that_omits_the_saved_model_opens_the_picker() {
     let config = config_for(ProviderId::Google, saved(Some("gemini-removed"), None));
     let result = discovery_of(vec![model("gemini-3.8-flash")], true, Some(true));
     assert_eq!(
-        activation(&google(), &config, &result, false, false, ""),
+        activation(&google(), &config, &result, false, false),
         ProviderActivation::PickModel
     );
 }
 
 #[test]
-fn reasoning_falls_back_to_the_active_route_then_the_catalog_default_for_google() {
+fn without_a_pick_google_takes_the_catalogs_level_and_the_others_their_default() {
     let mut flash = model("gemini-3.8-flash");
     flash.default_reasoning_level = Some("medium".to_string());
     let result = discovery_of(vec![flash], true, None);
@@ -451,7 +448,7 @@ fn reasoning_falls_back_to_the_active_route_then_the_catalog_default_for_google(
         local_backend: None,
     });
     assert_eq!(
-        activation(&google(), &active_google, &result, false, false, "xhigh"),
+        activation(&google(), &active_google, &result, false, false),
         ProviderActivation::Activate {
             model: "gemini-3.8-flash".to_string(),
             reasoning: "high".to_string()
@@ -462,7 +459,7 @@ fn reasoning_falls_back_to_the_active_route_then_the_catalog_default_for_google(
         ..active_google
     };
     assert_eq!(
-        activation(&google(), &not_active, &result, false, false, "xhigh"),
+        activation(&google(), &not_active, &result, false, false),
         ProviderActivation::Activate {
             model: "gemini-3.8-flash".to_string(),
             reasoning: "medium".to_string()
@@ -481,13 +478,64 @@ fn reasoning_falls_back_to_the_active_route_then_the_catalog_default_for_google(
             &discovery_of(Vec::new(), true, None),
             false,
             false,
-            "xhigh"
         ),
         ProviderActivation::Activate {
             model: "claude-x".to_string(),
-            reasoning: "xhigh".to_string()
+            reasoning: String::new()
         }
     );
+}
+
+#[test]
+fn the_level_picked_for_another_model_is_not_taken_over() {
+    let claude = provider(
+        ProviderId::Anthropic,
+        "claude-x",
+        ProviderRouteMode::InUbume,
+        false,
+    );
+    let mut config = config_for(
+        ProviderId::Anthropic,
+        saved(Some("claude-new"), Some("max")),
+    );
+    let level = |config: &ProviderWorkspaceConfig, model: &str| {
+        let of_model = ProviderWorkspaceConfig {
+            providers: config.providers.clone().map(|mut providers| {
+                let entry = providers.get_mut(&ProviderId::Anthropic).expect("Claude");
+                entry.current_model = Some(model.to_string());
+                providers
+            }),
+            ..config.clone()
+        };
+        let result = discovery_of(Vec::new(), true, None);
+        match activation(&claude, &of_model, &result, false, false) {
+            ProviderActivation::Activate { reasoning, .. } => reasoning,
+            ProviderActivation::PickModel => panic!("a usable model"),
+        }
+    };
+    assert_eq!(level(&config, "claude-new"), "max");
+    config = set_model_reasoning(&config, ProviderId::Anthropic, "claude-old", None, "low");
+    config = set_model_reasoning(&config, ProviderId::Anthropic, "claude-new", None, "max");
+    assert_eq!(level(&config, "claude-old"), "low");
+    assert_eq!(level(&config, "claude-new"), "max");
+    config = set_model_reasoning(&config, ProviderId::Anthropic, "claude-new", None, "");
+    assert_eq!(level(&config, "claude-new"), "");
+    // Nothing was picked for this one, whatever the provider used last.
+    let mut switched = config.clone();
+    switched.active_route = Some(ProviderActiveRoute {
+        provider_id: ProviderId::Anthropic,
+        model_id: "claude-new".to_string(),
+        backend_kind: Some(ProviderBackendKind::ClaudeCodeAuth),
+        reasoning: Some("max".to_string()),
+        local_backend: None,
+    });
+    let entry = switched
+        .providers
+        .as_mut()
+        .and_then(|providers| providers.get_mut(&ProviderId::Anthropic))
+        .expect("Claude");
+    entry.current_reasoning = None;
+    assert_eq!(level(&switched, "claude-other"), "");
 }
 
 fn diagnostics(entries: &[(&str, DiagnosticValue)]) -> Diagnostics {

@@ -43,7 +43,8 @@ fn the_saved_choices_are_the_first_state_and_starting_writes_nothing() {
     );
     let chosen = state.session_runtime_override.get();
     assert_eq!(chosen.model.as_deref(), Some("opus"));
-    assert_eq!(chosen.reasoning_level.as_deref(), Some("high"));
+    let level = app.derived.active_route.reasoning.as_deref();
+    assert_eq!(level, Some("high"));
     let route = state.provider_workspace_config.get().active_route.as_ref();
     assert_eq!(
         route.map(|route| route.provider_id),
@@ -61,7 +62,8 @@ fn a_model_given_on_the_command_line_wins_over_the_saved_route() {
     let app = app(&host, &["--model", "sonnet"]);
     let chosen = app.state.session_runtime_override.get();
     assert_eq!(chosen.model.as_deref(), Some("sonnet"));
-    assert_eq!(chosen.reasoning_level.as_deref(), Some("high"));
+    // The saved level was picked for the saved model.
+    assert_eq!(app.derived.active_route.reasoning, None);
 }
 
 #[test]

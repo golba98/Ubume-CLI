@@ -7,7 +7,9 @@
 
 use ubume_text::js;
 
-use crate::models::codex_model_capabilities::ReasoningEffortCapability;
+use crate::config::settings::format_reasoning_label;
+use crate::models::codex_model_capabilities::{CodexModelCapability, ReasoningEffortCapability};
+use crate::provider_launcher::types::ProviderId;
 use crate::provider_runtime::types::{ProviderModel, ReasoningControl, ReasoningTransport};
 
 /// The budget written in `value` when it is exactly `budget:` followed by ASCII digits, read
@@ -162,17 +164,168 @@ pub fn reconcile_reasoning(control: Option<&ReasoningControl>, value: &str) -> S
     }
 }
 
-/// The value to use for the one that was picked, from what a provider says about its model:
-/// its control, or else its list of levels. Default when it says neither.
-pub fn reasoning_for_model(model: Option<&ProviderModel>, picked: &str) -> String {
-    let Some(model) = model else {
-        return String::new();
+/// The value a control's model uses when none is sent.
+pub fn default_reasoning(control: &ReasoningControl) -> Option<String> {
+    let value = match control {
+        ReasoningControl::Levels { r#default, .. } => r#default.clone(),
+        ReasoningControl::Budget {
+            r#default: -1,
+            auto: true,
+            ..
+        } => "auto".to_string(),
+        ReasoningControl::Budget { r#default, .. } => format!("budget:{default}"),
+        _ => return None,
     };
-    match (&model.reasoning_control, &model.supported_reasoning_levels) {
-        (Some(control), _) => reconcile_reasoning(Some(control), picked),
-        (None, Some(levels)) => nearest_level(levels, picked),
-        (None, None) => String::new(),
+    Some(value).filter(|value| !value.is_empty())
+}
+
+/// What is known about the reasoning of one model.
+#[derive(Debug, Clone, Copy)]
+pub struct KnownReasoning<'a> {
+    /// `None` also where the provider says it does not know.
+    control: Option<&'a ReasoningControl>,
+    /// The levels to choose from: the control's, else those listed without a control.
+    levels: &'a [ReasoningEffortCapability],
+    /// The default level named without a control.
+    listed_default: Option<&'a str>,
+}
+
+impl<'a> KnownReasoning<'a> {
+    fn new(
+        control: Option<&'a ReasoningControl>,
+        listed: Option<&'a [ReasoningEffortCapability]>,
+        listed_default: Option<&'a str>,
+    ) -> KnownReasoning<'a> {
+        let control = control.filter(|control| !matches!(control, ReasoningControl::Unknown));
+        let levels = match control {
+            Some(ReasoningControl::Levels { levels, .. }) => levels,
+            Some(_) => &[][..],
+            None => listed.unwrap_or_default(),
+        };
+        KnownReasoning {
+            control,
+            levels,
+            listed_default: listed_default.filter(|level| !level.is_empty()),
+        }
     }
+
+    /// The value the model uses when none is sent, where the provider says so.
+    pub fn default_value(&self) -> Option<String> {
+        match self.control {
+            Some(control) => default_reasoning(control),
+            None => self.listed_default.map(str::to_string),
+        }
+    }
+
+    /// Whether nothing is known.
+    fn is_empty(&self) -> bool {
+        self.control.is_none() && self.levels.is_empty()
+    }
+
+    /// The value a prompt goes with for the one that was picked: the same, else the nearest
+    /// thing the model offers.
+    ///
+    /// About a model the provider has not described, the tools of Codex, Claude and Google judge
+    /// a level themselves, so they get the pick as it is. The others get none: a level that a
+    /// server does not know can fail the whole request.
+    pub fn settle(&self, provider: ProviderId, picked: &str) -> String {
+        match self.control {
+            Some(control) => reconcile_reasoning(Some(control), picked),
+            None if !self.levels.is_empty() => nearest_level(self.levels, picked),
+            None if provider_judges_levels(provider) => picked.to_string(),
+            None => String::new(),
+        }
+    }
+
+    /// Why `level` cannot be picked for `model`, or `None` when it can. Default always can,
+    /// unless the level is part of the model's name. About a model the provider has not
+    /// described, a tool that judges levels itself is asked with any common one.
+    pub fn refusal(&self, provider: ProviderId, model: &str, level: &str) -> Option<String> {
+        let in_the_name = matches!(
+            self.control,
+            Some(ReasoningControl::Levels {
+                transport: ReasoningTransport::Variant,
+                ..
+            })
+        );
+        if (level.is_empty() && !in_the_name)
+            || is_supported_reasoning(self.control, level)
+            || self.levels.iter().any(|offered| offered.id == level)
+        {
+            return None;
+        }
+        match self.control {
+            Some(ReasoningControl::Fixed { .. } | ReasoningControl::Unsupported) => {
+                Some(format!("The reasoning of {model} cannot be changed."))
+            }
+            Some(ReasoningControl::Budget { min, max, .. }) => Some(format!(
+                "{model} takes a budget from {} to {} tokens.",
+                js::to_locale_string_en_us(*min as f64),
+                js::to_locale_string_en_us(*max as f64)
+            )),
+            _ if self.levels.is_empty() => {
+                let asked = provider_judges_levels(provider) && is_common_reasoning_level(level);
+                (!asked).then(|| format!("{model} does not say which reasoning levels it offers."))
+            }
+            _ => {
+                let offered: Vec<String> = self
+                    .levels
+                    .iter()
+                    .map(|level| format_reasoning_label(&level.id))
+                    .collect();
+                Some(format!(
+                    "{model} does not offer {} reasoning. It offers {}.",
+                    format_reasoning_label(level),
+                    offered.join(", ")
+                ))
+            }
+        }
+    }
+
+    /// What to say when `model` gets other reasoning than was picked for it. `None` when it gets
+    /// what was picked, and while nothing is known about the model.
+    pub fn moved_notice(&self, model: &str, picked: &str, used: &str) -> Option<String> {
+        if picked.is_empty() || picked == used || self.is_empty() {
+            return None;
+        }
+        let used = if used.is_empty() {
+            "its default".to_string()
+        } else {
+            format_reasoning_label(used)
+        };
+        Some(format!(
+            "{model} does not offer {} reasoning, so {used} is used.",
+            format_reasoning_label(picked)
+        ))
+    }
+}
+
+impl<'a> From<Option<&'a ProviderModel>> for KnownReasoning<'a> {
+    fn from(model: Option<&'a ProviderModel>) -> KnownReasoning<'a> {
+        KnownReasoning::new(
+            model.and_then(|model| model.reasoning_control.as_ref()),
+            model.and_then(|model| model.supported_reasoning_levels.as_deref()),
+            model.and_then(|model| model.default_reasoning_level.as_deref()),
+        )
+    }
+}
+
+impl<'a> From<Option<&'a CodexModelCapability>> for KnownReasoning<'a> {
+    fn from(model: Option<&'a CodexModelCapability>) -> KnownReasoning<'a> {
+        KnownReasoning::new(
+            model.and_then(|model| model.reasoning_control.as_ref()),
+            model.and_then(|model| model.supported_reasoning_levels.as_deref()),
+            model.and_then(|model| model.default_reasoning_level.as_deref()),
+        )
+    }
+}
+
+/// Whether the provider's own tool deals with a level its model may not offer.
+fn provider_judges_levels(provider: ProviderId) -> bool {
+    matches!(
+        provider,
+        ProviderId::Openai | ProviderId::Anthropic | ProviderId::Google
+    )
 }
 
 /// Which way a budget moves.
@@ -211,16 +364,17 @@ mod tests {
     use crate::models::codex_model_capabilities::ReasoningEffortCapability;
     use crate::provider_runtime::types::ReasoningTransport;
 
+    fn level(id: &str) -> ReasoningEffortCapability {
+        ReasoningEffortCapability {
+            id: id.to_string(),
+            label: id.to_string(),
+            description: None,
+        }
+    }
+
     fn levels(ids: &[&str]) -> ReasoningControl {
         ReasoningControl::Levels {
-            levels: ids
-                .iter()
-                .map(|id| ReasoningEffortCapability {
-                    id: (*id).to_string(),
-                    label: (*id).to_string(),
-                    description: None,
-                })
-                .collect(),
+            levels: ids.iter().map(|id| level(id)).collect(),
             r#default: ids[0].to_string(),
             transport: ReasoningTransport::Parameter,
         }
@@ -351,14 +505,7 @@ mod tests {
             (&[], &[("high", ""), ("", ""), ("none", "")]),
         ];
         for (ids, expected) in cases {
-            let offered: Vec<ReasoningEffortCapability> = ids
-                .iter()
-                .map(|id| ReasoningEffortCapability {
-                    id: (*id).to_string(),
-                    label: (*id).to_string(),
-                    description: None,
-                })
-                .collect();
+            let offered: Vec<ReasoningEffortCapability> = ids.iter().map(|id| level(id)).collect();
             let control = ReasoningControl::Levels {
                 levels: offered.clone(),
                 r#default: "medium".to_string(),
@@ -401,11 +548,7 @@ mod tests {
                 .iter()
                 .enumerate()
                 .filter(|(bit, _)| mask & (1 << bit) != 0)
-                .map(|(_, id)| ReasoningEffortCapability {
-                    id: (*id).to_string(),
-                    label: (*id).to_string(),
-                    description: None,
-                })
+                .map(|(_, id)| level(id))
                 .collect();
             for picked in ids {
                 let nearest = nearest_level(&offered, picked);
@@ -419,6 +562,160 @@ mod tests {
                     "{offered:?} {picked}: switched off"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_pick_for_a_model_nobody_described_goes_only_to_tools_that_judge_it() {
+        let unknown = ReasoningControl::Unknown;
+        let only_low = [level("low")];
+        for (provider, sent) in [
+            (ProviderId::Openai, "high"),
+            (ProviderId::Anthropic, "high"),
+            (ProviderId::Google, "high"),
+            (ProviderId::Mistral, ""),
+            (ProviderId::Local, ""),
+        ] {
+            let settle = |control, listed, picked: &str| {
+                KnownReasoning::new(control, listed, None).settle(provider, picked)
+            };
+            for control in [None, Some(&unknown)] {
+                for listed in [None, Some(&[][..])] {
+                    assert_eq!(settle(control, listed, "high"), sent);
+                    assert_eq!(settle(control, listed, ""), "");
+                }
+                // What is known counts for everyone.
+                assert_eq!(settle(control, Some(&only_low[..]), "high"), "low");
+            }
+            let unsupported = Some(&ReasoningControl::Unsupported);
+            assert_eq!(settle(unsupported, Some(&only_low[..]), "high"), "");
+        }
+    }
+
+    fn known(control: &ReasoningControl) -> KnownReasoning<'_> {
+        KnownReasoning::new(Some(control), None, None)
+    }
+
+    #[test]
+    fn a_model_has_the_default_its_provider_names() {
+        let budget = |default, auto| ReasoningControl::Budget {
+            min: 0,
+            max: 9,
+            default,
+            auto,
+            can_disable: false,
+        };
+        for (control, listed, value) in [
+            (Some(levels(&["low", "high"])), Some("high"), Some("low")),
+            (Some(budget(4096, true)), None, Some("budget:4096")),
+            (Some(budget(-1, true)), None, Some("auto")),
+            (Some(ReasoningControl::Unsupported), Some("high"), None),
+            (Some(ReasoningControl::Unknown), Some("high"), Some("high")),
+            (None, Some("high"), Some("high")),
+            (None, Some(""), None),
+            (None, None, None),
+        ] {
+            let known = KnownReasoning::new(control.as_ref(), None, listed);
+            assert_eq!(known.default_value().as_deref(), value, "{control:?}");
+        }
+    }
+
+    #[test]
+    fn a_level_is_refused_only_with_a_reason_the_user_can_act_on() {
+        let listed = levels(&["low", "high"]);
+        let as_codex_lists_them = [level("low"), level("high")];
+        let fixed = ReasoningControl::Fixed {
+            label: "Thinking".to_string(),
+        };
+        let budget = ReasoningControl::Budget {
+            min: 1024,
+            max: 32768,
+            r#default: 4096,
+            auto: false,
+            can_disable: false,
+        };
+        // A level that is part of the model's name cannot be left out.
+        let in_the_name = ReasoningControl::Levels {
+            levels: vec![level("low")],
+            r#default: "low".to_string(),
+            transport: ReasoningTransport::Variant,
+        };
+        use ProviderId::{Anthropic, Google, Local, Mistral, Openai};
+        let nothing = KnownReasoning::new(None, None, None);
+        let unknown = known(&ReasoningControl::Unknown);
+        let unsupported = known(&ReasoningControl::Unsupported);
+        let codex = KnownReasoning::new(None, Some(&as_codex_lists_them), None);
+        let (listed, fixed) = (known(&listed), known(&fixed));
+        let (budget, in_the_name) = (known(&budget), known(&in_the_name));
+        let no_choice = Some("The reasoning of m cannot be changed.");
+        let says_nothing = Some("m does not say which reasoning levels it offers.");
+        let two_levels = Some("m does not offer XHigh reasoning. It offers Low, High.");
+        for (provider, known, level, refusal) in [
+            (Mistral, listed, "high", None),
+            (Mistral, listed, "", None),
+            (Mistral, listed, "xhigh", two_levels),
+            (Openai, codex, "low", None),
+            (Openai, codex, "xhigh", two_levels),
+            (Local, fixed, "high", no_choice),
+            (Local, fixed, "", None),
+            (Local, unsupported, "high", no_choice),
+            (Local, budget, "budget:2048", None),
+            (
+                Local,
+                budget,
+                "high",
+                Some("m takes a budget from 1,024 to 32,768 tokens."),
+            ),
+            (
+                Google,
+                in_the_name,
+                "",
+                Some("m does not offer Default reasoning. It offers Low."),
+            ),
+            // Nothing is known: Codex and Claude Code can be asked, a server cannot.
+            (Openai, nothing, "xhigh", None),
+            (Anthropic, unknown, "xhigh", None),
+            (Openai, nothing, "hihg", says_nothing),
+            (Local, nothing, "high", says_nothing),
+            (Local, unknown, "high", says_nothing),
+            (Local, unknown, "", None),
+        ] {
+            assert_eq!(
+                known.refusal(provider, "m", level).as_deref(),
+                refusal,
+                "{provider:?} {level:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_known_model_that_gets_something_else_is_worth_a_notice() {
+        let listed = levels(&["low", "high"]);
+        let listed = known(&listed);
+        let unsupported = known(&ReasoningControl::Unsupported);
+        let unknown = known(&ReasoningControl::Unknown);
+        for (known, picked, used, notice) in [
+            (listed, "high", "high", None),
+            (listed, "", "", None),
+            (
+                listed,
+                "max",
+                "high",
+                Some("m does not offer Max reasoning, so High is used."),
+            ),
+            (
+                unsupported,
+                "low",
+                "",
+                Some("m does not offer Low reasoning, so its default is used."),
+            ),
+            (unknown, "low", "", None),
+        ] {
+            assert_eq!(
+                known.moved_notice("m", picked, used).as_deref(),
+                notice,
+                "{picked:?} {used:?}"
+            );
         }
     }
 

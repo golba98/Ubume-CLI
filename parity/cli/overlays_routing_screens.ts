@@ -66,7 +66,6 @@ const CLAUDE = {
     providerId: "anthropic",
     modelId: "opus",
     backendKind: "claude-code-auth",
-    reasoning: "high",
   },
   providers: NO_SERVERS,
 };
@@ -226,7 +225,9 @@ const SCENARIOS: Scenario[] = [
 void LEFT;
 void ESC;
 
-const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
+/** `SLOWER=3` waits three times as long, for a recording on a busy machine. */
+const sleep = (ms: number) =>
+  new Promise((done) => setTimeout(done, ms * Number(process.env.SLOWER ?? 1)));
 
 function writeFile(path: string, text: string) {
   mkdirSync(dirname(path), { recursive: true });

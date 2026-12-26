@@ -16,9 +16,9 @@ use ubume_core::provider_launcher::types::{
 use ubume_core::provider_launcher::workspace_config::{
     get_legacy_provider_workspace_config_file, get_provider_workspace_config_file,
     load_provider_workspace_config, parse_provider_workspace_config,
-    save_provider_workspace_config, serialize_provider_workspace_config,
-    set_local_backend_preference, set_provider_active_route, set_provider_default_model,
-    set_provider_default_reasoning, set_provider_workspace_default,
+    save_provider_workspace_config, saved_model_reasoning, serialize_provider_workspace_config,
+    set_local_backend_preference, set_model_reasoning, set_provider_active_route,
+    set_provider_default_model, set_provider_default_reasoning, set_provider_workspace_default,
 };
 use ubume_core::provider_runtime::registry::ProviderRegistry;
 use ubume_core::workspace::app_data::workspace_storage_key;
@@ -653,6 +653,121 @@ fn reasoning_updates_preserve_model_capabilities_and_other_preferences() {
         kept.and_then(|m| m.reasoning_preference.as_deref()),
         Some("medium")
     );
+}
+
+/// Every place in which a pick can have been saved, each for a model of its own.
+fn picks() -> ProviderWorkspaceConfig {
+    parse(json!({
+        "activeRoute": { "providerId": "openai", "modelId": "routed", "reasoning": "low" },
+        "providers": { "openai": {
+            "currentModel": "current",
+            "currentReasoning": "medium",
+            "models": {
+                "picked": { "reasoningPreference": "high" },
+                "on-default": { "reasoningPreference": "" },
+                "described": { "contextLength": 1000 }
+            }
+        } }
+    }))
+}
+
+/// What is saved for each model of [`picks`].
+fn saved_picks(config: &ProviderWorkspaceConfig) -> [Option<String>; 6] {
+    [
+        "picked",
+        "on-default",
+        "described",
+        "current",
+        "routed",
+        "other",
+    ]
+    .map(|model| saved_model_reasoning(config, ProviderId::Openai, model, None))
+}
+
+fn some(level: &str) -> Option<String> {
+    Some(level.to_string())
+}
+
+#[test]
+fn a_models_reasoning_is_what_was_last_picked_for_that_model() {
+    let config = picks();
+    let expected = [
+        some("high"),
+        some(""),
+        None,
+        some("medium"),
+        some("low"),
+        None,
+    ];
+    assert_eq!(saved_picks(&config), expected);
+    assert_eq!(saved_picks(&round_trip(&config)), expected);
+    let claude = saved_model_reasoning(&config, ProviderId::Anthropic, "picked", None);
+    assert_eq!(claude, None);
+}
+
+#[test]
+fn a_pick_changes_only_what_is_about_its_model() {
+    let before = picks();
+    let pick = |model, level| set_model_reasoning(&before, ProviderId::Openai, model, None, level);
+
+    let other = pick("other", "xhigh");
+    let mut expected = saved_picks(&before);
+    expected[5] = some("xhigh");
+    assert_eq!(saved_picks(&other), expected);
+    let openai = provider(&other, ProviderId::Openai).expect("openai");
+    assert_eq!(openai.current_model.as_deref(), Some("current"));
+    assert_eq!(openai.current_reasoning.as_deref(), Some("medium"));
+    assert_eq!(other.active_route, before.active_route);
+
+    // An older version reads these two fields.
+    let current = pick("current", "");
+    let openai = provider(&current, ProviderId::Openai).expect("openai");
+    assert_eq!(openai.current_reasoning.as_deref(), Some(""));
+    let routed = pick("routed", "high").active_route.expect("a route");
+    assert_eq!(routed.reasoning.as_deref(), Some("high"));
+
+    let described = pick("described", "low");
+    let models = provider(&described, ProviderId::Openai).and_then(|openai| openai.models.as_ref());
+    assert_eq!(
+        as_json(&models.and_then(|models| models.get("described"))),
+        json!({ "reasoningPreference": "low", "contextLength": 1000 })
+    );
+
+    let nothing = ProviderWorkspaceConfig::default();
+    let first = set_model_reasoning(&nothing, ProviderId::Anthropic, "opus", None, "max");
+    let saved = saved_model_reasoning(&first, ProviderId::Anthropic, "opus", None);
+    assert_eq!(saved, some("max"));
+}
+
+#[test]
+fn a_local_model_has_its_own_reasoning_on_every_server() {
+    use LocalBackendId::{LmStudio, Unsloth};
+    let saved = |config: &ProviderWorkspaceConfig| {
+        [Some(LmStudio), Some(Unsloth), None]
+            .map(|server| saved_model_reasoning(config, ProviderId::Local, "m", server))
+    };
+    // The route's server is the preferred one, which counts where none is named.
+    let config = parse(json!({
+        "activeRoute": {
+            "providerId": "local", "modelId": "m", "localBackend": "unsloth", "reasoning": "high"
+        },
+        "providers": { "local": { "currentModel": "m", "currentReasoning": "low" } }
+    }));
+    assert_eq!(saved(&config), [some("low"), some("high"), some("high")]);
+    let pick = |server, level| set_model_reasoning(&config, ProviderId::Local, "m", server, level);
+
+    let in_use = pick(Some(Unsloth), "none");
+    assert_eq!(saved(&in_use), [some("low"), some("none"), some("none")]);
+    assert_eq!(saved(&round_trip(&in_use)), saved(&in_use));
+    assert_eq!(saved(&pick(None, "none")), saved(&in_use));
+    let route = in_use.active_route.expect("a route");
+    assert_eq!(route.reasoning.as_deref(), Some("none"));
+
+    let other = pick(Some(LmStudio), "medium");
+    let expected = [some("medium"), some("high"), some("high")];
+    assert_eq!(saved(&other), expected);
+    assert_eq!(saved(&round_trip(&other)), expected);
+    assert_eq!(other.active_route, config.active_route);
 }
 
 #[test]

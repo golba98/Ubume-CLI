@@ -1,0 +1,261 @@
+//! Which reasoning level a run gets: the one picked now, else the one last picked for that
+//! model, else none at all, so that the provider's own default applies.
+
+mod app_models;
+mod app_support;
+
+use app_models::{FakeRuntime, contents, ready, with_levels};
+use app_support::{app, host, run_app, saved_config, write};
+use ubume_cli::app::App;
+use ubume_cli::app::models::use_model_catalog::refresh_model_capabilities;
+use ubume_cli::app::models::use_model_selection::{
+    set_model_with_notice, set_reasoning_with_notice,
+};
+use ubume_cli::app::providers::use_provider_route::handle_provider_action;
+use ubume_cli::app::run::prompt_run_prep::{PromptRunLifecycle, prepare_prompt_run};
+use ubume_cli::runtime::event_loop::Application;
+use ubume_core::Host;
+use ubume_core::provider_launcher::types::{ProviderId, ProviderPickerAction};
+use ubume_core::provider_launcher::workspace_config::get_provider_workspace_config_file;
+use ubume_core::provider_runtime::types::{ProviderBackendKind, ProviderModel};
+use ubume_core::workspace::workspace_root::resolve_workspace_root;
+use ubume_testkit::IsolatedEnv;
+
+/// A home whose saved provider settings are `providers`.
+fn home(providers: &str) -> (IsolatedEnv, Host) {
+    let sandbox = IsolatedEnv::new();
+    let host = host(&sandbox);
+    let workspace = resolve_workspace_root(&host);
+    write(
+        &get_provider_workspace_config_file(&host, &workspace, false),
+        providers,
+    );
+    (sandbox, host)
+}
+
+const CODEX: ProviderBackendKind = ProviderBackendKind::CodexCliAuth;
+const CLAUDE: ProviderBackendKind = ProviderBackendKind::ClaudeCodeAuth;
+
+/// The app started with `args`, with Codex and Claude Code reporting these models.
+fn started(
+    host: &Host,
+    args: &[&str],
+    codex: Vec<ProviderModel>,
+    claude: Vec<ProviderModel>,
+) -> App {
+    let mut app = app(host, args);
+    for (provider, kind, models) in [
+        (ProviderId::Openai, CODEX, codex),
+        (ProviderId::Anthropic, CLAUDE, claude),
+    ] {
+        FakeRuntime::new(provider, kind, models, move |_| Ok(ready(provider, kind)))
+            .install(&app.services.registry);
+    }
+    app.state.registry_nonce.update(|nonce| nonce + 1);
+    app.commit();
+    run_app(&mut app, |app, cx| {
+        refresh_model_capabilities(app, cx, true, false);
+    });
+    app
+}
+
+/// The app with the models of the tests below.
+fn usual(host: &Host, args: &[&str]) -> App {
+    started(
+        host,
+        args,
+        vec![
+            with_levels("gpt-5", &["low", "medium", "high"], Some("medium")),
+            with_levels("gpt-5-mini", &["low", "medium"], Some("medium")),
+        ],
+        vec![
+            with_levels("opus", &["low", "medium", "high", "max"], Some("high")),
+            with_levels("sonnet", &["low", "medium", "high"], Some("high")),
+        ],
+    )
+}
+
+/// A choice as the versions before saved it: with a level, whether one was picked or not.
+const ON_GPT_5: &str = r#"{
+  "activeRoute": {"providerId": "openai", "modelId": "gpt-5", "backendKind": "codex-cli-auth", "reasoning": "high"},
+  "providers": {"openai": {
+    "currentModel": "gpt-5", "currentReasoning": "high",
+    "models": {"gpt-5": {"reasoningPreference": "high"}}
+  }}
+}"#;
+
+fn pick(app: &mut App, level: &'static str) {
+    run_app(app, move |app, cx| {
+        set_reasoning_with_notice(app, cx, level);
+    });
+}
+
+fn switch_model(app: &mut App, model: &'static str) {
+    run_app(app, move |app, cx| set_model_with_notice(app, cx, model));
+}
+
+/// "Use in Ubume" in the provider picker.
+fn switch_provider(app: &mut App, provider: ProviderId) {
+    run_app(app, move |app, cx| {
+        handle_provider_action(app, cx, provider, ProviderPickerAction::UseInUbume, None);
+    });
+}
+
+/// The level the next prompt would be sent with.
+fn level_of_the_next_run(app: &App) -> String {
+    prepare_prompt_run(
+        app.derived.runtime(),
+        &PromptRunLifecycle::default(),
+        "Explain the forecast.",
+        &app.derived.active_route,
+        app.state.provider_workspace_config.get(),
+        app.services.host.platform,
+    )
+    .runtime_for_turn
+    .reasoning_level
+}
+
+/// The model and level the next prompt would go with.
+fn next_run(app: &App) -> (String, String) {
+    (
+        app.derived.active_route.model_id.clone(),
+        level_of_the_next_run(app),
+    )
+}
+
+fn runs(model: &str, level: &str) -> (String, String) {
+    (model.to_string(), level.to_string())
+}
+
+#[test]
+fn a_level_picked_for_codex_reaches_the_next_run() {
+    // The route is saved with a level as soon as a model was picked in Ubume.
+    let (_sandbox, host) = home(ON_GPT_5);
+    let mut app = usual(&host, &[]);
+    assert_eq!(next_run(&app), runs("gpt-5", "high"));
+    pick(&mut app, "low");
+    assert_eq!(next_run(&app), runs("gpt-5", "low"));
+    let route = saved_config(&host).active_route.expect("a route");
+    assert_eq!(route.reasoning.as_deref(), Some("low"));
+}
+
+#[test]
+fn every_model_keeps_the_level_picked_for_it_also_after_a_restart() {
+    let (_sandbox, host) = home(ON_GPT_5);
+    let mut app = usual(&host, &[]);
+    switch_provider(&mut app, ProviderId::Anthropic);
+    switch_model(&mut app, "opus");
+    // The level of the Codex model is not taken over.
+    assert_eq!(next_run(&app), runs("opus", ""));
+    pick(&mut app, "max");
+    switch_model(&mut app, "sonnet");
+    assert_eq!(next_run(&app), runs("sonnet", ""));
+    pick(&mut app, "low");
+    switch_model(&mut app, "opus");
+    assert_eq!(next_run(&app), runs("opus", "max"));
+    switch_provider(&mut app, ProviderId::Openai);
+    assert_eq!(next_run(&app), runs("gpt-5", "high"));
+    switch_model(&mut app, "gpt-5-mini");
+    assert_eq!(next_run(&app), runs("gpt-5-mini", ""));
+    drop(app);
+
+    let mut app = usual(&host, &[]);
+    assert_eq!(next_run(&app), runs("gpt-5-mini", ""));
+    switch_model(&mut app, "gpt-5");
+    assert_eq!(next_run(&app), runs("gpt-5", "high"));
+    switch_provider(&mut app, ProviderId::Anthropic);
+    assert_eq!(next_run(&app), runs("opus", "max"));
+    switch_model(&mut app, "sonnet");
+    assert_eq!(next_run(&app), runs("sonnet", "low"));
+    assert!(contents(&app, "error").is_empty());
+}
+
+#[test]
+fn default_sends_no_level_and_stays_picked() {
+    let (_sandbox, host) = home(ON_GPT_5);
+    let mut app = usual(&host, &[]);
+    pick(&mut app, "");
+    assert_eq!(next_run(&app), runs("gpt-5", ""));
+    assert_eq!(
+        contents(&app, "system").last().map(String::as_str),
+        Some("Reasoning level is now Default (Medium).")
+    );
+    drop(app);
+    let mut app = usual(&host, &[]);
+    assert_eq!(next_run(&app), runs("gpt-5", ""));
+    switch_model(&mut app, "gpt-5-mini");
+    switch_model(&mut app, "gpt-5");
+    assert_eq!(next_run(&app), runs("gpt-5", ""));
+}
+
+#[test]
+fn a_level_the_model_no_longer_offers_becomes_the_next_lower_one_and_that_is_said_once() {
+    let (_sandbox, host) = home(
+        r#"{"activeRoute":{"providerId":"openai","modelId":"gpt-5","backendKind":"codex-cli-auth","reasoning":"xhigh"}}"#,
+    );
+    let said = "gpt-5 does not offer XHigh reasoning, so High is used.";
+    let mut app = usual(&host, &[]);
+    assert_eq!(next_run(&app), runs("gpt-5", "high"));
+    assert_eq!(contents(&app, "system"), [said]);
+    run_app(&mut app, |app, cx| {
+        refresh_model_capabilities(app, cx, true, false);
+    });
+    assert_eq!(contents(&app, "system"), [said]);
+    let route = saved_config(&host).active_route.expect("a route");
+    assert_eq!(route.reasoning.as_deref(), Some("xhigh"));
+}
+
+#[test]
+fn a_level_on_the_command_line_counts_until_one_is_picked() {
+    let (_sandbox, host) = home(ON_GPT_5);
+    let args = ["-c", "model_reasoning_effort=low"];
+    let mut app = usual(&host, &args);
+    assert_eq!(next_run(&app), runs("gpt-5", "low"));
+    switch_model(&mut app, "gpt-5-mini");
+    // It is part of Codex's configuration, so it also counts where nothing was picked.
+    assert_eq!(next_run(&app), runs("gpt-5-mini", "low"));
+    switch_model(&mut app, "gpt-5");
+    assert_eq!(next_run(&app), runs("gpt-5", "high"));
+    switch_model(&mut app, "gpt-5-mini");
+    drop(app);
+    let mut app = usual(&host, &args);
+    pick(&mut app, "medium");
+    assert_eq!(next_run(&app), runs("gpt-5-mini", "medium"));
+    drop(app);
+    // It was never saved.
+    let mut app = usual(&host, &[]);
+    assert_eq!(next_run(&app), runs("gpt-5-mini", "medium"));
+    switch_model(&mut app, "gpt-5");
+    assert_eq!(next_run(&app), runs("gpt-5", "high"));
+}
+
+#[test]
+fn a_model_on_the_command_line_has_its_own_level() {
+    let (_sandbox, host) = home(ON_GPT_5);
+    let mut app = usual(&host, &["--model", "gpt-5-mini"]);
+    assert_eq!(next_run(&app), runs("gpt-5-mini", ""));
+    pick(&mut app, "low");
+    assert_eq!(next_run(&app), runs("gpt-5-mini", "low"));
+    drop(app);
+    // The workspace's model did not change with it.
+    let app = usual(&host, &[]);
+    assert_eq!(next_run(&app), runs("gpt-5", "high"));
+    drop(app);
+    let app = usual(&host, &["--model", "gpt-5-mini"]);
+    assert_eq!(next_run(&app), runs("gpt-5-mini", "low"));
+}
+
+#[test]
+fn codex_without_a_pick_gets_what_its_own_configuration_says() {
+    let (_sandbox, host) = home("{}");
+    write(
+        &format!("{}/config.toml", host.env.get("CODEX_HOME").expect("set")),
+        "model = \"gpt-5\"\nmodel_reasoning_effort = \"low\"\n",
+    );
+    let mut app = usual(&host, &[]);
+    assert_eq!(next_run(&app), runs("gpt-5", "low"));
+    switch_provider(&mut app, ProviderId::Anthropic);
+    switch_model(&mut app, "opus");
+    // It says nothing about Claude.
+    assert_eq!(next_run(&app), runs("opus", ""));
+}

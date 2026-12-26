@@ -4,10 +4,8 @@ use serde::Deserialize;
 use ubume_cli::app::models::catalog_logic::open_ai_capabilities_from_discovery;
 use ubume_cli::app::models::selection_logic::{
     build_candidate_route, classify_validation_failure, google_reasoning_models,
-    reasoning_excluded_by_model, reasoning_not_advertised,
 };
 use ubume_core::clock::ManualClock;
-use ubume_core::models::codex_model_capabilities::CodexModelCapability;
 use ubume_core::provider_launcher::types::{LocalBackendId, ProviderId, ProviderWorkspaceConfig};
 use ubume_core::provider_runtime::failures::ProviderFailure;
 use ubume_core::provider_runtime::types::{
@@ -17,15 +15,6 @@ use ubume_json::{Value, json, to_value};
 use ubume_testkit::{Report, load_golden};
 
 mod app_models;
-
-#[derive(Deserialize)]
-struct ReasoningCase {
-    capability: Option<CodexModelCapability>,
-    reasoning: String,
-    excluded: bool,
-    #[serde(rename = "notAdvertised")]
-    not_advertised: bool,
-}
 
 #[derive(Deserialize)]
 struct RouteInput {
@@ -78,7 +67,6 @@ struct CapabilitiesCase {
 
 #[derive(Deserialize)]
 struct Golden {
-    reasoning: Vec<ReasoningCase>,
     routes: Vec<RouteCase>,
     failures: Vec<FailureCase>,
     google: Vec<GoogleCase>,
@@ -89,19 +77,6 @@ struct Golden {
 fn the_selection_and_catalog_decisions_match_the_reference() {
     let golden: Golden = load_golden("cli", "app_models_logic.json");
     let mut report = Report::default();
-    for (number, case) in golden.reasoning.iter().enumerate() {
-        let capability = case.capability.as_ref();
-        report.check(
-            || format!("excluded {number}"),
-            reasoning_excluded_by_model(capability, &case.reasoning),
-            case.excluded,
-        );
-        report.check(
-            || format!("not advertised {number}"),
-            reasoning_not_advertised(capability, &case.reasoning),
-            case.not_advertised,
-        );
-    }
     for (number, case) in golden.routes.iter().enumerate() {
         let input = &case.input;
         let route = build_candidate_route(

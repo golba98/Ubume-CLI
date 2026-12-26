@@ -12,10 +12,12 @@ use ubume_core::models::codex_model_capabilities::{
     CodexModelCapabilities, CodexModelCapability, find_model_capability,
 };
 use ubume_core::models::model_catalog::{CatalogContext, provider_connection_key};
+use ubume_core::models::reasoning_control::KnownReasoning;
 use ubume_core::provider_launcher::registry::{
     BuildProviderRegistryOptions, build_provider_registry, find_provider,
 };
 use ubume_core::provider_launcher::types::{ProviderConfig, ProviderId, ProviderWorkspaceOverride};
+use ubume_core::provider_launcher::workspace_config::saved_model_reasoning;
 use ubume_core::provider_runtime::models::provider_models_to_codex_capabilities;
 use ubume_core::provider_runtime::registry::{ResolveActiveRouteOptions, provider_backend_kind};
 use ubume_core::provider_runtime::types::{ActiveProviderRoute, ProviderRoute};
@@ -63,8 +65,12 @@ pub struct Derived {
     /// The same with every inherited value settled.
     pub resolved_config: ResolvedRuntimeConfig,
     pub runtime_summary: RuntimeSummary,
-    /// Where the next prompt goes.
+    /// Where the next prompt goes, and with which reasoning. None is Default: the provider's
+    /// own default applies.
     pub active_route: ActiveProviderRoute,
+    /// The reasoning picked for the active route's model, which may be more than the model
+    /// offers. Empty is Default.
+    pub picked_reasoning: String,
     /// Every provider as the picker and the status report show it.
     pub providers: Vec<ProviderConfig>,
     pub route_models: RouteModels,
@@ -78,6 +84,8 @@ pub struct Derived {
     /// The rows the composer, the plan review or its feedback box takes.
     pub composer_rows: usize,
     pub startup_header_mode: StartupHeaderMode,
+    /// The reasoning that the configuration files and the command line give.
+    configured_reasoning: String,
     memos: Memos,
 }
 
@@ -93,7 +101,13 @@ impl Derived {
     /// The values for the state as it starts.
     pub fn new(services: &Services, state: &AppState, session: &SessionCell) -> Derived {
         let (layered_config, resolved_config, runtime_summary) = configuration(services, state);
-        let active_route = active_route(services, state, &layered_config.runtime);
+        let configured_reasoning = layered_config.runtime.reasoning_level.clone();
+        let active_route = picked_route(
+            services,
+            state,
+            &layered_config.runtime.model,
+            &configured_reasoning,
+        );
         let nothing_known = RouteModels {
             connection: String::new(),
             capabilities: None,
@@ -117,6 +131,8 @@ impl Derived {
             resolved_config,
             runtime_summary,
             active_route,
+            picked_reasoning: String::new(),
+            configured_reasoning,
             memos: Memos::default(),
         };
         derived.update(services, state, session);
@@ -142,29 +158,37 @@ impl Derived {
                     self.resolved_config,
                     self.runtime_summary,
                 ) = configuration(services, state);
+                self.configured_reasoning = self.layered_config.runtime.reasoning_level.clone();
             },
         );
-        let runtime = &self.layered_config.runtime;
-        self.active_route = active_route(services, state, runtime);
+        let model = self.layered_config.runtime.model.clone();
+        let route = picked_route(services, state, &model, &self.configured_reasoning);
         let saved = state.provider_workspace_config.version();
         let nonce = state.registry_nonce.version();
-        provider_memo.get((runtime.model.clone(), saved, nonce), || {
-            self.providers = providers(services, state, &runtime.model);
+        provider_memo.get((model.clone(), saved, nonce), || {
+            self.providers = providers(services, state, &model);
         });
         // Signing in elsewhere changes the connection, so it is worked out for every frame.
-        let route = &self.active_route;
-        let connection = connection(services, state, route);
+        let connection = connection(services, state, &route);
         let known = state.model_capabilities.version();
         models.get((connection.clone(), route.clone(), nonce, known), || {
             self.route_models = RouteModels {
-                capabilities: capabilities(services, state, route),
+                capabilities: capabilities(services, state, &route),
                 connection,
             };
         });
+        (self.active_route, self.picked_reasoning) = settled_route(route, &self.route_models);
+        // The configuration that prompts run with says the same.
+        let level = self.active_route.reasoning.as_deref().unwrap_or_default();
+        if self.resolved_config.reasoning_level != level {
+            self.layered_config.runtime.reasoning_level = level.to_string();
+            self.resolved_config.reasoning_level = level.to_string();
+            self.runtime_summary = build_runtime_summary(&self.resolved_config);
+        }
         self.runtime_display = runtime_display(
             services,
             state,
-            runtime,
+            &self.layered_config.runtime,
             &self.active_route,
             &self.route_models,
         );
@@ -236,36 +260,85 @@ fn configuration(
 }
 
 /// The route the next prompt will use: a resumed conversation's own, else `--model` on top of
-/// the saved route until the user picks a model, else the saved route.
-fn active_route(
+/// the saved route until the user picks a model, else the saved route. `model` is the
+/// configuration's.
+///
+/// Its reasoning is what was picked: the level on the command line until the user picks one,
+/// else the one last picked for this model. Without a pick Codex gets what its own configuration
+/// says, `configured`, and every other provider none.
+fn picked_route(
     services: &Services,
     state: &AppState,
-    runtime: &RuntimeConfig,
+    model: &str,
+    configured: &str,
 ) -> ActiveProviderRoute {
-    if let Some(route) = state.conversation_route_override.get() {
-        return route.clone();
+    let mut route = match state.conversation_route_override.get() {
+        Some(route) => route.clone(),
+        None => saved_route(services, state, model, configured),
+    };
+    if route.provider_id == ProviderId::Openai
+        && route.reasoning.as_ref().is_none_or(String::is_empty)
+    {
+        route.reasoning = Some(configured.to_string());
     }
+    route
+}
+
+/// `route` with the reasoning its model really takes, and the reasoning that was picked. A
+/// pick of Default stays one, also for a model that has a level in its name.
+fn settled_route(
+    mut route: ActiveProviderRoute,
+    models: &RouteModels,
+) -> (ActiveProviderRoute, String) {
+    let picked = route.reasoning.take().unwrap_or_default();
+    if !picked.is_empty() {
+        let capability = find_model_capability(models.capabilities.as_ref(), &route.model_id);
+        let level = KnownReasoning::from(capability).settle(route.provider_id, &picked);
+        route.reasoning = Some(level).filter(|level| !level.is_empty());
+    }
+    (route, picked)
+}
+
+fn saved_route(
+    services: &Services,
+    state: &AppState,
+    model: &str,
+    configured: &str,
+) -> ActiveProviderRoute {
     let saved = state.provider_workspace_config.get();
-    let cli_model = (!state.selection_coordinator.interactive_selection)
-        .then(|| services.launch_args.model_override.clone())
-        .flatten()
-        .filter(|model| !model.is_empty());
-    let configured = saved.active_route.as_ref().map(|route| ProviderRoute {
-        provider_id: route.provider_id,
-        model_id: cli_model.unwrap_or_else(|| route.model_id.clone()),
-        backend_kind: route
-            .backend_kind
-            .unwrap_or_else(|| provider_backend_kind(route.provider_id)),
-        reasoning: route.reasoning.clone(),
-        local_backend: route.local_backend,
+    let as_launched = !state.selection_coordinator.interactive_selection;
+    let reasoning_from_launch = (as_launched
+        && !state.reasoning_picked
+        && services.launch_args.overrides("model_reasoning_effort"))
+    .then(|| configured.to_string());
+    let picked = |provider: ProviderId, model: &str, server: Option<LocalBackendId>| {
+        reasoning_from_launch
+            .clone()
+            .or_else(|| saved_model_reasoning(saved, provider, model, server))
+    };
+    let configured = saved.active_route.as_ref().map(|route| {
+        let model_id = if as_launched && services.launch_args.model_override.is_some() {
+            model.to_string()
+        } else {
+            route.model_id.clone()
+        };
+        ProviderRoute {
+            provider_id: route.provider_id,
+            backend_kind: route
+                .backend_kind
+                .unwrap_or_else(|| provider_backend_kind(route.provider_id)),
+            reasoning: picked(route.provider_id, &model_id, route.local_backend),
+            local_backend: route.local_backend,
+            model_id,
+        }
     });
     services
         .registry
         .resolve_active_provider_route(&ResolveActiveRouteOptions {
             workspace_config_active_route: configured,
             google_migration_required: saved.google_migration_required == Some(true),
-            current_model: runtime.model.clone(),
-            current_reasoning: runtime.reasoning_level.clone(),
+            current_model: model.to_string(),
+            current_reasoning: picked(ProviderId::Openai, model, None).unwrap_or_default(),
         })
 }
 
@@ -343,7 +416,6 @@ fn runtime_display(
     let mode = runtime.mode.id();
     let plain = ActiveRuntimeDisplayInput {
         route,
-        reasoning_level: &runtime.reasoning_level,
         mode,
         tokens_used: 0.0,
         model_capability: None,

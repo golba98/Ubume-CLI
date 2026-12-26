@@ -27,7 +27,6 @@ use ubume_ui::theme::Theme;
 #[serde(rename_all = "camelCase")]
 struct InputJson {
     route: ActiveProviderRoute,
-    reasoning_level: String,
     mode: String,
     tokens_used: f64,
     #[serde(default)]
@@ -130,7 +129,6 @@ fn build(case: &Case, clock: &ManualClock) -> ActiveRuntimeDisplay {
     build_active_runtime_display(
         &ActiveRuntimeDisplayInput {
             route: &input.route,
-            reasoning_level: &input.reasoning_level,
             mode: &input.mode,
             tokens_used: input.tokens_used,
             model_capability: input.model_capability.as_ref(),
@@ -289,14 +287,9 @@ fn route(
     }
 }
 
-fn input<'a>(
-    route: &'a ActiveProviderRoute,
-    reasoning_level: &'a str,
-    tokens_used: f64,
-) -> ActiveRuntimeDisplayInput<'a> {
+fn input(route: &ActiveProviderRoute, tokens_used: f64) -> ActiveRuntimeDisplayInput<'_> {
     ActiveRuntimeDisplayInput {
         route,
-        reasoning_level,
         mode: "full-auto",
         tokens_used,
         model_capability: None,
@@ -326,7 +319,7 @@ fn claude_route_display_uses_claude_model_and_context_not_stale_gemini() {
         &ActiveRuntimeDisplayInput {
             model_capability: Some(&capability),
             context_metadata: Some(&context),
-            ..input(&route, "medium", 0.0)
+            ..input(&route, 0.0)
         },
         &clock(),
     );
@@ -351,13 +344,13 @@ fn google_route_display_uses_google_model_and_estimated_context() {
         ProviderId::Google,
         "gemini-3.5-flash",
         ProviderBackendKind::AntigravityCliAuth,
-        Some("medium"),
+        None,
     );
     let context = context(&route, Some(1_048_576), ContextConfidence::Estimated);
     let display = build_active_runtime_display(
         &ActiveRuntimeDisplayInput {
             context_metadata: Some(&context),
-            ..input(&route, "low", 12_400.0)
+            ..input(&route, 12_400.0)
         },
         &clock(),
     );
@@ -385,7 +378,7 @@ fn openai_route_display_uses_openai_model_and_unknown_context_without_stale_clau
     let display = build_active_runtime_display(
         &ActiveRuntimeDisplayInput {
             context_metadata: Some(&stale),
-            ..input(&route, "medium", 0.0)
+            ..input(&route, 0.0)
         },
         &clock(),
     );
@@ -411,13 +404,13 @@ fn header_and_footer_display_values_share_the_same_context_string() {
         ProviderId::Google,
         "gemini-3.5-flash",
         ProviderBackendKind::AntigravityCliAuth,
-        Some("medium"),
+        None,
     );
     let context = context(&route, Some(1_048_576), ContextConfidence::Known);
     let display = build_active_runtime_display(
         &ActiveRuntimeDisplayInput {
             context_metadata: Some(&context),
-            ..input(&route, "medium", 0.0)
+            ..input(&route, 0.0)
         },
         &clock(),
     );
@@ -442,7 +435,7 @@ fn provider_label_system_recognizes_mistral_vibe_cli() {
     let display = build_active_runtime_display(
         &ActiveRuntimeDisplayInput {
             context_metadata: Some(&context),
-            ..input(&route, "", 0.0)
+            ..input(&route, 0.0)
         },
         &clock(),
     );
@@ -465,7 +458,7 @@ fn local_route_omits_the_non_adjustable_reasoning_suffix() {
     let display = build_active_runtime_display(
         &ActiveRuntimeDisplayInput {
             context_metadata: Some(&context),
-            ..input(&route, "low", 0.0)
+            ..input(&route, 0.0)
         },
         &clock(),
     );
@@ -489,7 +482,7 @@ fn codexa_native_does_not_silently_relabel_unavailable_legacy_routes() {
     let display = build_active_runtime_display(
         &ActiveRuntimeDisplayInput {
             context_metadata: Some(&context),
-            ..input(&route, "low", 0.0)
+            ..input(&route, 0.0)
         },
         &clock(),
     );
@@ -511,7 +504,7 @@ fn codexa_cupy_is_presented_as_a_codexa_native_model_route() {
     let display = build_active_runtime_display(
         &ActiveRuntimeDisplayInput {
             context_metadata: Some(&context),
-            ..input(&route, "low", 0.0)
+            ..input(&route, 0.0)
         },
         &clock(),
     );
@@ -523,7 +516,7 @@ fn codexa_cupy_is_presented_as_a_codexa_native_model_route() {
 }
 
 #[test]
-fn google_native_variant_display_ignores_unrelated_global_reasoning() {
+fn a_level_in_the_models_name_is_not_shown_twice() {
     let mut model = capability("gemini-3.8-flash-medium", "Gemini 3.8 Flash (Medium)");
     model.default_reasoning_level = Some("medium".to_string());
     let route = route(
@@ -535,7 +528,7 @@ fn google_native_variant_display_ignores_unrelated_global_reasoning() {
     let display = build_active_runtime_display(
         &ActiveRuntimeDisplayInput {
             model_capability: Some(&model),
-            ..input(&route, "low", 0.0)
+            ..input(&route, 0.0)
         },
         &clock(),
     );
@@ -543,4 +536,41 @@ fn google_native_variant_display_ignores_unrelated_global_reasoning() {
         display.footer_model_display,
         "Google / Gemini 3.8 Flash (Medium)"
     );
+}
+
+// ---- Ubume's own rule for the level ----
+
+#[test]
+fn the_level_that_is_sent_is_shown_or_else_the_default_the_provider_names() {
+    let described = |default: Option<&str>| CodexModelCapability {
+        default_reasoning_level: default.map(str::to_string),
+        ..capability("m", "M")
+    };
+    for (provider, name) in [
+        (ProviderId::Openai, "OpenAI Codex CLI"),
+        (ProviderId::Anthropic, "Claude Code CLI"),
+        (ProviderId::Mistral, "Mistral Vibe CLI"),
+    ] {
+        for (sent, model, shown) in [
+            (Some("high"), Some(described(Some("medium"))), "M (High)"),
+            // The app decides what is sent. Nothing is corrected here.
+            (Some("max"), Some(described(Some("medium"))), "M (Max)"),
+            (Some("high"), None, "m (High)"),
+            (None, Some(described(Some("medium"))), "M (Medium)"),
+            (Some(""), Some(described(Some("medium"))), "M (Medium)"),
+            (None, Some(described(None)), "M"),
+            (None, None, "m"),
+        ] {
+            let route = route(provider, "m", ProviderBackendKind::CodexCliAuth, sent);
+            let display = build_active_runtime_display(
+                &ActiveRuntimeDisplayInput {
+                    model_capability: model.as_ref(),
+                    ..input(&route, 0.0)
+                },
+                &clock(),
+            );
+            assert_eq!(display.model_only_display, shown, "{provider:?} {sent:?}");
+            assert_eq!(display.footer_model_display, format!("{name} / {shown}"));
+        }
+    }
 }

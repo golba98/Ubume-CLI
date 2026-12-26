@@ -6,28 +6,32 @@ use app_support::{app, prepared, saved_config};
 use ubume_cli::app::App;
 use ubume_cli::app::providers::use_active_provider_route::mark_provider_availability;
 use ubume_cli::app::settings::use_runtime_settings::{
-    persist_active_route, persist_provider_default_model_and_reasoning,
-    update_provider_workspace_config, update_runtime_config,
+    persist_active_route, persist_model_reasoning, update_provider_workspace_config,
+    update_runtime_config,
 };
 use ubume_cli::runtime::event_loop::Application;
 use ubume_core::provider_launcher::types::{
     LocalBackendId, ProviderId, ProviderWorkspaceConfig, ProviderWorkspaceOverride,
 };
+use ubume_core::provider_launcher::workspace_config::saved_model_reasoning;
 use ubume_core::provider_runtime::types::{
     DiagnosticValue, ProviderBackendKind, RuntimeAvailability,
 };
 use ubume_core::session::types::TimelineEvent;
 
-fn default_model(config: &ProviderWorkspaceConfig, provider: ProviderId) -> Option<String> {
-    let settings = config.providers.as_ref()?.get(&provider)?;
-    settings.current_model.clone()
+/// The level saved for a Google model.
+fn level_of(config: &ProviderWorkspaceConfig, model: &str) -> Option<String> {
+    saved_model_reasoning(config, ProviderId::Google, model, None)
 }
 
 #[test]
 fn writes_before_a_frame_build_on_each_other() {
     let (_sandbox, host) = prepared();
     let mut app = app(&host, &[]);
-    persist_provider_default_model_and_reasoning(&mut app, ProviderId::Google, "working", "");
+    let google = ProviderId::Google;
+    assert!(persist_model_reasoning(
+        &mut app, google, "working", None, "low"
+    ));
     let claude = Some(ProviderBackendKind::ClaudeCodeAuth);
     assert!(persist_active_route(
         &mut app,
@@ -45,10 +49,7 @@ fn writes_before_a_frame_build_on_each_other() {
         app.state.provider_workspace_config.get(),
         &saved_config(&host),
     ] {
-        assert_eq!(
-            default_model(config, ProviderId::Google).as_deref(),
-            Some("working")
-        );
+        assert_eq!(level_of(config, "working").as_deref(), Some("low"));
         let route = config.active_route.as_ref().expect("a route");
         assert_eq!(route.model_id, "claude-new");
     }
@@ -69,10 +70,7 @@ fn writes_before_a_frame_build_on_each_other() {
     })
     .expect("saved");
     let saved = saved_config(&host);
-    assert_eq!(
-        default_model(&saved, ProviderId::Google).as_deref(),
-        Some("working")
-    );
+    assert_eq!(level_of(&saved, "working").as_deref(), Some("low"));
     let local = &saved.providers.expect("providers")[&ProviderId::Local];
     assert_eq!(local.local_backend, Some(LocalBackendId::Unsloth));
 }
@@ -86,14 +84,17 @@ fn a_route_that_cannot_be_saved_is_reported_and_changes_nothing() {
     std::fs::write(&data, "a file where the folder should be").expect("written");
     let saved = persist_active_route(&mut app, ProviderId::Google, "other", "", None, None);
     assert!(!saved);
-    persist_provider_default_model_and_reasoning(&mut app, ProviderId::Google, "other", "");
+    let google = ProviderId::Google;
+    assert!(!persist_model_reasoning(
+        &mut app, google, "other", None, "low"
+    ));
     app.commit();
     assert_eq!(app.derived.active_route.model_id, "opus");
     let config = app.state.provider_workspace_config.get();
-    assert_eq!(default_model(config, ProviderId::Google), None);
+    assert_eq!(level_of(config, "other"), None);
     assert_eq!(
         error_titles(&app),
-        ["Route save failed", "Provider defaults save failed"]
+        ["Route save failed", "Reasoning save failed"]
     );
 }
 
@@ -117,6 +118,7 @@ fn changes_to_the_configuration_add_up_before_they_are_drawn() {
     app.commit();
     assert!(app.derived.runtime().plan_mode);
     assert_eq!(app.derived.runtime().model, "other");
+    // The level belongs to the route, which these changes leave alone.
     assert_eq!(app.derived.runtime().reasoning_level, "high");
     // Back to what the files say: nothing is left of it in the session.
     update_runtime_config(&mut app, |runtime| runtime.plan_mode = false);

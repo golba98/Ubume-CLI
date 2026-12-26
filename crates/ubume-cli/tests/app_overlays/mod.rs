@@ -189,6 +189,16 @@ pub fn notices(app: &App) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Puts the level into Codex's configuration that the reference uses, and shows, where nobody
+/// chose one. Ubume has none of its own since the redesign.
+pub fn use_the_references_level(host: &Host) {
+    let codex = host.env.get("CODEX_HOME").expect("a folder");
+    crate::app_support::write(
+        &format!("{codex}/config.toml"),
+        "model_reasoning_effort = \"high\"\n",
+    );
+}
+
 /// The machine the parity scripts' `isolate()` describes: nothing on the path, and Codex and
 /// Claude Code configured to files that do not exist.
 pub fn screen_host(sandbox: &IsolatedEnv) -> Host {
@@ -212,6 +222,7 @@ pub fn screen_host(sandbox: &IsolatedEnv) -> Host {
         variables.push((name.to_string(), missing.clone()));
     }
     variables.push(("UBUME_PLAN_DIR".to_string(), format!("{root}/plans")));
+    use_the_references_level(&plain);
     Host::new(
         plain.platform,
         Env::from_pairs(plain.platform, variables),

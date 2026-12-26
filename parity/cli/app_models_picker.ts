@@ -5,6 +5,10 @@
  * Each case sets up a pending provider, an active route, saved settings, OpenAI capabilities,
  * provider errors, rejected models and (for Local) a server transaction, then reads what the
  * hook returns. The catalogs of the other providers are the built-in ones of an isolated home.
+ *
+ * Since the redesign a level belongs to the model it was picked for, and the level the picker
+ * starts from is Ubume's own rule. So every level saved here is saved with its model, and
+ * `modelPickerCurrentReasoning` is not recorded.
  */
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
@@ -67,7 +71,6 @@ function scenario() {
   const activeRoute: Record<string, unknown> = {
     providerId: activeProvider,
     modelId: pick(random, poolFor(activeProvider)),
-    reasoning: pick(random, efforts),
     backendKind: backendKinds[activeProvider],
   };
   if (activeProvider === "local") activeRoute.localBackend = backend;
@@ -76,7 +79,6 @@ function scenario() {
     if (random() < 0.5) continue;
     const entry: Record<string, unknown> = {};
     if (random() < 0.7) entry.currentModel = pick(random, poolFor(id));
-    if (random() < 0.5) entry.currentReasoning = pick(random, efforts);
     if (random() < 0.6) {
       entry.models = Object.fromEntries(
         poolFor(id)
@@ -84,6 +86,8 @@ function scenario() {
           .map((model) => [model, { reasoningPreference: pick(random, efforts) }]),
       );
     }
+    const itsLevel = (entry.models as Record<string, { reasoningPreference: string }> | undefined)?.[entry.currentModel as string];
+    if (itsLevel) entry.currentReasoning = itsLevel.reasoningPreference;
     if (id === "local") {
       entry.localBackend = pick(random, ["lm-studio", "unsloth"]);
       if (random() < 0.6) entry.backends = { unsloth: { currentModel: "unsloth-saved", models: { "unsloth-saved": { reasoningPreference: "low" } } } };
@@ -229,7 +233,8 @@ for (let index = 0; index < 400; index++) {
   await settle();
   app.unmount();
   await settle();
-  cases.push({ input, output: JSON.parse(JSON.stringify(result)) });
+  const { modelPickerCurrentReasoning: _, ...output } = JSON.parse(JSON.stringify(result));
+  cases.push({ input, output });
 }
 
 writeGolden("cli", "app_models_picker.json", { cases });

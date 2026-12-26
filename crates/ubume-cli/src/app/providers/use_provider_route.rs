@@ -39,15 +39,15 @@ use ubume_core::provider_launcher::launcher::{
     build_provider_launch_spec, command_exists_on_path, launch_cli_command,
 };
 use ubume_core::provider_launcher::local_backend::resolve_local_backend;
-use ubume_core::provider_launcher::local_connection::{
-    local_backend_settings, resolve_local_connection,
-};
+use ubume_core::provider_launcher::local_connection::resolve_local_connection;
 use ubume_core::provider_launcher::registry::find_provider;
 use ubume_core::provider_launcher::types::{
     LocalBackendId, ProviderConfig, ProviderId, ProviderLaunchCommand, ProviderPickerAction,
     ProviderWorkspaceConfig, ProviderWorkspaceOverride,
 };
-use ubume_core::provider_launcher::workspace_config::set_provider_workspace_default;
+use ubume_core::provider_launcher::workspace_config::{
+    saved_model_reasoning, set_provider_workspace_default,
+};
 use ubume_core::provider_runtime::antigravity::ValidateAgyOptions;
 use ubume_core::provider_runtime::local::{LocalCheckOptions, LocalDiagnosticsOptions};
 use ubume_core::provider_runtime::mistral_vibe::{
@@ -730,16 +730,6 @@ fn local_probe_answered(
         .iter()
         .filter(|model| model.available != Tri::Value(false))
         .collect();
-    let reasoning = local_backend_settings(
-        probe
-            .config
-            .providers
-            .as_ref()
-            .and_then(|providers| providers.get(&ProviderId::Local)),
-        probe.backend,
-    )
-    .current_reasoning
-    .unwrap_or_default();
     let previous = probe.transaction.route().model_id;
     let previous_choice_missing =
         !previous.is_empty() && !models.iter().any(|model| model.model_id == previous);
@@ -758,6 +748,13 @@ fn local_probe_answered(
     } else {
         app.state.model_picker_open = false;
         let model = models[0].model_id.clone();
+        let reasoning = saved_model_reasoning(
+            &probe.config,
+            ProviderId::Local,
+            &model,
+            Some(probe.backend),
+        )
+        .unwrap_or_default();
         activate_model(
             app,
             cx,
@@ -802,7 +799,6 @@ fn route_to_provider(app: &mut App, cx: &mut Cx<App>, provider: &ProviderConfig)
         discovery: &discovery,
         rejected,
         catalog_marks_unavailable: is_catalog_model_unavailable(&discovery, &saved_model),
-        session_reasoning_level: &app.derived.runtime().reasoning_level,
     });
     match activation {
         ProviderActivation::Activate { model, reasoning } => {

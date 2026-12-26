@@ -9,7 +9,7 @@ use ubume_core::workspace::project_instructions::{
     ProjectInstructions, ProjectInstructionsLoadResult,
 };
 use ubume_json::{Object, Tri, Value};
-use ubume_testkit::{Report, load_golden};
+use ubume_testkit::{Report, load_golden, reference_reasoning};
 
 /// A partial configuration from the JSON object the reference was given.
 fn partial_from_json(value: &Value) -> PartialRuntimeConfig {
@@ -191,6 +191,30 @@ fn context_from_json(value: &Value) -> RuntimeStatusContext {
     }
 }
 
+/// `runtime` with the reference's built-in level where it has none.
+fn as_reference(mut runtime: RuntimeConfig) -> RuntimeConfig {
+    runtime.reasoning_level = reference_reasoning(&runtime.reasoning_level);
+    runtime
+}
+
+/// `runtime` with the reference's built-in level where its own cannot be used.
+fn with_usable_level(runtime: &RuntimeConfig, platform: Platform) -> RuntimeConfig {
+    let level = PartialRuntimeConfig {
+        reasoning_level: Some(runtime.reasoning_level.clone()),
+        ..PartialRuntimeConfig::default()
+    };
+    let usable = !normalize_runtime_config(&level, platform)
+        .reasoning_level
+        .is_empty();
+    RuntimeConfig {
+        reasoning_level: match usable {
+            true => runtime.reasoning_level.clone(),
+            false => reference_reasoning(""),
+        },
+        ..runtime.clone()
+    }
+}
+
 fn replay(name: &str, cases: &[Case]) {
     let mut report = Report::default();
     for (index, case) in cases.iter().enumerate() {
@@ -201,24 +225,29 @@ fn replay(name: &str, cases: &[Case]) {
         };
         let what = |field: &str| format!("{field} in case {index} ({})", case.platform);
         let partial = partial_from_json(&case.partial);
-        let normalized = normalize_runtime_config(&partial, platform);
+        let normalized = as_reference(normalize_runtime_config(&partial, platform));
         report.check(|| what("normalized"), &normalized, &case.normalized);
         report.check(
             || what("merged"),
-            &merge_runtime_config(&case.base, &partial, platform),
+            &as_reference(merge_runtime_config(&case.base, &partial, platform)),
             &case.merged,
         );
         report.check(
             || what("merged onto normalized"),
-            &merge_runtime_config(&case.normalized, &partial, platform),
+            &as_reference(merge_runtime_config(&case.normalized, &partial, platform)),
             &case.merged_onto_normalized,
         );
         report.check(
             || what("diff"),
-            partial_to_json(&diff_runtime_config(&case.base, &case.target, platform)),
+            partial_to_json(&diff_runtime_config(
+                &with_usable_level(&case.base, platform),
+                &with_usable_level(&case.target, platform),
+                platform,
+            )),
             case.diff.clone(),
         );
-        let resolved = resolve_runtime_config(&case.base, platform);
+        let mut resolved = resolve_runtime_config(&case.base, platform);
+        resolved.reasoning_level = reference_reasoning(&resolved.reasoning_level);
         report.check(
             || what("resolved"),
             ubume_json::to_string(&resolved).unwrap(),

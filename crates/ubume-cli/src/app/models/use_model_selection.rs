@@ -8,10 +8,11 @@
 //!
 //! 1. Build the candidate route and begin a transition. Beginning a transition cancels any
 //!    older one, so only the newest selection can commit.
-//! 2. Reject reasoning the model explicitly does not support.
+//! 2. Bring the picked reasoning to what the model offers. No selection fails because of it.
 //! 3. Validate the route with the provider (on another thread; cancellable).
-//! 4. Save it to `providers.json`. A failed save commits nothing.
-//! 5. Publish: commit the transition and update the session's model and reasoning.
+//! 4. Save it to `providers.json`, with the reasoning as it was picked. A failed save commits
+//!    nothing.
+//! 5. Publish: commit the transition and update the session's model.
 //!
 //! Any failure "recovers" instead of committing: the previous route and saved preferences stay
 //! in place, a model rejection is recorded against the provider connection, and (if this
@@ -23,10 +24,9 @@ use ubume_core::config::persistence::save_runtime_mode_preference;
 use ubume_core::config::settings::{
     Mode, format_mode_label, format_reasoning_label, next_rotating_mode,
 };
-use ubume_core::models::codex_model_capabilities::{
-    CodexModelCapabilities, find_model_capability, normalize_reasoning_for_model_capabilities,
-};
+use ubume_core::models::codex_model_capabilities::{CodexModelCapabilities, find_model_capability};
 use ubume_core::models::model_catalog::provider_connection_key;
+use ubume_core::models::reasoning_control::KnownReasoning;
 use ubume_core::models::selection_coordinator::{
     LocalSelectionChanges, LocalSelectionPhase, SelectionTransition,
 };
@@ -34,6 +34,7 @@ use ubume_core::provider_launcher::local_connection::local_backend_settings;
 use ubume_core::provider_launcher::types::{
     LocalBackendId, ProviderId, ProviderWorkspaceConfig, ProviderWorkspaceOverride,
 };
+use ubume_core::provider_launcher::workspace_config::saved_model_reasoning;
 use ubume_core::provider_runtime::context_metadata::ResolveModelContextLengthOptions;
 use ubume_core::provider_runtime::failures::classify_provider_failure;
 use ubume_core::provider_runtime::models::provider_models_to_codex_capabilities;
@@ -50,14 +51,13 @@ use ubume_json::{Tri, Value, json};
 
 use super::selection_logic::{
     CONNECTION_CHANGED_MESSAGE, SELECTION_SAVE_FAILED_MESSAGE, build_candidate_route,
-    classify_validation_failure, google_reasoning_models, reasoning_excluded_by_model,
-    reasoning_not_advertised,
+    classify_validation_failure, google_reasoning_models,
 };
 use super::use_model_catalog::ensure_provider_models;
 use crate::app::lifecycle::use_focus_routing::return_to_chat_mode;
 use crate::app::providers::use_active_provider_route::mark_provider_availability;
 use crate::app::settings::use_runtime_settings::{
-    persist_active_route, persist_provider_default_model_and_reasoning, update_runtime_config,
+    persist_active_route, persist_model_reasoning, update_runtime_config,
 };
 use crate::app::{App, Notice};
 use crate::runtime::event_loop::Cx;
@@ -137,94 +137,132 @@ pub fn toggle_plan_mode_with_notice(app: &mut App, cx: &mut Cx<App>) {
     set_plan_mode_with_notice(app, cx, enabled);
 }
 
-/// Changes the reasoning level of the active route and saves it as that provider's
-/// preference. OpenAI keeps reasoning as a provider default; other providers save the active
-/// route again.
+/// Changes the reasoning of the active route's model and saves it as the one picked for that
+/// model. An empty level is Default. On Google the level is part of the model's name, so
+/// another level is another model.
+///
+/// With `--model` on the command line, and while no route was ever saved, only the pick for the
+/// model is saved: neither must become the workspace's model because its reasoning changed.
 pub fn set_reasoning_with_notice(app: &mut App, _cx: &mut Cx<App>, level: &str) {
     if let Some(message) = app.state.route_choice_required.clone() {
         app.append_event(Notice::Error, "Select a route first", &message);
         return;
     }
-    let model = app.derived.runtime().model.clone();
-    if reasoning_not_advertised(app.derived.model_capability(), level) {
-        app.append_event(
-            Notice::Error,
-            "Reasoning unavailable",
-            &format!(
-                "{model} does not advertise {} reasoning in the detected Codex runtime.",
-                format_reasoning_label(level)
-            ),
-        );
+    let route = app.derived.active_route.clone();
+    let capability = app.derived.model_capability();
+    let default = capability.and_then(|capability| capability.default_reasoning_level.clone());
+    let refusal =
+        KnownReasoning::from(capability).refusal(route.provider_id, &route.model_id, level);
+    if let Some(refusal) = refusal {
+        app.append_event(Notice::Error, "Reasoning unavailable", &refusal);
         return;
     }
 
-    update_runtime_config(app, |runtime| runtime.reasoning_level = level.to_string());
-
-    // With --model on the command line the active route reflects that argument, not
-    // providers.json. Save the stored model instead so a command-line override is never
-    // written permanently.
-    let route = app.derived.active_route.clone();
-    let mut model_to_persist = if app
-        .services
-        .launch_args
-        .model_override
-        .as_deref()
-        .is_some_and(|model| !model.is_empty())
-    {
-        app.state
-            .provider_workspace_config
-            .get()
-            .active_route
-            .as_ref()
-            .map_or_else(|| route.model_id.clone(), |saved| saved.model_id.clone())
-    } else {
-        route.model_id.clone()
-    };
-
-    if route.provider_id == ProviderId::Google {
-        let catalog = app
-            .services
-            .registry
-            .discover_provider_models(ProviderId::Google, None)
-            .into_result()
-            .models;
-        let google = google_reasoning_models(&model_to_persist, &route.model_id, level, &catalog);
-        model_to_persist = google.model_to_persist;
-        if let Some(runtime_model) = google.runtime_model {
-            update_runtime_config(app, |runtime| runtime.model = runtime_model);
-        }
-    }
-
-    if route.provider_id == ProviderId::Openai {
-        persist_provider_default_model_and_reasoning(
+    let as_launched = app.services.launch_args.model_override.is_some()
+        && !app.state.selection_coordinator.interactive_selection;
+    let saved = if route.provider_id == ProviderId::Google {
+        set_google_reasoning(app, &route, level, as_launched)
+    } else if as_launched || !has_saved_route(app, &route) {
+        persist_model_reasoning(
             app,
-            ProviderId::Openai,
-            &model_to_persist,
+            route.provider_id,
+            &route.model_id,
+            route.local_backend,
             level,
-        );
+        )
     } else {
         persist_active_route(
             app,
             route.provider_id,
-            &model_to_persist,
+            &route.model_id,
             level,
             Some(route.backend_kind),
-            None,
-        );
-    }
-
+            route.local_backend,
+        )
+    };
     app.state.screen.set(Screen::Main);
+    if !saved {
+        return;
+    }
+    app.state.reasoning_picked = true;
+    let label = match default.filter(|default| level.is_empty() && !default.is_empty()) {
+        Some(default) => format!("Default ({})", format_reasoning_label(&default)),
+        None => format_reasoning_label(level),
+    };
     app.append_event(
         Notice::System,
         "Reasoning updated",
-        &format!("Reasoning level is now {}.", format_reasoning_label(level)),
+        &format!("Reasoning level is now {label}."),
     );
 }
 
-/// Switches to a model of the active provider.
+/// Whether the route on screen is one that was saved: a resumed conversation's, or the
+/// workspace's.
+fn has_saved_route(app: &App, route: &ProviderRoute) -> bool {
+    app.state.conversation_route_override.get().is_some()
+        || app
+            .state
+            .provider_workspace_config
+            .latest()
+            .active_route
+            .as_ref()
+            .is_some_and(|saved| {
+                saved.provider_id == route.provider_id && saved.model_id == route.model_id
+            })
+}
+
+/// Moves to the Google model with this level in its name. Returns whether it was saved, which
+/// a model from the command line does not need.
+fn set_google_reasoning(
+    app: &mut App,
+    route: &ProviderRoute,
+    level: &str,
+    as_launched: bool,
+) -> bool {
+    let catalog = app
+        .services
+        .registry
+        .discover_provider_models(ProviderId::Google, None)
+        .into_result()
+        .models;
+    let models = google_reasoning_models(&route.model_id, &route.model_id, level, &catalog);
+    if let Some(model) = models.runtime_model {
+        update_runtime_config(app, |runtime| runtime.model = model);
+    }
+    as_launched
+        || persist_active_route(
+            app,
+            ProviderId::Google,
+            &models.model_to_persist,
+            level,
+            Some(route.backend_kind),
+            None,
+        )
+}
+
+/// Switches to a model, with the reasoning last picked for it.
 pub fn set_model_with_notice(app: &mut App, cx: &mut Cx<App>, model: &str) {
-    let reasoning = app.derived.runtime().reasoning_level.clone();
+    let provider = selection_provider(app);
+    let server = (provider == ProviderId::Local)
+        .then_some(app.derived.active_route.local_backend)
+        .flatten();
+    let reasoning = saved_model_reasoning(
+        app.state.provider_workspace_config.get(),
+        provider,
+        model,
+        server,
+    )
+    .unwrap_or_default();
     set_model_and_reasoning_with_notice(app, cx, model, &reasoning, None, None);
+}
+
+/// The provider whose models are being chosen from: the one the picker shows, else the active
+/// one.
+fn selection_provider(app: &App) -> ProviderId {
+    app.state
+        .pending_route_provider_id
+        .get()
+        .unwrap_or(app.derived.active_route.provider_id)
 }
 
 /// One selection in progress: what it was started with and what it found out.
@@ -236,7 +274,10 @@ struct Selection {
     model_generation: Option<u64>,
     provider: ProviderId,
     model: String,
-    /// The route being tried; its reasoning is settled before it is checked.
+    /// The reasoning picked for the model. It is saved as it is, also when the model offers
+    /// less.
+    picked: String,
+    /// The route being tried, with the reasoning the model really takes.
     route: ProviderRoute,
     connection: String,
     /// The saved provider settings the selection began with.
@@ -260,12 +301,7 @@ pub fn set_model_and_reasoning_with_notice(
     // Step 1: candidate route and transition. The settings are those drawn now, not the
     // ones a caller started with before a backend probe changed them.
     let config = app.state.provider_workspace_config.get().clone();
-    let provider = provider.unwrap_or_else(|| {
-        app.state
-            .pending_route_provider_id
-            .get()
-            .unwrap_or(app.derived.active_route.provider_id)
-    });
+    let provider = provider.unwrap_or_else(|| selection_provider(app));
     let coordinator = &mut app.state.selection_coordinator;
     let pending = coordinator.candidate.clone().filter(|candidate| {
         provider == ProviderId::Local
@@ -324,6 +360,7 @@ pub fn set_model_and_reasoning_with_notice(
         pending,
         provider,
         model: model.to_string(),
+        picked: reasoning.to_string(),
         route,
         connection,
         config,
@@ -445,9 +482,7 @@ fn tri<T: Clone>(value: Option<&T>) -> Tri<T> {
 fn start(app: &mut App, cx: &mut Cx<App>, mut selection: Selection) {
     let provider = selection.provider;
     let model = selection.model.clone();
-    let requested = selection.route.reasoning.clone().unwrap_or_default();
-
-    // Step 2: reasoning support, checked locally before any provider call.
+    // Step 2: what the model makes of the picked reasoning.
     let route_capabilities: Option<CodexModelCapabilities> = if provider == ProviderId::Openai {
         app.state.model_capabilities.get().clone()
     } else {
@@ -471,38 +506,8 @@ fn start(app: &mut App, cx: &mut Cx<App>, mut selection: Selection) {
         ))
     };
     let capability = find_model_capability(route_capabilities.as_ref(), &model);
-    let has_levels = capability
-        .and_then(|capability| capability.supported_reasoning_levels.as_ref())
-        .is_some_and(|levels| !levels.is_empty());
-    let excluded = if provider == ProviderId::Anthropic && !requested.is_empty() && has_levels {
-        reasoning_not_advertised(capability, &requested)
-    } else {
-        reasoning_excluded_by_model(capability, &requested)
-    };
-    if excluded {
-        recover(
-            app,
-            cx,
-            &mut selection,
-            &format!(
-                "{model} does not support the selected reasoning setting. Choose a model and supported reasoning setting."
-            ),
-        );
-        finish(app, &selection);
-        return;
-    }
-    let mut reasoning =
-        normalize_reasoning_for_model_capabilities(&model, &requested, route_capabilities.as_ref());
-    // Switching from another provider can carry its global effort into a Claude model with no
-    // configurable control. The picker presents that model as provider-managed; do not save
-    // an inherited effort for it.
-    if provider == ProviderId::Anthropic
-        && capability.is_none_or(|capability| capability.reasoning_control.is_none())
-        && !has_levels
-    {
-        reasoning = String::new();
-    }
-    selection.route.reasoning = Some(reasoning);
+    let level = KnownReasoning::from(capability).settle(provider, &selection.picked);
+    selection.route.reasoning = Some(level);
 
     // Step 3: validate with the provider.
     trace_selection(app, &selection, "model_selection_app_start");
@@ -658,12 +663,11 @@ fn publish(
     }
 
     // Step 4: save before publishing, so a failed save cannot partly commit a route.
-    let reasoning = selection.route.reasoning.clone().unwrap_or_default();
     let saved = persist_active_route(
         app,
         provider,
         &model,
-        &reasoning,
+        &selection.picked,
         Some(validation.backend_kind),
         selection.route.local_backend,
     );
@@ -684,10 +688,8 @@ fn publish(
     app.dispatch(SessionAction::UiAction(UiStateAction::DismissTransient {
         only_error: true,
     }));
-    update_runtime_config(app, |runtime| {
-        runtime.model.clone_from(&model);
-        runtime.reasoning_level.clone_from(&reasoning);
-    });
+    app.state.reasoning_picked = true;
+    update_runtime_config(app, |runtime| runtime.model.clone_from(&model));
     app.state.provider_route_errors.shift_remove(provider.id());
     if app
         .state

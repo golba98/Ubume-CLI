@@ -16,9 +16,9 @@ use ubume_core::provider_launcher::types::{
 };
 use ubume_core::provider_runtime::registry::{ProviderRegistry, ResolveActiveRouteOptions};
 use ubume_core::provider_runtime::types::{
-    ProviderBackendKind, ProviderChatRequest, ProviderModel, ProviderModelDiscoveryResult,
-    ProviderRoute, ProviderRouteValidationRequest, ProviderRouteValidationResult, ProviderRuntime,
-    RefreshModelsOptions, RouteReadiness,
+    ApprovalSurface, ProviderBackendKind, ProviderChatRequest, ProviderModel,
+    ProviderModelDiscoveryResult, ProviderRoute, ProviderRouteValidationRequest,
+    ProviderRouteValidationResult, ProviderRuntime, RefreshModelsOptions, RouteReadiness,
 };
 use ubume_core::providers::types::{
     BackendAuthState, BackendProvider, BackendRunOptions, ProviderEvent, RecordingHandlers,
@@ -712,7 +712,7 @@ fn stale_anthropic_selection_is_preserved_for_explicit_reconciliation() {
 }
 
 #[test]
-fn anthropic_routing_preserves_selected_effort_and_rejects_stale_preferences() {
+fn anthropic_routing_brings_a_level_to_what_the_model_offers_now() {
     let (_sandbox, _host, registry) = setup();
     let levels: Vec<Json> = ["high", "xhigh", "max"]
         .iter()
@@ -733,8 +733,12 @@ fn anthropic_routing_preserves_selected_effort_and_rejects_stale_preferences() {
     );
     registry.catalog().invalidate(ProviderId::Anthropic);
     registry.replace_runtime(fake.clone());
-    let failures = RecordingHandlers::new();
-    let send = |reasoning: &str| {
+    let send = |reasoning: &str, approval_surface| {
+        let handlers = RecordingHandlers::new();
+        let options = BackendRunOptions {
+            approval_surface,
+            ..run_options()
+        };
         registry
             .create_routed_provider(
                 ProviderRoute {
@@ -750,34 +754,70 @@ fn anthropic_routing_preserves_selected_effort_and_rejects_stale_preferences() {
                 None,
                 None,
             )
-            .run("Task", run_options(), failures.clone());
+            .run("Task", options, handlers.clone());
+        let notices = handlers
+            .events()
+            .into_iter()
+            .filter_map(|event| match event {
+                ProviderEvent::Progress(update) if update.id == "reasoning-level" => {
+                    Some(update.text)
+                }
+                _ => None,
+            });
+        (errors(&handlers), notices.collect::<Vec<_>>())
     };
-    send("max");
-    send("xhigh");
-    let efforts: Vec<_> = fake
-        .sent()
-        .iter()
-        .map(|sent| sent.0.reasoning.clone())
-        .collect();
-    assert_eq!(
-        efforts,
-        [Some("max".to_string()), Some("xhigh".to_string())]
-    );
-    send("ultra");
-    assert_eq!(fake.sent().len(), 2);
-    assert!(errors(&failures)[0].contains("does not advertise effort"));
-    for control in [
-        json!({ "kind": "fixed", "label": "Provider managed" }),
-        json!({ "kind": "unsupported" }),
-        json!({ "kind": "unknown" }),
+    let sent = || {
+        let sent = fake.sent();
+        (
+            sent.len(),
+            sent.last().and_then(|sent| sent.0.reasoning.clone()),
+        )
+    };
+    let quiet = (Vec::new(), Vec::new());
+    let moved = |text: &str| {
+        (
+            Vec::new(),
+            vec![format!("claude-test does not offer {text}")],
+        )
+    };
+
+    assert_eq!(send("max", None), quiet);
+    assert_eq!(sent(), (1, Some("max".to_string())));
+    assert_eq!(send("xhigh", None), quiet);
+    assert_eq!(sent(), (2, Some("xhigh".to_string())));
+    // What it does not offer becomes the nearest level.
+    let max_instead = moved("Ultra reasoning, so Max is used.");
+    assert_eq!(send("ultra", None), max_instead);
+    assert_eq!(sent(), (3, Some("max".to_string())));
+    let high_instead = moved("Low reasoning, so High is used.");
+    assert_eq!(send("low", None), high_instead);
+    assert_eq!(sent(), (4, Some("high".to_string())));
+    // The app has its own notice.
+    assert_eq!(send("low", Some(ApprovalSurface::Interactive)), quiet);
+    assert_eq!(sent(), (5, Some("high".to_string())));
+
+    // A name no provider uses is a mistake.
+    let (refused, _) = send("ludicrous", None);
+    assert!(refused[0].contains("does not advertise effort \"ludicrous\""));
+    assert_eq!(sent().0, 5);
+
+    let without = moved("Max reasoning, so its default is used.");
+    for (control, answer, level) in [
+        (
+            json!({ "kind": "fixed", "label": "Provider managed" }),
+            &without,
+            None,
+        ),
+        (json!({ "kind": "unsupported" }), &without, None),
+        // The levels it lists still count.
+        (json!({ "kind": "unknown" }), &quiet, Some("max")),
     ] {
         fake.discovery.lock().expect("lock").models = vec![claude(control)];
-        send("max");
-        assert_eq!(fake.sent().len(), 2);
+        assert_eq!(&send("max", None), answer);
+        assert_eq!(sent().1.as_deref(), level);
     }
-    send("");
-    assert_eq!(fake.sent().len(), 3);
-    assert_eq!(fake.sent()[2].0.reasoning, None);
+    assert_eq!(send("", None), quiet);
+    assert_eq!(sent(), (9, None));
 }
 
 fn verified_empty(

@@ -8,13 +8,16 @@
 
 use ubume_core::models::codex_model_capabilities::{
     CodexModelCapabilities, CodexModelCapability, create_fallback_model_capabilities,
-    find_model_capability, get_selectable_model_capabilities,
+    get_selectable_model_capabilities,
 };
 use ubume_core::models::model_catalog::{CatalogContext, provider_connection_key};
 use ubume_core::models::selection_coordinator::SelectedModelStatus;
 use ubume_core::provider_launcher::local_connection::local_backend_settings;
 use ubume_core::provider_launcher::registry::find_provider;
-use ubume_core::provider_launcher::types::{LocalBackendId, ProviderId, ProviderWorkspaceOverride};
+use ubume_core::provider_launcher::types::{
+    LocalBackendId, ProviderId, ProviderWorkspaceConfig, ProviderWorkspaceOverride,
+};
+use ubume_core::provider_launcher::workspace_config::saved_model_reasoning;
 use ubume_core::provider_runtime::failures::model_recovery_message;
 use ubume_core::provider_runtime::models::provider_models_to_codex_capabilities;
 use ubume_core::provider_runtime::types::{
@@ -28,11 +31,11 @@ use crate::app::App;
 pub struct ModelPicker {
     /// The provider the picker is acting on.
     pub provider_id: ProviderId,
-    /// The models it offers, each with the reasoning level saved for it.
+    /// The models it offers, each with the reasoning picked for it.
     pub models: Vec<CodexModelCapability>,
     /// The model it highlights.
     pub current_model: String,
-    /// The reasoning it starts from.
+    /// The reasoning it starts from; empty for Default.
     pub current_reasoning: String,
     /// The provider's name in the picker.
     pub provider_label: String,
@@ -44,9 +47,8 @@ pub struct ModelPicker {
 ///
 /// - The model it highlights is the active model for the active provider; otherwise the
 ///   pending provider's saved model, then its first selectable model.
-/// - The reasoning it starts from is the active route's reasoning for the active provider;
-///   otherwise the pending provider's saved reasoning, then the highlighted model's default
-///   or first supported level.
+/// - Reasoning belongs to a model: every row has what was last picked for it. The picker starts
+///   from what was picked for the model in use, or for the pending provider's model.
 /// - An empty or failed picker is explained, with a model rejected this session taking
 ///   priority so the user sees why the picker opened instead of a generic message.
 pub fn model_picker(app: &App) -> ModelPicker {
@@ -57,7 +59,6 @@ pub fn model_picker(app: &App) -> ModelPicker {
     let config = app.state.provider_workspace_config.get();
     let open_ai_capabilities = app.state.model_capabilities.get().as_ref();
     let model = app.derived.runtime().model.as_str();
-    let reasoning_level = app.derived.runtime().reasoning_level.as_str();
 
     let provider = pending.unwrap_or(route.provider_id);
     let local_transaction = if provider == ProviderId::Local {
@@ -87,6 +88,19 @@ pub fn model_picker(app: &App) -> ModelPicker {
         ))
     } else {
         picker_config.clone()
+    };
+    // The settings of a server that is being chosen are not the saved ones yet.
+    let being_chosen = local.as_ref().map(|local| ProviderWorkspaceConfig {
+        providers: Some([(provider, local.config.clone())].into_iter().collect()),
+        ..ProviderWorkspaceConfig::default()
+    });
+    let picked = |model: &str| {
+        saved_model_reasoning(
+            being_chosen.as_ref().unwrap_or(config),
+            provider,
+            model,
+            backend,
+        )
     };
     let targets_active_provider = (pending.is_none() || pending == Some(route.provider_id))
         && (provider != ProviderId::Local || backend == route.local_backend);
@@ -141,20 +155,13 @@ pub fn model_picker(app: &App) -> ModelPicker {
             .then(|| open_ai_capabilities.cloned().unwrap_or_else(fallback));
         match provider_capabilities.as_ref().or(open_ai.as_ref()) {
             None => Vec::new(),
-            Some(capabilities) => {
-                let saved = picker_settings
-                    .as_ref()
-                    .and_then(|settings| settings.models.as_ref());
-                get_selectable_model_capabilities(capabilities)
-                    .into_iter()
-                    .map(|entry| CodexModelCapability {
-                        reasoning_preference: saved
-                            .and_then(|saved| saved.get(&entry.model))
-                            .and_then(|saved| saved.reasoning_preference.clone()),
-                        ..entry.clone()
-                    })
-                    .collect()
-            }
+            Some(capabilities) => get_selectable_model_capabilities(capabilities)
+                .into_iter()
+                .map(|entry| CodexModelCapability {
+                    reasoning_preference: picked(&entry.model),
+                    ..entry.clone()
+                })
+                .collect(),
         }
     };
 
@@ -185,33 +192,10 @@ pub fn model_picker(app: &App) -> ModelPicker {
         }
     };
 
-    let current_reasoning = if targets_active_provider || pending.is_none() {
-        route
-            .reasoning
-            .clone()
-            .unwrap_or_else(|| reasoning_level.to_string())
+    let current_reasoning = if targets_active_provider {
+        app.derived.picked_reasoning.clone()
     } else {
-        let stored = picker_settings
-            .as_ref()
-            .and_then(|settings| settings.current_reasoning.clone())
-            .filter(|stored| !stored.is_empty());
-        stored.unwrap_or_else(|| {
-            let capabilities = if pending == Some(ProviderId::Openai) {
-                open_ai_capabilities
-            } else {
-                provider_capabilities.as_ref()
-            };
-            let capability = find_model_capability(capabilities, &current_model);
-            capability
-                .and_then(|capability| capability.default_reasoning_level.clone())
-                .or_else(|| {
-                    capability
-                        .and_then(|capability| capability.supported_reasoning_levels.as_ref())
-                        .and_then(|levels| levels.first())
-                        .map(|level| level.id.clone())
-                })
-                .unwrap_or_else(|| reasoning_level.to_string())
-        })
+        picked(&current_model).unwrap_or_default()
     };
 
     let provider_label = if provider == ProviderId::Local {

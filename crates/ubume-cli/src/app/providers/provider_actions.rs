@@ -12,6 +12,7 @@ use ubume_core::models::model_selection::resolve_catalog_model;
 use ubume_core::provider_launcher::types::{
     ProviderConfig, ProviderId, ProviderRouteMode, ProviderWorkspaceConfig,
 };
+use ubume_core::provider_launcher::workspace_config::saved_model_reasoning;
 use ubume_core::provider_runtime::types::{
     DiagnosticValue, Diagnostics, InventoryFreshness, ProviderModel, ProviderModelDiscoveryResult,
     RouteReadiness,
@@ -88,7 +89,6 @@ pub struct ActivationInput<'a> {
     pub rejected: bool,
     /// Whether the catalog proves the saved model unavailable.
     pub catalog_marks_unavailable: bool,
-    pub session_reasoning_level: &'a str,
 }
 
 /// Decides whether selecting a (non-Local) provider can activate its saved model straight away
@@ -99,9 +99,8 @@ pub struct ActivationInput<'a> {
 /// it. This is what stops a rejected Google model from being retried every time the user
 /// returns to Google.
 ///
-/// Reasoning falls back from the provider's saved reasoning, to the active route's reasoning
-/// when this provider is already active, to the catalog default for Google, and finally to the
-/// session's reasoning level.
+/// Reasoning is what was last picked for that model. Without a pick it is Default, and for
+/// Google the level the catalog names for the model.
 pub fn resolve_provider_activation(input: &ActivationInput<'_>) -> ProviderActivation {
     let ActivationInput {
         provider,
@@ -109,7 +108,6 @@ pub fn resolve_provider_activation(input: &ActivationInput<'_>) -> ProviderActiv
         discovery,
         rejected,
         catalog_marks_unavailable,
-        session_reasoning_level,
     } = *input;
     let provider_config = config
         .providers
@@ -128,25 +126,14 @@ pub fn resolve_provider_activation(input: &ActivationInput<'_>) -> ProviderActiv
         return ProviderActivation::PickModel;
     }
 
-    let active_reasoning = config
-        .active_route
-        .as_ref()
-        .filter(|route| route.provider_id == provider.id)
-        .and_then(|route| route.reasoning.as_deref());
-    let fallback_reasoning = if provider.id == ProviderId::Google {
+    let reasoning = saved_model_reasoning(config, provider.id, saved_model, None).or_else(|| {
         resolve_catalog_model(&discovery.models, saved_model)
-            .and_then(|model| model.default_reasoning_level.as_deref())
-            .unwrap_or("")
-    } else {
-        session_reasoning_level
-    };
+            .filter(|_| provider.id == ProviderId::Google)
+            .and_then(|model| model.default_reasoning_level.clone())
+    });
     ProviderActivation::Activate {
         model: saved_model.to_string(),
-        reasoning: provider_config
-            .and_then(|saved| saved.current_reasoning.as_deref())
-            .or(active_reasoning)
-            .unwrap_or(fallback_reasoning)
-            .to_string(),
+        reasoning: reasoning.unwrap_or_default(),
     }
 }
 

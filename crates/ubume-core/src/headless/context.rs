@@ -13,8 +13,6 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use ubume_text::js;
-
 use crate::config::launch_args::LaunchArgs;
 use crate::config::layered_config::{
     LayeredConfigResult, ResolveLayeredConfigOptions, resolve_layered_config,
@@ -29,7 +27,9 @@ use crate::provider_launcher::provider_identity::{
     LEGACY_GOOGLE_MESSAGE, resolve_provider_identity,
 };
 use crate::provider_launcher::types::{LocalBackendId, ProviderId, ProviderWorkspaceConfig};
-use crate::provider_launcher::workspace_config::load_provider_workspace_config;
+use crate::provider_launcher::workspace_config::{
+    load_provider_workspace_config, saved_model_reasoning,
+};
 use crate::provider_runtime::registry::{ProviderRegistry, effective_provider_runtime};
 use crate::provider_runtime::types::{ProviderBackendKind, ProviderRoute};
 use crate::providers::types::BackendProvider;
@@ -130,19 +130,15 @@ fn select_provider_id(
         .unwrap_or_else(|| "openai".to_string())
 }
 
-/// Whether `item` is `key`, optional whitespace and `=`, as the pattern `^key\s*=` reads.
-fn is_assignment_to(item: &str, key: &str) -> bool {
-    item.strip_prefix(key)
-        .is_some_and(|rest| rest.trim_start_matches(js::is_whitespace).starts_with('='))
-}
-
 /// Builds the route (provider, model, backend, reasoning, local server).
 ///
 /// Model precedence: an explicit `--model` or `-c model=…`, the saved route, the workspace
-/// route, the provider's `currentModel`, the provider default. Reasoning follows the same
-/// chain, with `-c model_reasoning_effort=…` first. Google takes no reasoning default, and an
-/// explicit Google model clears inherited reasoning, because its models carry their own
-/// effort. Claude uses provider-managed effort when no Claude preference was selected.
+/// route, the provider's `currentModel`, the provider default.
+///
+/// Reasoning is what `--reasoning` or `-c model_reasoning_effort=…` says, else what the saved
+/// conversation used with this model, else what was last picked for this model. Codex then
+/// takes what its own configuration says. Otherwise there is none, and the provider's default
+/// applies. An explicit Google model carries its own level.
 fn build_provider_route(
     registry: &ProviderRegistry,
     selected: ProviderId,
@@ -160,16 +156,7 @@ fn build_provider_route(
         .providers
         .as_ref()
         .and_then(|providers| providers.get(&selected));
-    let model_explicit = launch_args.model_override.is_some()
-        || launch_args
-            .config_overrides
-            .iter()
-            .any(|item| is_assignment_to(item, "model"));
-    let reasoning_explicit = launch_args
-        .config_overrides
-        .iter()
-        .any(|item| is_assignment_to(item, "model_reasoning_effort"));
-    let is_google = selected == ProviderId::Google;
+    let model_explicit = launch_args.model_override.is_some() || launch_args.overrides("model");
 
     let model_id = if model_explicit {
         base.model.clone()
@@ -181,21 +168,6 @@ fn build_provider_route(
             .unwrap_or_else(|| registry.get_default_route_model(selected, &base.model))
     };
 
-    let reasoning = if reasoning_explicit {
-        Some(base.reasoning_level.clone())
-    } else if model_explicit && is_google {
-        None
-    } else {
-        saved_route
-            .and_then(|route| route.reasoning.clone())
-            .or_else(|| workspace_route.and_then(|route| route.reasoning.clone()))
-            .or_else(|| provider_override.and_then(|provider| provider.current_reasoning.clone()))
-            .or_else(|| {
-                (!(is_google || selected == ProviderId::Anthropic))
-                    .then(|| base.reasoning_level.clone())
-            })
-    };
-
     let local_backend = (selected == ProviderId::Local).then(|| {
         saved_route
             .and_then(|route| route.local_backend)
@@ -203,6 +175,23 @@ fn build_provider_route(
             .or_else(|| provider_override.and_then(|provider| provider.local_backend))
             .unwrap_or(LocalBackendId::LmStudio)
     });
+
+    let picked = |level: &String| !level.is_empty();
+    let reasoning = if launch_args.overrides("model_reasoning_effort") {
+        Some(base.reasoning_level.clone())
+    } else if model_explicit && selected == ProviderId::Google {
+        None
+    } else {
+        saved_route
+            .filter(|route| route.model_id == model_id)
+            .and_then(|route| route.reasoning.clone())
+            .filter(picked)
+            .or_else(|| {
+                saved_model_reasoning(config, selected, &model_id, local_backend).filter(picked)
+            })
+            .or_else(|| (selected == ProviderId::Openai).then(|| base.reasoning_level.clone()))
+    }
+    .filter(picked);
 
     ProviderRoute {
         provider_id: selected,
@@ -451,22 +440,4 @@ pub fn resolve_execution_context(
         provider: routed,
         saved_sessions,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn assignments_follow_the_reference_pattern() {
-        assert!(is_assignment_to("model=x", "model"));
-        assert!(is_assignment_to("model \u{a0}= x", "model"));
-        assert!(!is_assignment_to("model_reasoning_effort=high", "model"));
-        assert!(is_assignment_to(
-            "model_reasoning_effort=high",
-            "model_reasoning_effort"
-        ));
-        assert!(!is_assignment_to("xmodel=1", "model"));
-        assert!(!is_assignment_to("model", "model"));
-    }
 }

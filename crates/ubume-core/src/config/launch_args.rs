@@ -48,6 +48,16 @@ pub struct LaunchArgs {
     pub import_session: Option<ImportSessionTarget>,
 }
 
+impl LaunchArgs {
+    /// Whether a `-c key=value` override sets `key`.
+    pub fn overrides(&self, key: &str) -> bool {
+        self.config_overrides.iter().any(|item| {
+            item.strip_prefix(key)
+                .is_some_and(|rest| rest.trim_start_matches(js::is_whitespace).starts_with('='))
+        })
+    }
+}
+
 /// The trimmed value, or `None` when it is missing or blank.
 fn normalize_profile_value(value: Option<&str>) -> Option<String> {
     value

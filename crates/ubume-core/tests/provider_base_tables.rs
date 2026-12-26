@@ -202,9 +202,14 @@ fn provider_tables_match_the_reference() {
         );
     }
     for case in &golden.effort_levels {
+        let mut levels = get_claude_code_effort_levels(&case.ids);
+        // Only Ubume has a name for no level.
+        for level in levels.iter_mut().filter(|level| level.id.is_empty()) {
+            assert_eq!(std::mem::take(&mut level.label), "Default");
+        }
         report.check(
             || format!("effort levels {:?}", case.ids),
-            get_claude_code_effort_levels(&case.ids),
+            levels,
             case.levels.clone(),
         );
     }

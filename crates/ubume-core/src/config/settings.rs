@@ -16,7 +16,9 @@ pub const APP_VERSION: &str = if cfg!(debug_assertions) {
 };
 pub const DEFAULT_BACKEND: &str = "codex-subprocess";
 pub const DEFAULT_MODEL: &str = "gpt-5.4";
-pub const DEFAULT_REASONING_LEVEL: &str = "high";
+/// No level: nothing is sent, so the provider's own default applies, or what the user set in
+/// that provider's tool.
+pub const DEFAULT_REASONING_LEVEL: &str = "";
 pub const DEFAULT_LAYOUT_STYLE: &str = "gemini-shell";
 pub const DEFAULT_THEME: &str = "dark";
 pub const DEFAULT_SHOW_BUSY_LOADER: bool = true;
@@ -46,7 +48,8 @@ pub const LEGACY_FALLBACK_MODELS: [&str; 5] = [
     "gpt-5.2",
 ];
 
-const REASONING_LEVELS: [(&str, &str); 7] = [
+const REASONING_LEVELS: [(&str, &str); 8] = [
+    (DEFAULT_REASONING_LEVEL, "Default"),
     ("none", "None"),
     ("minimal", "Minimal"),
     ("low", "Low"),
@@ -134,7 +137,8 @@ pub fn format_backend_label(backend: &str) -> &str {
         .map_or(backend, |item| item.label)
 }
 
-/// The label for a reasoning level: a known label, or the id with each word capitalized.
+/// The label for a reasoning level: a known label, or the id with each word capitalized. No
+/// level is `Default`.
 pub fn format_reasoning_label(reasoning: &str) -> String {
     if let Some((_, label)) = REASONING_LEVELS.iter().find(|(id, _)| *id == reasoning) {
         return (*label).to_string();

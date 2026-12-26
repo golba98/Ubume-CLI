@@ -21,7 +21,7 @@ pub use isolated::IsolatedEnv;
 pub use keys::{KeyCase, KeyStep, rerun_keys};
 pub use loopback::{LoopbackRequest, LoopbackResponse, LoopbackServer};
 pub use pty::PtySession;
-pub use reference::{chromium, oracle_dir, skip, strict};
+pub use reference::{BUILT_IN_REASONING, chromium, oracle_dir, reference_reasoning, skip, strict};
 pub use screen::Screen;
 pub use snapshot::{Snapshots, load_records};
 
