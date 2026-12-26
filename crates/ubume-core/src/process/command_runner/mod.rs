@@ -1037,6 +1037,8 @@ struct Teardown {
     stopping: bool,
     timed_out: bool,
     kill_deadline: Option<Instant>,
+    /// Whether the tree was killed. Nothing more can be done about it then.
+    killed: bool,
 }
 
 impl Worker {
@@ -1192,6 +1194,7 @@ impl Worker {
                 && now >= deadline
             {
                 teardown.kill_deadline = None;
+                teardown.killed = true;
                 self.kill("KILL");
             }
             if !open[0] && !open[1] {
@@ -1239,8 +1242,9 @@ impl Worker {
         let exit_code = status.as_ref().and_then(exit_code_of);
         let signal = status.as_ref().and_then(sys::exit_signal);
 
-        // A leader can exit while a detached descendant ignores the polite request.
-        if !teardown.stopping || !self.group_alive() {
+        // A leader can exit while a detached descendant ignores the polite request. After a
+        // kill, one that still shows is only waiting to be cleared away by the system.
+        if !teardown.stopping || teardown.killed || !self.group_alive() {
             teardown.kill_deadline = None;
             self.stopped.set();
         }

@@ -285,6 +285,38 @@ mod spawning {
         }
     }
 
+    /// The system takes a moment to clear killed programs away. Whoever waits for the end of
+    /// the run must not wait for ever when it is looked at in that moment.
+    #[test]
+    fn a_killed_tree_counts_as_stopped_although_it_still_shows() {
+        let (_dir, cwd) = temp();
+        let script = "trap '' TERM; for _ in 1 2 3 4 5 6 7 8; do sleep 30 & done; echo ready; wait";
+        // Several at once, so that one of them is looked at in that moment.
+        let runs: Vec<_> = (0..8)
+            .map(|_| {
+                let (seen, on_stdout) = collector();
+                let handlers = CommandStreamHandlers {
+                    on_stdout: Some(on_stdout),
+                    ..CommandStreamHandlers::default()
+                };
+                let running = run_command(shell_spec(script, &cwd), handlers, &host(&cwd));
+                (running.unwrap(), seen)
+            })
+            .collect();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        for (running, seen) in &runs {
+            while !seen.lock().unwrap().contains("ready") {
+                assert!(Instant::now() < deadline, "the script did not start");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            running.cancel();
+        }
+        for (running, _) in &runs {
+            assert!(running.stopped().wait_timeout(Duration::from_secs(20)));
+            assert_eq!(running.wait().status, CommandStatus::Canceled);
+        }
+    }
+
     const UTF8_SAMPLE: &str = "é漢字👩🏽\u{200d}💻ñ€";
 
     /// A script writing `bytes` in 7-byte pieces to both streams, so code points span reads.
