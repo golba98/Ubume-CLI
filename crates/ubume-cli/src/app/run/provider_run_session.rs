@@ -12,6 +12,8 @@
 //! 3. **Streaming.** Provider reports are collected by a live render scheduler and written to
 //!    the session at its pace. Every report first checks that its run is still current,
 //!    because a canceled or replaced run can keep reporting.
+//!    An edit that ended well has its files compared with the run's checkpoint, so that its
+//!    row shows the lines that really changed; the end of the run waits for that.
 //! 4. **Completion.** Response and error reports flush pending live updates, then finalize
 //!    the run one timer turn later so the last streamed frame lands before the final one.
 //! 5. **Cleanup.** `app.state.cleanup` is installed to cancel a not-yet-started run, do a
@@ -23,7 +25,7 @@
 //! order; an approval request blocks the provider's thread until it is answered.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
@@ -57,9 +59,11 @@ use ubume_core::providers::types::{
 };
 use ubume_core::session::app_session::SessionAction;
 use ubume_core::session::chat_lifecycle::is_current_run;
+use ubume_core::session::file_versions::FileVersions;
 use ubume_core::session::live_render_scheduler::{LiveRenderScheduler, LiveRenderUpdate};
 use ubume_core::session::persisted_response::PersistedFileActivity;
 use ubume_core::session::prompt_run_timing::PromptRunTiming;
+use ubume_core::session::tool_details::ToolChange;
 use ubume_core::session::types::{
     AssistantEvent, ExternalCliStatus, ResponsePresentation, RunProgressSource, RunStatus,
     RunToolActivity, Screen, ToolAuthorization, ToolStatus,
@@ -206,6 +210,26 @@ pub struct RunSession {
     scheduler: LiveRenderScheduler,
     scheduler_timer: Option<TimerId>,
     observed_tools: IndexMap<String, RunToolActivity>,
+    comparisons: Comparisons,
+}
+
+/// How long the end of a run waits for its edits to be compared.
+const COMPARE_WAIT: Duration = Duration::from_secs(5);
+
+/// The comparing of edited files with what they held before, one tool call after another on a
+/// thread of its own, so that an edit's row shows what really changed.
+#[derive(Default)]
+struct Comparisons {
+    /// Made for the first edit; away while a thread compares.
+    versions: Option<FileVersions>,
+    working: bool,
+    /// The calls still to compare.
+    queue: VecDeque<(String, Vec<ToolChange>)>,
+    /// Every call that was queued, with what comparing found where that differs from what
+    /// the provider said.
+    calls: HashMap<String, Option<Vec<ToolChange>>>,
+    /// Waits for the queue to empty.
+    idle: Vec<Later<App, ()>>,
 }
 
 /// A run's state, shared by everything that works for it.
@@ -797,7 +821,7 @@ fn on_final_answer_observed(app: &mut App, cx: &mut Cx<App>, run_id: i64, respon
     });
 }
 
-fn on_tool_activity(app: &mut App, cx: &mut Cx<App>, run_id: i64, activity: RunToolActivity) {
+fn on_tool_activity(app: &mut App, cx: &mut Cx<App>, run_id: i64, mut activity: RunToolActivity) {
     bench_trace::stream_mark("handler", Some(&activity.command));
     let Some(session) = current_session(app, run_id) else {
         return;
@@ -818,15 +842,27 @@ fn on_tool_activity(app: &mut App, cx: &mut Cx<App>, run_id: i64, activity: RunT
     }
     let bounded = {
         let mut guard = session.borrow_mut();
+        // A later report of a compared call must not bring the provider's lines back.
+        if let Some(Some(changes)) = guard.comparisons.calls.get(&activity.id)
+            && !activity.details.changes.is_empty()
+        {
+            activity.details.changes.clone_from(changes);
+        }
         if guard.is_plan_presentation && guard.plan_seen_tool_ids.insert(activity.id.clone()) {
             // First sight of a tool: mirrors the reducer's insert-only demotion.
             guard.plan_section_content.clear();
         }
         let bounded = guard.tool_output_budget.bound(&activity);
+        // A report need not repeat what an earlier one said about the call.
+        let details = match guard.observed_tools.get(&activity.id) {
+            Some(earlier) => earlier.details.updated(&activity.details).into(),
+            None => activity.details.clone(),
+        };
         guard.observed_tools.insert(
             activity.id.clone(),
-            // Only what the approval update needs is remembered, as the reference does.
+            // Only what a later update needs is remembered, as the reference does.
             RunToolActivity {
+                details,
                 completed_at: ubume_json::Tri::Absent,
                 summary: ubume_json::Tri::Absent,
                 output: None,
@@ -846,6 +882,9 @@ fn on_tool_activity(app: &mut App, cx: &mut Cx<App>, run_id: i64, activity: RunT
         LiveRenderUpdate::Tool { activity: bounded },
     );
     bench_trace::stream_mark("schedule", Some(&command));
+    if activity.status == ToolStatus::Completed {
+        queue_comparison(app, cx, &session, &activity.id);
+    }
     if activity.status == ToolStatus::Running {
         return;
     }
@@ -879,6 +918,137 @@ fn on_tool_activity(app: &mut App, cx: &mut Cx<App>, run_id: i64, activity: RunT
             },
         );
     }
+}
+
+/// Has the files of a call that ended well compared, once. Without a checkpoint of this run
+/// the provider's changes stay.
+fn queue_comparison(app: &mut App, cx: &mut Cx<App>, session: &SharedSession, id: &str) {
+    {
+        let mut guard = session.borrow_mut();
+        let Some(changes) = guard
+            .observed_tools
+            .get(id)
+            .map(|activity| activity.details.changes.clone())
+            .filter(|changes| !changes.is_empty())
+        else {
+            return;
+        };
+        if guard.comparisons.calls.contains_key(id) {
+            return;
+        }
+        if !guard.comparisons.working && guard.comparisons.versions.is_none() {
+            let run_id = guard.plan.run_id;
+            let Some(active) = app
+                .state
+                .active_checkpoint
+                .as_ref()
+                .filter(|active| active.run_id == run_id)
+            else {
+                return;
+            };
+            guard.comparisons.versions = Some(FileVersions::new(
+                Arc::clone(&active.store),
+                active.checkpoint.before.clone(),
+                app.services.host.flavor(),
+            ));
+        }
+        guard.comparisons.calls.insert(id.to_string(), None);
+        guard.comparisons.queue.push_back((id.to_string(), changes));
+    }
+    compare_next(cx, session);
+}
+
+fn compare_next(cx: &mut Cx<App>, session: &SharedSession) {
+    let (run_id, id, changes, mut versions) = {
+        let mut guard = session.borrow_mut();
+        let run_id = guard.plan.run_id;
+        let comparisons = &mut guard.comparisons;
+        if comparisons.working {
+            return;
+        }
+        let Some((id, changes)) = comparisons.queue.pop_front() else {
+            for idle in std::mem::take(&mut comparisons.idle) {
+                idle.settle(cx, ());
+            }
+            return;
+        };
+        let Some(versions) = comparisons.versions.take() else {
+            return;
+        };
+        comparisons.working = true;
+        (run_id, id, changes, versions)
+    };
+    let handle = Rc::clone(session);
+    cx.spawn(
+        "file-versions",
+        move || {
+            let better = versions.compare(&changes);
+            let better = (better != changes).then_some(better);
+            (versions, better)
+        },
+        move |app, cx, (versions, better)| {
+            {
+                let mut guard = handle.borrow_mut();
+                guard.comparisons.working = false;
+                guard.comparisons.versions = Some(versions);
+            }
+            // A run that has ended takes no late update.
+            if current_session(app, run_id).is_none() {
+                return;
+            }
+            if let Some(changes) = better {
+                show_changes(app, cx, &handle, id, changes);
+            }
+            compare_next(cx, &handle);
+        },
+    );
+}
+
+/// Sends a compared call again with its true changes.
+fn show_changes(
+    app: &mut App,
+    cx: &mut Cx<App>,
+    session: &SharedSession,
+    id: String,
+    changes: Vec<ToolChange>,
+) {
+    let activity = {
+        let mut guard = session.borrow_mut();
+        let activity = guard
+            .observed_tools
+            .get_mut(&id)
+            .filter(|activity| activity.status == ToolStatus::Completed)
+            .map(|activity| {
+                activity.details.changes.clone_from(&changes);
+                activity.clone()
+            });
+        guard.comparisons.calls.insert(id, Some(changes));
+        activity
+    };
+    if let Some(activity) = activity {
+        enqueue_live_update(app, cx, session, LiveRenderUpdate::Tool { activity });
+    }
+}
+
+/// Runs `then` once the run's edits are compared, at once when none are being compared. The
+/// finished turn is written to the scrollback once, so its rows have to be right by then.
+fn after_comparisons(
+    app: &mut App,
+    cx: &mut Cx<App>,
+    session: &SharedSession,
+    then: impl FnOnce(&mut App, &mut Cx<App>) + 'static,
+) {
+    if !session.borrow().comparisons.working {
+        return then(app, cx);
+    }
+    let released: Later<App, ()> = Later::new();
+    session.borrow_mut().comparisons.idle.push(released.clone());
+    let timed = released.clone();
+    let timer = cx.set_timeout(COMPARE_WAIT, move |_, cx| timed.settle(cx, ()));
+    released.then(cx, move |app, cx, ()| {
+        cx.clear_timer(timer);
+        then(app, cx);
+    });
 }
 
 /// Reports a run's end to the lifecycle.
@@ -1155,13 +1325,16 @@ fn on_response(app: &mut App, cx: &mut Cx<App>, run_id: i64, response: String) {
     profiler::mark("response_cb_start");
     let handle = Rc::clone(&session);
     poll_late_workspace_activity(app, cx, &session, move |app, cx| {
-        // The late poll took time; the run may have ended meanwhile.
-        if current_session(app, run_id).is_none() {
-            return;
-        }
-        let flushed = flush_live_updates(app, cx, &handle);
-        finish_after_live_flush(app, cx, flushed, move |app, cx| {
-            finalize_response(app, cx, run_id, &response);
+        let waited = Rc::clone(&handle);
+        after_comparisons(app, cx, &waited, move |app, cx| {
+            // Both took time; the run may have ended meanwhile.
+            if current_session(app, run_id).is_none() {
+                return;
+            }
+            let flushed = flush_live_updates(app, cx, &handle);
+            finish_after_live_flush(app, cx, flushed, move |app, cx| {
+                finalize_response(app, cx, run_id, &response);
+            });
         });
     });
 }
@@ -1178,51 +1351,69 @@ fn on_error(
         return;
     };
     app.state.rollover_response_chars = 0;
-    let flushed = flush_live_updates(app, cx, &session);
     let message = message.to_string();
     let raw_output = raw_output.map(str::to_string);
     let evidence = evidence.cloned();
-    finish_after_live_flush(app, cx, flushed, move |app, cx| {
-        let Some(session) = current_session(app, run_id) else {
+    let handle = Rc::clone(&session);
+    after_comparisons(app, cx, &session, move |app, cx| {
+        if current_session(app, run_id).is_none() {
             return;
-        };
-        let (route, turn_id, connection, revision) = {
-            let guard = session.borrow();
-            (
-                guard.plan.route.clone(),
-                guard.plan.turn_id,
-                guard.plan.model_connection.clone(),
-                guard.plan.model_revision,
-            )
-        };
-        let described =
-            describe_run_failure(&message, raw_output.as_deref(), evidence.as_ref(), &route);
-        // The revision makes sure this error cannot reject a model the user has re-selected
-        // since the run started.
-        app.state.selection_coordinator.reject(
-            &connection,
-            &route.model_id,
-            described.failure.clone(),
-            Some(revision),
-        );
-        if described.codex_auth_failure {
-            // Re-probe instead of assuming signed-out: a misclassified error must not block
-            // every later run behind the auth gate.
-            crate::app::models::use_model_catalog::refresh_auth_status(app, cx, false);
         }
-        trace_live_run_diagnostics(app, &session, "failed");
-        finish(
-            app,
-            cx,
-            run_id,
-            turn_id,
-            RunStatus::Failed,
-            RunResult {
-                message: Some(described.failure_message),
-                ..RunResult::default()
-            },
-        );
+        let flushed = flush_live_updates(app, cx, &handle);
+        finish_after_live_flush(app, cx, flushed, move |app, cx| {
+            fail_run(app, cx, run_id, message, raw_output, evidence);
+        });
     });
+}
+
+/// Ends the run with the provider's error.
+fn fail_run(
+    app: &mut App,
+    cx: &mut Cx<App>,
+    run_id: i64,
+    message: String,
+    raw_output: Option<String>,
+    evidence: Option<ProviderFailure>,
+) {
+    let Some(session) = current_session(app, run_id) else {
+        return;
+    };
+    let (route, turn_id, connection, revision) = {
+        let guard = session.borrow();
+        (
+            guard.plan.route.clone(),
+            guard.plan.turn_id,
+            guard.plan.model_connection.clone(),
+            guard.plan.model_revision,
+        )
+    };
+    let described =
+        describe_run_failure(&message, raw_output.as_deref(), evidence.as_ref(), &route);
+    // The revision makes sure this error cannot reject a model the user has re-selected
+    // since the run started.
+    app.state.selection_coordinator.reject(
+        &connection,
+        &route.model_id,
+        described.failure.clone(),
+        Some(revision),
+    );
+    if described.codex_auth_failure {
+        // Re-probe instead of assuming signed-out: a misclassified error must not block
+        // every later run behind the auth gate.
+        crate::app::models::use_model_catalog::refresh_auth_status(app, cx, false);
+    }
+    trace_live_run_diagnostics(app, &session, "failed");
+    finish(
+        app,
+        cx,
+        run_id,
+        turn_id,
+        RunStatus::Failed,
+        RunResult {
+            message: Some(described.failure_message),
+            ..RunResult::default()
+        },
+    );
 }
 
 fn on_progress(app: &mut App, cx: &mut Cx<App>, run_id: i64, update: BackendProgressUpdate) {
@@ -1802,6 +1993,7 @@ pub fn start_provider_run_session(app: &mut App, cx: &mut Cx<App>, plan: Provide
         scheduler: LiveRenderScheduler::new(LIVE_UPDATE_FLUSH_MS, PROGRESS_ONLY_FLUSH_MS),
         scheduler_timer: None,
         observed_tools: IndexMap::new(),
+        comparisons: Comparisons::default(),
     }));
     app.hooks.plan_flow.run.session = Some(Rc::clone(&session));
 
@@ -1902,6 +2094,8 @@ fn cleanup(app: &mut App, cx: &mut Cx<App>, session: &SharedSession) {
     let (tracker, stop, scheduler_timer) = {
         let mut guard = session.borrow_mut();
         guard.scheduler.cancel();
+        guard.comparisons.queue.clear();
+        guard.comparisons.idle.clear();
         (
             guard.activity_tracker.take(),
             guard.stop_provider_run.take(),
