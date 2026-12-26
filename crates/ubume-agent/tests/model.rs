@@ -791,6 +791,22 @@ fn default_sends_neither_thinking_nor_an_effort() {
 }
 
 #[test]
+fn a_model_that_cannot_stop_thinking_shows_it_at_default_too() {
+    let mut want = plain_settings(32_768);
+    want["thinking"] = json!({ "type": "adaptive", "display": "summarized" });
+    assert_eq!(
+        settings_sent(None, HarnessThinking::AlwaysOn, None),
+        want,
+        "no effort is named"
+    );
+    want["output_config"] = json!({ "effort": "low" });
+    assert_eq!(
+        settings_sent(Some("low"), HarnessThinking::AlwaysOn, None),
+        want
+    );
+}
+
+#[test]
 fn a_model_without_adaptive_thinking_gets_a_budget_and_leaves_room_to_answer() {
     for (level, budget) in [("low", 2048), ("medium", 8192), ("high", 16_384)] {
         let mut want = plain_settings(32_768);
@@ -820,8 +836,19 @@ fn a_summary_is_asked_at_the_same_level_with_room_to_think() {
     let compaction = Some(Purpose::Compaction);
     let sent = settings_sent(Some("max"), HarnessThinking::Adaptive, compaction);
     assert_eq!(sent, want);
-    // At Default the summary keeps its own limit and names no level.
-    let sent = settings_sent(None, HarnessThinking::Adaptive, compaction);
+}
+
+#[test]
+fn a_summary_at_default_has_room_for_the_thinking_the_model_does_unasked() {
+    let compaction = Some(Purpose::Compaction);
+    for thinking in [HarnessThinking::Adaptive, HarnessThinking::Budget] {
+        let sent = settings_sent(None, thinking, compaction);
+        assert_eq!(sent, plain_settings(32_768), "{thinking:?}");
+    }
+    let sent = settings_sent(None, HarnessThinking::AlwaysOn, compaction);
+    assert_eq!(sent["max_tokens"], 32_768);
+    // A model that cannot think keeps the summary's own limit.
+    let sent = settings_sent(None, HarnessThinking::Unsupported, compaction);
     assert_eq!(sent, plain_settings(8192));
 }
 

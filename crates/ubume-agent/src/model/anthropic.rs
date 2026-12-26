@@ -280,6 +280,12 @@ fn body(model: &LocalModel, request: &ModelRequest, turns: Vec<Turn>) -> (Value,
     let clamp = |max| history::clamp(max, config.context_window, estimate);
     let mut max_tokens = clamp(request.max_tokens.unwrap_or(config.max_tokens));
     let effort = config.reasoning_effort.as_deref();
+    // A summary has a limit of its own, which thinking, asked for or not, could use up.
+    if config.thinking != HarnessThinking::Unsupported
+        && request.purpose == Some(Purpose::Compaction)
+    {
+        max_tokens = clamp(config.max_tokens.max(max_tokens));
+    }
     let budgeted = effort.filter(|_| config.thinking == HarnessThinking::Budget);
     // Room to think is added to the answer's, out of the model's own limit.
     let budget_tokens = budgeted.map(|effort| {
@@ -291,11 +297,13 @@ fn body(model: &LocalModel, request: &ModelRequest, turns: Vec<Turn>) -> (Value,
         max_tokens = clamp(total);
         budget.min(max_tokens.saturating_sub(1024))
     });
-    let adaptive = effort.is_some() && config.thinking == HarnessThinking::Adaptive;
-    // A summary has a limit of its own, which the thinking before it could use up.
-    if adaptive && request.purpose == Some(Purpose::Compaction) {
-        max_tokens = clamp(config.max_tokens.max(max_tokens));
-    }
+    // A model that cannot stop thinking is asked for it at Default too: it changes nothing but
+    // that the thinking comes back readable.
+    let adaptive = match config.thinking {
+        HarnessThinking::AlwaysOn => true,
+        HarnessThinking::Adaptive => effort.is_some(),
+        HarnessThinking::Budget | HarnessThinking::Unsupported => false,
+    };
     let turns = history::transform(turns, API, &request.model, &normalize_id);
     let mut tools: Vec<Value> = request
         .tools
