@@ -37,7 +37,7 @@ use ubume_core::provider_launcher::types::{
 use ubume_core::provider_launcher::workspace_config::saved_model_reasoning;
 use ubume_core::provider_runtime::context_metadata::ResolveModelContextLengthOptions;
 use ubume_core::provider_runtime::failures::classify_provider_failure;
-use ubume_core::provider_runtime::models::provider_models_to_codex_capabilities;
+use ubume_core::provider_runtime::models::route_models_to_codex_capabilities;
 use ubume_core::provider_runtime::types::{
     ProviderBackendKind, ProviderModelDiscoveryResult, ProviderRoute,
     ProviderRouteValidationRequest, ProviderRouteValidationResult, RouteReadiness,
@@ -499,7 +499,7 @@ fn start(app: &mut App, cx: &mut Cx<App>, mut selection: Selection) {
                 .discover_provider_models(provider, None)
                 .into_result()
         };
-        Some(provider_models_to_codex_capabilities(
+        Some(route_models_to_codex_capabilities(
             &discovery.models,
             &model,
             &*app.services.clock,

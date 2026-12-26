@@ -9,6 +9,10 @@
  * Since the redesign a level belongs to the model it was picked for, and the level the picker
  * starts from is Ubume's own rule. So every level saved here is saved with its model, and
  * `modelPickerCurrentReasoning` is not recorded.
+ *
+ * Ubume also lists the Claude model in use when no list names it, which the reference does not.
+ * So an active Anthropic route here always names a built-in model; what Ubume adds has tests of
+ * its own.
  */
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
@@ -181,6 +185,11 @@ function Harness(props: { context: Record<string, unknown> }) {
 const cases = [];
 for (let index = 0; index < 400; index++) {
   const input = scenario();
+  // After the scenario is drawn, so that every other case stays as it was.
+  const active = input.config.activeRoute as { providerId: string; modelId: string };
+  if (active.providerId === "anthropic" && !builtIn.anthropic!.includes(active.modelId)) {
+    active.modelId = builtIn.anthropic![0]!;
+  }
   const coordinator = new SelectionCoordinator();
   const route = input.config.activeRoute as { providerId: string; localBackend?: string };
   const connectionOf = (providerId: string) =>

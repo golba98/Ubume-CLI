@@ -18,7 +18,7 @@ use ubume_core::provider_launcher::registry::{
 };
 use ubume_core::provider_launcher::types::{ProviderConfig, ProviderId, ProviderWorkspaceOverride};
 use ubume_core::provider_launcher::workspace_config::saved_model_reasoning;
-use ubume_core::provider_runtime::models::provider_models_to_codex_capabilities;
+use ubume_core::provider_runtime::models::route_models_to_codex_capabilities;
 use ubume_core::provider_runtime::registry::{ResolveActiveRouteOptions, provider_backend_kind};
 use ubume_core::provider_runtime::types::{ActiveProviderRoute, ProviderRoute};
 
@@ -398,7 +398,7 @@ fn capabilities(
             ..CatalogContext::new(&services.workspace_root)
         }),
     );
-    Some(provider_models_to_codex_capabilities(
+    Some(route_models_to_codex_capabilities(
         &discovery.models,
         &route.model_id,
         &*services.clock,

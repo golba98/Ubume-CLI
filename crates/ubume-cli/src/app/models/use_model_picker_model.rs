@@ -19,7 +19,9 @@ use ubume_core::provider_launcher::types::{
 };
 use ubume_core::provider_launcher::workspace_config::saved_model_reasoning;
 use ubume_core::provider_runtime::failures::model_recovery_message;
-use ubume_core::provider_runtime::models::provider_models_to_codex_capabilities;
+use ubume_core::provider_runtime::models::{
+    provider_models_to_codex_capabilities, route_models_to_codex_capabilities,
+};
 use ubume_core::provider_runtime::types::{
     ProviderBackendKind, ProviderModelDiscoveryResult, RouteReadiness,
 };
@@ -146,7 +148,13 @@ pub fn model_picker(app: &App) -> ModelPicker {
     };
 
     let provider_capabilities: Option<CodexModelCapabilities> = discovery.as_ref().map(|found| {
-        provider_models_to_codex_capabilities(&found.models, &route.model_id, &*services.clock)
+        // Only the list of the route's own provider gains the model in use.
+        let capabilities_of = if route.provider_id == provider {
+            route_models_to_codex_capabilities
+        } else {
+            provider_models_to_codex_capabilities
+        };
+        capabilities_of(&found.models, &route.model_id, &*services.clock)
     });
     let fallback = || create_fallback_model_capabilities(None, services.clock.now_ms(), None);
 

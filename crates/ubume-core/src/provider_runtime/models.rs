@@ -289,17 +289,41 @@ fn claude_model_in_use(models: &[ProviderModel], current: &str) -> Option<(Provi
 
 /// Presents provider models in the Codex capability shape older consumers read, without
 /// claiming that Codex discovered them. The model named `current_model`, or the first one
-/// when none is named, is the default. A Claude model in use that is not listed is added.
+/// when none is named, is the default. Nothing is added to the list.
+///
+/// Use this for the list of a provider other than the one in use, where `current_model`
+/// belongs elsewhere. For the list of the provider whose model is in use, use
+/// [`route_models_to_codex_capabilities`].
 pub fn provider_models_to_codex_capabilities(
     models: &[ProviderModel],
     current_model: &str,
     clock: &dyn Clock,
 ) -> CodexModelCapabilities {
-    let in_use = claude_model_in_use(models, current_model);
+    capabilities_of(models, None, current_model, clock)
+}
+
+/// [`provider_models_to_codex_capabilities`] for the provider whose model `model_in_use`
+/// is: a Claude model that the list does not name is added, so that it stays described.
+/// Never pass another provider's model here: it would be listed as one of Claude's.
+pub fn route_models_to_codex_capabilities(
+    models: &[ProviderModel],
+    model_in_use: &str,
+    clock: &dyn Clock,
+) -> CodexModelCapabilities {
+    let added = claude_model_in_use(models, model_in_use);
+    capabilities_of(models, added, model_in_use, clock)
+}
+
+fn capabilities_of(
+    models: &[ProviderModel],
+    added: Option<(ProviderModel, bool)>,
+    current_model: &str,
+    clock: &dyn Clock,
+) -> CodexModelCapabilities {
     let capabilities = models
         .iter()
         .map(|model| (model, false))
-        .chain(in_use.iter().map(|(model, hidden)| (model, *hidden)))
+        .chain(added.iter().map(|(model, hidden)| (model, *hidden)))
         .enumerate()
         .map(|(index, (model, hidden))| CodexModelCapability {
             id: model.id.clone(),
