@@ -24,7 +24,8 @@ use ubume_text::js;
 use self::output::SpillDir;
 use self::process::{Bounds, Ending, Process};
 use self::render::{
-    ProcessRead, RunResult, SandboxFacts, process_outcome, render_process_read, render_result,
+    ProcessRead, RunResult, SandboxFacts, last_lines, process_outcome, render_process_read,
+    render_result,
 };
 use crate::context::prompt::order;
 use crate::jobs::{JobEnd, JobRegistry, JobSpec, JobWork};
@@ -463,7 +464,7 @@ impl ShellTool {
         policy: &SandboxPolicy,
         timeout_ms: Option<f64>,
         call: &ToolCall<'_>,
-    ) -> Result<String, ToolError> {
+    ) -> Result<ToolOutput, ToolError> {
         let confined = self.confine(job, policy, &call.session.id)?;
         if call.cancel.is_cancelled() {
             return Err(aborted());
@@ -511,7 +512,7 @@ impl ShellTool {
         if given_up {
             return Err(aborted());
         }
-        Ok(render_result(&RunResult {
+        let result = RunResult {
             exit_code: ending.exit_code,
             signal: ending.signal.map(str::to_string),
             timed_out,
@@ -519,7 +520,13 @@ impl ShellTool {
             stdout,
             stderr,
             denied,
-        }))
+        };
+        let mut output = ToolOutput::text(render_result(&result));
+        if result.signal.is_none() {
+            output.details.exit_code = result.exit_code;
+        }
+        output.details.output_tail = Some(last_lines(&result));
+        Ok(output)
     }
 
     /// Starts a command as a job's work. `end` is told when it ends.
@@ -616,8 +623,7 @@ impl Tool for ShellTool {
             spill: self.spill_dir(&session.host),
         };
         if !arguments.background {
-            let text = self.run(&job, policy, arguments.timeout_ms, call)?;
-            return Ok(ToolOutput::text(text));
+            return self.run(&job, policy, arguments.timeout_ms, call);
         }
         if call.cancel.is_cancelled() {
             return Err(aborted());

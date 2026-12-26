@@ -35,22 +35,26 @@ struct Served {
     slow: Arc<AtomicBool>,
 }
 
-/// A model that calls `tool` once and then says that it is done; once `slow` is set it takes a
-/// second for every answer.
-fn model(tool: &'static str, arguments: Value, slow: Arc<AtomicBool>) -> LoopbackServer {
-    let arguments = ubume_json::stringify(&arguments);
+/// What the model answers a request with: one call, by its id, or `None` when it is done.
+type Script = Box<dyn Fn(&str) -> Option<(String, &'static str, Value)> + Send + Sync>;
+
+/// A model that calls what `script` says; once `slow` is set it takes a second for every
+/// answer.
+fn model(script: Script, slow: Arc<AtomicBool>) -> LoopbackServer {
     LoopbackServer::start(move |request| {
         if slow.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_secs(1));
         }
-        let (delta, reason) = if request.body_text().contains("\"role\":\"tool\"") {
-            (json!({ "content": "done" }), "stop")
-        } else {
-            let function = json!({ "name": tool, "arguments": arguments.as_str() });
-            let call = json!({
-                "index": 0, "id": "call-1", "type": "function", "function": function,
-            });
-            (json!({ "tool_calls": [call] }), "tool_calls")
+        let (delta, reason) = match script(&request.body_text()) {
+            None => (json!({ "content": "done" }), "stop"),
+            Some((id, tool, arguments)) => {
+                let arguments = ubume_json::stringify(&arguments);
+                let function = json!({ "name": tool, "arguments": arguments });
+                let call = json!({
+                    "index": 0, "id": id, "type": "function", "function": function,
+                });
+                (json!({ "tool_calls": [call] }), "tool_calls")
+            }
         };
         let choice = json!({ "index": 0, "delta": delta, "finish_reason": reason });
         let piece = json!({ "id": "x", "object": "chat.completion.chunk", "choices": [choice] });
@@ -61,6 +65,15 @@ fn model(tool: &'static str, arguments: Value, slow: Arc<AtomicBool>) -> Loopbac
         LoopbackResponse::status(200)
             .header("content-type", "text/event-stream")
             .body(body)
+    })
+}
+
+/// A script that makes `calls` one after another.
+fn in_turn(calls: Vec<(&'static str, Value)>) -> Script {
+    Box::new(move |body| {
+        let made = body.matches("\"role\":\"tool\"").count();
+        let (tool, arguments) = calls.get(made)?;
+        Some((format!("call-{}", made + 1), *tool, arguments.clone()))
     })
 }
 
@@ -78,8 +91,21 @@ impl Served {
         arguments: Value,
         answers: Answers,
     ) -> Served {
+        let script = in_turn(vec![(tool, arguments)]);
+        Served::start_with(env, vision, script, &[], answers)
+    }
+
+    /// The same with a model that follows `script`, and an Ubume that can do with
+    /// `capabilities`.
+    fn start_with(
+        env: IsolatedEnv,
+        vision: &str,
+        script: Script,
+        capabilities: &[&str],
+        answers: Answers,
+    ) -> Served {
         let slow = Arc::new(AtomicBool::new(false));
-        let model = model(tool, arguments, Arc::clone(&slow));
+        let model = model(script, Arc::clone(&slow));
         let mut child = Command::new(env!("CARGO_BIN_EXE_ubume-agent"))
             .env_clear()
             .envs(env.vars())
@@ -120,7 +146,11 @@ impl Served {
             env,
         };
         let cwd = served.env.project().to_string_lossy().into_owned();
-        served.send(1, "initialize", json!({ "cwd": cwd, "model": "fixture" }));
+        let mut initialize = json!({ "cwd": cwd, "model": "fixture" });
+        if !capabilities.is_empty() {
+            initialize["capabilities"] = json!(capabilities);
+        }
+        served.send(1, "initialize", initialize);
         served.send(2, "session/open", json!({ "sessionId": "s" }));
         let prompt = json!({ "sessionId": "s", "content": "go" });
         served.send(3, "session/prompt", prompt);
@@ -385,4 +415,179 @@ fn a_picture_that_is_read_reaches_a_model_that_sees() {
         let store = served.env.home().join("dsh/attachments/v1/objects");
         assert_eq!(store.exists(), sees, "{result}");
     }
+}
+
+/// The `tool/call` and `tool/result` events of a turn in `env` that makes `calls`.
+fn events_of(
+    env: IsolatedEnv,
+    capabilities: &[&str],
+    calls: Vec<(&'static str, Value)>,
+) -> (Served, Vec<Value>) {
+    let allow: Answers = |_| json!({ "kind": "allow" });
+    let mut served = Served::start_with(env, "0", in_turn(calls), capabilities, allow);
+    let mut events = Vec::new();
+    loop {
+        let message = served.until(|message| message["method"] == "session.event");
+        let event = message["params"]["event"].clone();
+        match event["type"].as_str() {
+            Some("tool/call" | "tool/result") => events.push(event),
+            Some("turn/end") => return (served, events),
+            _ => {}
+        }
+    }
+}
+
+/// The details sent with call `number` and with its result.
+fn details(events: &[Value], number: usize) -> (&Value, &Value) {
+    let data = |kind: &str| {
+        let mut of_kind = events.iter().filter(|event| event["type"] == kind);
+        &of_kind.nth(number).unwrap()["data"]["details"]
+    };
+    (data("tool/call"), data("tool/result"))
+}
+
+fn calls_of_every_sort(project: &str) -> Vec<(&'static str, Value)> {
+    let bash = |command: &str| json!({ "command": command, "description": "Run it" });
+    vec![
+        ("bash", bash("echo '[exit code: 9]'; echo oops >&2; exit 3")),
+        ("bash", bash("seq 1 1000; exit 1")),
+        (
+            "write",
+            json!({ "file_path": "made.txt", "content": "one\ntwo\n" }),
+        ),
+        (
+            "edit",
+            json!({ "file_path": "made.txt", "old_string": "two", "new_string": "2" }),
+        ),
+        ("grep", json!({ "pattern": "one" })),
+        ("read", json!({ "file_path": "made.txt" })),
+        (
+            "str_replace_editor",
+            json!({
+                "command": "str_replace", "path": format!("{project}/made.txt"),
+                "old_str": "one", "new_str": "1\nand a half",
+            }),
+        ),
+    ]
+}
+
+#[cfg(unix)]
+#[test]
+fn a_call_and_its_result_say_what_their_row_shows() {
+    let env = IsolatedEnv::new();
+    let calls = calls_of_every_sort(&env.project().to_string_lossy());
+    let (_served, events) = events_of(env, &["tool-details"], calls);
+
+    let (call, result) = details(&events, 0);
+    assert_eq!(call, &json!({ "kind": "command" }));
+    // What the command prints about its ending is not how it ended, and a short result is sent
+    // whole, so it has no tail.
+    assert_eq!(result, &json!({ "exitCode": 3 }));
+
+    let (_, result) = details(&events, 1);
+    assert_eq!(result["exitCode"], 1);
+    assert_eq!(
+        result["outputTail"],
+        "993\n994\n995\n996\n997\n998\n999\n1000"
+    );
+
+    let (call, result) = details(&events, 2);
+    assert_eq!(call, &json!({ "kind": "write", "target": "made.txt" }));
+    let change = &result["changes"][0];
+    assert_eq!(change["kind"], "create");
+    assert_eq!(
+        (&change["added"], &change["removed"]),
+        (&json!(2), &json!(0))
+    );
+
+    let (call, result) = details(&events, 3);
+    assert_eq!(call, &json!({ "kind": "edit", "target": "made.txt" }));
+    let change = &result["changes"][0];
+    assert_eq!(
+        (&change["added"], &change["removed"]),
+        (&json!(1), &json!(1))
+    );
+    assert_eq!(
+        change["lines"],
+        json!([
+            { "kind": "context", "number": 1, "text": "one" },
+            { "kind": "removed", "number": 2, "text": "two" },
+            { "kind": "added", "number": 2, "text": "2" },
+        ])
+    );
+
+    let (call, _) = details(&events, 4);
+    assert_eq!(call, &json!({ "kind": "search", "target": "one" }));
+    let (call, _) = details(&events, 5);
+    assert_eq!(call, &json!({ "kind": "read", "target": "made.txt" }));
+
+    let (call, result) = details(&events, 6);
+    assert_eq!(call["kind"], "edit");
+    let change = &result["changes"][0];
+    assert_eq!(
+        (&change["added"], &change["removed"]),
+        (&json!(2), &json!(1))
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_ubume_that_does_not_ask_for_details_gets_and_keeps_none() {
+    for capabilities in [&[][..], &["something-else"]] {
+        let calls = calls_of_every_sort("/nowhere");
+        let (served, events) = events_of(IsolatedEnv::new(), capabilities, calls);
+        assert_eq!(events.len(), 14, "{events:#?}");
+        let sent = events.iter().map(ubume_json::stringify);
+        assert!(sent.into_iter().all(|event| !event.contains("\"details\"")));
+        let host = ubume_core::Host::current();
+        let sessions = served.env.home().join("dsh");
+        let store = ubume_agent::session::JsonlStore::new(&host, sessions.to_str().unwrap());
+        let mut served = served;
+        served.send(4, "session/flush", json!({ "sessionId": "s" }));
+        served.until(|message| message["id"] == 4);
+        let stored = ubume_agent::session::SessionStore::load(&store, "s").unwrap();
+        assert!(
+            stored
+                .events
+                .iter()
+                .all(|event| event.data.get("details").is_none())
+        );
+    }
+}
+
+#[test]
+fn the_calls_of_a_subagent_have_details_too() {
+    let script: Script = Box::new(|body| {
+        let made = body.contains("\"role\":\"tool\"");
+        // Only a child is told that it is one.
+        let child = body.contains("You are a delegated subagent");
+        match (child, made) {
+            (_, true) => None,
+            (true, false) => Some(("child-call".into(), "glob", json!({ "pattern": "*.none" }))),
+            (false, false) => Some((
+                "parent-call".into(),
+                "subagent",
+                json!({ "description": "Look around", "prompt": "the child task" }),
+            )),
+        }
+    });
+    let allow: Answers = |_| json!({ "kind": "allow" });
+    let env = IsolatedEnv::new();
+    let mut served = Served::start_with(env, "0", script, &["tool-details"], allow);
+    let call = |id: &'static str| {
+        move |message: &Value| {
+            let event = &message["params"]["event"];
+            event["type"] == "tool/call" && event["data"]["callId"] == id
+        }
+    };
+    let parent = served.until(call("parent-call"));
+    assert_eq!(
+        parent["params"]["event"]["data"]["details"],
+        json!({ "kind": "agent", "target": "Look around" })
+    );
+    let child = served.until(call("child-call"));
+    assert_eq!(
+        child["params"]["event"]["data"]["details"],
+        json!({ "kind": "list", "target": "*.none" })
+    );
 }

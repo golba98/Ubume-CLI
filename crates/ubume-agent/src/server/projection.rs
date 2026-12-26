@@ -7,7 +7,7 @@ use ubume_json::{Object, Value, json, stringify};
 use ubume_text::js;
 
 /// The longest tool argument and the longest tool result shown, in UTF-16 units.
-const MAX_TOOL_TEXT: usize = 2_000;
+pub(crate) const MAX_TOOL_TEXT: usize = 2_000;
 
 /// The longest error shown.
 const MAX_ERROR_TEXT: usize = 4_000;
@@ -193,6 +193,15 @@ fn pick(from: &Value, keys: &[&str]) -> Object {
         .collect()
 }
 
+/// Passes on what the call or result was logged with for its row, which is only there when
+/// Ubume asked for it.
+fn with_details(mut shown: Object, data: &Value) -> Object {
+    if let Some(details) = data.get("details") {
+        shown.insert("details".into(), details.clone());
+    }
+    shown
+}
+
 /// An event as Ubume gets it, or `None` for one it has no use for. `seq` is the event's place
 /// in the log.
 pub fn project(kind: &str, seq: u64, data: &Value) -> Option<Value> {
@@ -267,6 +276,7 @@ pub fn project(kind: &str, seq: u64, data: &Value) -> Option<Value> {
             let name = field("name").as_str().unwrap_or("");
             let arguments = display_arguments(data.get("arguments"), name);
             shown.insert("arguments".into(), arguments.into());
+            let shown = with_details(shown, data);
             Some(json!({ "type": kind, "seq": seq, "data": shown }))
         }
         "tool/result" => {
@@ -290,6 +300,7 @@ pub fn project(kind: &str, seq: u64, data: &Value) -> Option<Value> {
             if !field("error").is_null() {
                 shown.insert("error".into(), json!({ "message": "Tool failed" }));
             }
+            let shown = with_details(shown, data);
             Some(json!({ "type": kind, "seq": seq, "data": shown }))
         }
         _ => None,

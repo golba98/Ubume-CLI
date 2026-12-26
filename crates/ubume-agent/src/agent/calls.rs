@@ -9,6 +9,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc;
 use std::thread;
 
+use ubume_core::computer_use::browser::tools::safe_browser_url;
+use ubume_core::session::tool_details::{ToolDetails, ToolKind, output_tail};
 use ubume_core::{CancelToken, Latch};
 use ubume_json::{Object, Value};
 use ubume_text::js;
@@ -18,8 +20,9 @@ use super::turn::Turn;
 use super::{Agent, Decision};
 use crate::context::spill;
 use crate::event::{NewEvent, step_data};
-use crate::message::Message;
+use crate::message::{ContentBlock, Message};
 use crate::sandbox::ApprovalOutcome;
+use crate::server::projection::MAX_TOOL_TEXT;
 use crate::session::SessionError;
 use crate::tool::schema::violations;
 use crate::tool::{Tool, ToolCall, ToolError, ToolOutput};
@@ -30,6 +33,62 @@ const MAX_PARALLEL: usize = 10;
 /// `filePathFromExecution`: the tools whose `file_path`, trimmed, says that the model works on a
 /// file, so that the instructions for its folder apply.
 const FILE_TOOLS: [&str; 3] = ["read", "write", "edit"];
+
+/// The most changed files one call reports.
+const MAX_CHANGES: usize = 20;
+
+/// The kind of action a call is and what it acts on, as far as the arguments say. Read here,
+/// where they are all still there.
+fn call_details(name: &str, arguments: &Value) -> ToolDetails {
+    let (kind, key) = match name {
+        "bash" | "pwsh" => (ToolKind::Command, None),
+        "read" | "read_image" => (ToolKind::Read, Some("file_path")),
+        "write" => (ToolKind::Write, Some("file_path")),
+        "edit" => (ToolKind::Edit, Some("file_path")),
+        "str_replace_editor" => match arguments["command"].as_str() {
+            Some("view") => (ToolKind::Read, Some("path")),
+            Some("create") => (ToolKind::Create, Some("path")),
+            _ => (ToolKind::Edit, Some("path")),
+        },
+        "glob" => (ToolKind::List, Some("pattern")),
+        "grep" => (ToolKind::Search, Some("pattern")),
+        "subagent" | "subagent_fork" => (ToolKind::Agent, Some("description")),
+        "send_message" | "interrupt_agent" => (ToolKind::Agent, Some("agent_id")),
+        "browser_open" | "browser_navigate" => (ToolKind::Fetch, Some("url")),
+        _ => (ToolKind::Tool, None),
+    };
+    let target = key.and_then(|key| arguments[key].as_str()).map(|target| {
+        // Tokens in links must not reach the saved chat.
+        let target = match kind {
+            ToolKind::Fetch => safe_browser_url(target),
+            _ => target.to_string(),
+        };
+        js::slice(&target, 0, MAX_TOOL_TEXT as i64).to_string()
+    });
+    ToolDetails::new(kind, target)
+}
+
+/// Keeps the end of a result that Ubume gets only the start of: that is where a failure shows.
+/// A tool that knows what its output is, without the notes around it, has said so already.
+fn bound_details(output: &mut ToolOutput) {
+    let text: String = output
+        .content
+        .iter()
+        .filter_map(|block| match block {
+            ContentBlock::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    // A browser result is shown as its summary, so its text is not to be shown at all.
+    let summarized = output
+        .meta
+        .as_ref()
+        .is_some_and(|meta| meta.get("browserSummary").is_some());
+    let cut = !summarized && js::utf16_len(&text) > MAX_TOOL_TEXT;
+    let tail = output.details.output_tail.take();
+    output.details.output_tail = cut.then(|| tail.unwrap_or_else(|| output_tail(&text)));
+    output.details.changes.truncate(MAX_CHANGES);
+}
 
 /// A call as the model made it.
 pub(super) struct Call {
@@ -255,6 +314,13 @@ impl Agent {
     }
 }
 
+/// One extra key of a log entry, which an older reader ignores.
+fn add_details(rest: &mut Object, details: &ToolDetails) -> Result<(), SessionError> {
+    let value = ubume_json::to_value(details).map_err(SessionError::Failed)?;
+    rest.insert("details".into(), value);
+    Ok(())
+}
+
 /// The calls of a group that are under way.
 struct Group<'c> {
     calls: &'c [Call],
@@ -368,6 +434,8 @@ impl Turn<'_> {
     /// What is done to every result before the model gets it.
     fn finish(&mut self, call: &Call, mut outcome: Outcome) -> Outcome {
         if !outcome.is_final {
+            // Before a long result is shortened for the model.
+            bound_details(&mut outcome.output);
             let context = &self.agent.context;
             let reminder = self.work.reminder.observe(&call.name, &call.arguments);
             let content = std::mem::take(&mut outcome.output.content);
@@ -393,6 +461,10 @@ impl Turn<'_> {
         rest.insert("callId".into(), call.id.as_str().into());
         rest.insert("name".into(), call.name.as_str().into());
         rest.insert("arguments".into(), call.raw.as_str().into());
+        if self.agent.tools.logs_details() {
+            let details = call_details(&call.name, &call.arguments);
+            add_details(&mut rest, &details)?;
+        }
         Ok(self.log("tool/call", rest)?.seq)
     }
 
@@ -408,9 +480,40 @@ impl Turn<'_> {
         if let Some(meta) = output.meta {
             rest.insert("meta".into(), meta);
         }
+        if self.agent.tools.logs_details() && !output.details.is_empty() {
+            add_details(&mut rest, &output.details)?;
+        }
         let data = step_data(self.turn, self.step, rest);
         let entry = NewEvent::append("tool/result", data).from_events(vec![seq]);
         self.agent.session.append(entry)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ubume_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_row_names_what_a_call_acts_on_without_the_secrets_of_a_link() {
+        let opened = json!({ "url": "http://me:secret@localhost:3000/a?token=secret#secret" });
+        let details = call_details("browser_open", &opened);
+        assert_eq!(details.target.as_deref(), Some("http://localhost:3000/a"));
+        let typed = call_details("browser_type", &json!({ "text": "secret" }));
+        assert_eq!(typed, ToolDetails::new(ToolKind::Tool, None));
+        let viewed = call_details(
+            "str_replace_editor",
+            &json!({ "command": "view", "path": "/a" }),
+        );
+        assert_eq!(
+            viewed,
+            ToolDetails::new(ToolKind::Read, Some("/a".to_string()))
+        );
+        // Arguments that are not what they should be name nothing.
+        let odd = call_details("read", &json!({ "file_path": ["a"] }));
+        assert_eq!(odd, ToolDetails::new(ToolKind::Read, None));
+        assert_eq!(call_details("edit", &json!("nonsense")).target, None);
     }
 }

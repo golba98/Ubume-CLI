@@ -1,6 +1,7 @@
 //! `str_replace_editor`. Reference: `dsh-tool-str-replace-editor`. It is held by the same
 //! sandbox and observation rules as `write` and `edit`, but cannot ask for more access.
 
+use ubume_core::session::tool_details::ToolChange;
 use ubume_json::{Object, Value, json};
 use ubume_text::js;
 
@@ -295,7 +296,14 @@ fn list(call: &ToolCall<'_>, root: &FsTarget) -> Result<String, ToolError> {
     ))
 }
 
-fn create(call: &ToolCall<'_>, path: &str, arguments: &Object) -> Result<String, ToolError> {
+/// What the model reads of a change, and the change for its row.
+fn changed(said: String, path: &str, before: Option<&str>, after: &str) -> ToolOutput {
+    let mut output = ToolOutput::text(said);
+    output.details.changes = vec![ToolChange::between(path, before, Some(after))];
+    output
+}
+
+fn create(call: &ToolCall<'_>, path: &str, arguments: &Object) -> Result<ToolOutput, ToolError> {
     let content = required(arguments, "file_text", "create")?;
     let target = target(call, path)?;
     let shown = &target.display_path;
@@ -306,7 +314,8 @@ fn create(call: &ToolCall<'_>, path: &str, arguments: &Object) -> Result<String,
     }
     let intent = call.session.observations.write_intent(&target);
     save(call, &target, content, &intent)?;
-    Ok(format!("New file created successfully at: {shown}"))
+    let said = format!("New file created successfully at: {shown}");
+    Ok(changed(said, path, None, content))
 }
 
 /// The text of a file a command is about to change, and the version the change starts from: a
@@ -333,7 +342,11 @@ fn read_to_change(
     Ok((content, WriteIntent::ReplaceIfVersion(version)))
 }
 
-fn str_replace(call: &ToolCall<'_>, path: &str, arguments: &Object) -> Result<String, ToolError> {
+fn str_replace(
+    call: &ToolCall<'_>,
+    path: &str,
+    arguments: &Object,
+) -> Result<ToolOutput, ToolError> {
     if arguments.get("new_str") == Some(&Value::Null) {
         return Err(ToolError::new(
             "Parameter `new_str` must be omitted or contain a string for command: str_replace",
@@ -387,10 +400,11 @@ fn str_replace(call: &ToolCall<'_>, path: &str, arguments: &Object) -> Result<St
     }
     let after = [&before[..at], new, &before[at + old.len()..]].concat();
     save(call, &target, &after, &intent)?;
-    Ok(format!("The file {shown} has been edited successfully."))
+    let said = format!("The file {shown} has been edited successfully.");
+    Ok(changed(said, path, Some(&before), &after))
 }
 
-fn insert(call: &ToolCall<'_>, path: &str, arguments: &Object) -> Result<String, ToolError> {
+fn insert(call: &ToolCall<'_>, path: &str, arguments: &Object) -> Result<ToolOutput, ToolError> {
     let Some(at) = arguments.get("insert_line").and_then(Value::as_f64) else {
         return Err(ToolError::new(
             "Parameter `insert_line` is required for command: insert",
@@ -415,11 +429,13 @@ fn insert(call: &ToolCall<'_>, path: &str, arguments: &Object) -> Result<String,
     }
     let at = at as usize;
     lines.splice(at..at, new.split('\n'));
-    save(call, &target, &lines.join("\n"), &intent)?;
-    Ok(format!(
+    let after = lines.join("\n");
+    save(call, &target, &after, &intent)?;
+    let said = format!(
         "The file {} has been edited successfully.",
         target.display_path
-    ))
+    );
+    Ok(changed(said, path, Some(&before), &after))
 }
 
 impl Tool for StrReplaceEditor {
@@ -429,16 +445,15 @@ impl Tool for StrReplaceEditor {
 
     fn execute(&self, arguments: &Object, call: &ToolCall<'_>) -> Result<ToolOutput, ToolError> {
         let path = text(arguments, "path").unwrap_or_default();
-        let result = match text(arguments, "command").unwrap_or_default() {
+        match text(arguments, "command").unwrap_or_default() {
             "view" => {
                 let range = arguments.get("view_range").and_then(Value::as_array);
-                view(call, path, range.map(Vec::as_slice))
+                view(call, path, range.map(Vec::as_slice)).map(ToolOutput::text)
             }
             "create" => create(call, path, arguments),
             "str_replace" => str_replace(call, path, arguments),
             "insert" => insert(call, path, arguments),
             other => Err(ToolError::new(format!("unknown command: {other}"))),
-        };
-        result.map(ToolOutput::text)
+        }
     }
 }

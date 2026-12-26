@@ -1,6 +1,8 @@
 //! How a command's ending is worded for the model. Reference: the `render` and `background`
 //! parts of `dsh-tool-bash`; `dsh-tool-pwsh` says the same.
 
+use ubume_core::session::tool_details::output_tail;
+
 use crate::jobs::{JobOutcome, JobStatus};
 use crate::sandbox::{SandboxMode, denial_marker, escalation_hint};
 
@@ -25,6 +27,17 @@ pub struct RunResult {
     pub stderr: StreamOutput,
     /// The mode that refused the command a file, if one seems to have.
     pub denied: Option<SandboxMode>,
+}
+
+/// The last lines a command wrote, without the notes about how it ended.
+pub(super) fn last_lines(result: &RunResult) -> String {
+    let streams = [&result.stdout.text, &result.stderr.text];
+    let written: Vec<&str> = streams
+        .iter()
+        .map(|text| text.trim_end())
+        .filter(|text| !text.is_empty())
+        .collect();
+    output_tail(&written.join("\n"))
 }
 
 /// The result of a command, as the model reads it.
