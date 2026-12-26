@@ -363,6 +363,26 @@ fn equivalent_tool_activity_is_not_repeated_as_progress() {
 }
 
 #[test]
+fn a_file_change_row_is_not_printed() {
+    let run = run(provider(|_, _, handlers| {
+        handlers.event(ProviderEvent::ToolActivity(
+            serde_json::from_value(json!({
+                "id": "f", "command": "Updated x", "status": "completed", "startedAt": 0.0,
+                "details": {"kind": "edit"}
+            }))
+            .expect("a tool activity"),
+        ));
+        handlers.event(progress("f", RunProgressSource::Tool, "Updated x"));
+        handlers.event(ProviderEvent::Response("ok".into()));
+        idle()
+    }));
+    assert_eq!(run.result.exit_code, 0);
+    // The progress line is printed as it was before there was a row, and nothing else.
+    assert!(run.stderr.contains("tool: Updated x"), "{}", run.stderr);
+    assert!(!run.stderr.contains("completed"), "{}", run.stderr);
+}
+
+#[test]
 fn success_without_deltas_prints_the_final_answer() {
     let run = run(provider(|_, _, handlers| {
         handlers.event(ProviderEvent::Response("Final answer".into()));

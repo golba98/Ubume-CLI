@@ -56,6 +56,7 @@ use crate::headless::redact::{Redactor, provider_secrets};
 use crate::host::Host;
 use crate::provider_launcher::types::ProviderId;
 use crate::provider_runtime::registry::ProviderRegistry;
+use crate::providers::codex_json_stream::is_file_change_row;
 use crate::providers::types::{BackendProgressUpdate, ProviderEventKind};
 use crate::session::chat_lifecycle::{RunEventParams, create_run_event};
 use crate::session::conversation::conversation_messages_to_timeline;
@@ -82,6 +83,8 @@ pub const SAVE_DEBOUNCE_MS: u64 = 200;
 const MAX_PROGRESS_ENTRIES: usize = 500;
 /// The most tool rows one run may persist.
 const MAX_TOOL_ACTIVITIES: usize = 1000;
+/// The rows of file changes are saved besides those, with a limit of their own.
+const MAX_FILE_CHANGE_ROWS: usize = 200;
 /// The most prompts kept in the session's recall history.
 const MAX_PROMPT_HISTORY: usize = 50;
 
@@ -594,8 +597,17 @@ impl RunObserver for Recorder {
                 .find(|item| item.id == activity.id)
             {
                 *slot = bounded;
-            } else if run.tool_activities.len() < MAX_TOOL_ACTIVITIES {
-                run.tool_activities.push(bounded);
+            } else {
+                let row = is_file_change_row(activity);
+                let limit = if row {
+                    MAX_FILE_CHANGE_ROWS
+                } else {
+                    MAX_TOOL_ACTIVITIES
+                };
+                let saved = run.tool_activities.iter();
+                if saved.filter(|item| is_file_change_row(item) == row).count() < limit {
+                    run.tool_activities.push(bounded);
+                }
             }
         }
         self.schedule_save(&mut inner);
@@ -1119,6 +1131,7 @@ fn finalize(
         Some(TimelineEvent::Run(run)) => run
             .tool_activities
             .iter()
+            .filter(|tool| !is_file_change_row(tool))
             .map(|tool| format!("{}: {}", tool.status.id(), tool.command))
             .collect::<Vec<_>>()
             .join("\n"),

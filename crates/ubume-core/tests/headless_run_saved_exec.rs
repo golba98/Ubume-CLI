@@ -630,3 +630,62 @@ fn a_failed_final_save_is_reported_to_the_caller_and_leaves_no_lock_behind() {
     let record = world.only_record();
     assert!(!world.locked(&record.metadata.id));
 }
+
+#[test]
+fn file_change_rows_are_saved_apart_from_the_commands() {
+    let world = World::new();
+    let context = world.context(|_, _, handlers| {
+        let tool = |id: String, command: &str, details: serde_json::Value| {
+            handlers.event(ProviderEvent::ToolActivity(
+                serde_json::from_value(serde_json::json!({
+                    "id": id, "command": command, "status": "completed", "startedAt": 0.0,
+                    "details": details
+                }))
+                .expect("a tool activity"),
+            ));
+        };
+        for n in 0..250 {
+            tool(
+                format!("f{n}"),
+                "Updated x",
+                serde_json::json!({"kind": "edit"}),
+            );
+        }
+        for n in 0..1001 {
+            tool(
+                format!("c{n}"),
+                "ls",
+                serde_json::json!({"kind": "command"}),
+            );
+        }
+        handlers.event(ProviderEvent::Response("done".into()));
+        idle()
+    });
+    let (result, _, _) = world.run(world.options(context));
+    result.expect("the run succeeds");
+    let record = world.only_record();
+    let run = record
+        .session
+        .as_ref()
+        .expect("a session")
+        .events
+        .iter()
+        .find_map(|event| match event {
+            TimelineEvent::Run(run) => Some(run),
+            _ => None,
+        })
+        .expect("a run");
+    let count = |command: &str| {
+        run.tool_activities
+            .iter()
+            .filter(|tool| tool.command == command)
+            .count()
+    };
+    assert_eq!((count("Updated x"), count("ls")), (200, 1000));
+    let summary = record.messages[1]
+        .activity_summary
+        .as_deref()
+        .expect("a summary");
+    assert!(summary.starts_with("completed: ls\n"));
+    assert!(!summary.contains("Updated x"));
+}

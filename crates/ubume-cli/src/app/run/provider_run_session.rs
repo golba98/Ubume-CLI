@@ -50,6 +50,7 @@ use ubume_core::provider_runtime::registry::{LocalHarnessSessionGetter, NativeSe
 use ubume_core::provider_runtime::types::{
     ApprovalSurface, ProviderImageAttachment, ProviderRoute, RunIntent as ProviderRunIntent,
 };
+use ubume_core::providers::codex_json_stream::is_file_change_row;
 use ubume_core::providers::codex_transcript::is_noise_line;
 use ubume_core::providers::tool_approval::selected_tool_approval_action;
 use ubume_core::providers::types::{
@@ -836,7 +837,8 @@ fn on_tool_activity(app: &mut App, cx: &mut Cx<App>, run_id: i64, mut activity: 
         .state
         .active_run_capture
         .as_mut()
-        .filter(|capture| capture.run_id == run_id)
+        // The row of a file change is Ubume's own: it is not one of the commands run.
+        .filter(|capture| capture.run_id == run_id && !is_file_change_row(&activity))
     {
         match capture.tools.iter_mut().find(|(id, _)| *id == activity.id) {
             Some(entry) => entry.1.clone_from(&activity.command),
