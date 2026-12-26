@@ -11,6 +11,7 @@ use crate::config::atomic_file::write_text_file_atomic;
 use crate::env::Env;
 use crate::host::Host;
 use crate::process::command_runner::{launch_failure, sys};
+use crate::process::start;
 
 /// Splits an editor setting into the program and its arguments. Single and double quotes
 /// group text and are removed; nothing is expanded or substituted. An unclosed quote or an
@@ -128,15 +129,16 @@ pub type SuspendFn<'a> =
 /// Runs `command` with `args` attached to the terminal and waits for it; a launch failure
 /// or a non-zero exit is an error.
 fn run_editor(command: &str, args: &[String], host: &Host) -> Result<(), String> {
-    let mut child = Command::new(command)
+    let mut editor = Command::new(command);
+    editor
         .args(args)
         .current_dir(&host.cwd)
         .env_clear()
         .envs(host.env.iter())
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit())
-        .spawn()
+        .stderr(Stdio::inherit());
+    let mut child = start::spawn(&mut editor)
         .map_err(|error| launch_failure(&error, command, command).message)?;
     match child.wait() {
         Ok(status) if status.success() => Ok(()),

@@ -4,16 +4,15 @@ use std::os::fd::{AsFd, AsRawFd};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Child, Command, ExitStatus};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
+
+use ubume_core::process::start;
 
 use super::super::process::Ending;
 
 /// Starts `command` in a session of its own, so that it leads a process group and has no
 /// terminal to ask anything on.
 pub(in super::super) fn spawn(command: &mut Command) -> io::Result<Child> {
-    // One command at a time: not every system can make a pipe that another command started at
-    // the same moment does not inherit.
-    static SPAWNING: Mutex<()> = Mutex::new(());
     // SAFETY: between fork and exec only `setsid` is called, which is async-signal-safe.
     unsafe {
         command.pre_exec(|| {
@@ -23,8 +22,7 @@ pub(in super::super) fn spawn(command: &mut Command) -> io::Result<Child> {
             Ok(())
         });
     }
-    let _one = SPAWNING.lock().unwrap_or_else(PoisonError::into_inner);
-    command.spawn()
+    start::spawn(command)
 }
 
 /// Sends `signal` to `target` as `kill` reads it, and gives the error number.
@@ -156,7 +154,7 @@ pub(in super::super) type Stop = Arc<PipeReader>;
 pub(in super::super) type Stopper = PipeWriter;
 
 pub(in super::super) fn stop_pair() -> io::Result<(Stop, Stopper)> {
-    let (stop, stopper) = io::pipe()?;
+    let (stop, stopper) = start::pipe()?;
     Ok((Arc::new(stop), stopper))
 }
 

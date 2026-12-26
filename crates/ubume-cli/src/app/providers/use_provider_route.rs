@@ -34,6 +34,7 @@ use ubume_core::models::selection_coordinator::{
     LocalSelectionChanges, LocalSelectionPhase, SelectedModelStatus, SelectionTransition,
 };
 use ubume_core::process::process_validation::RealFiles;
+use ubume_core::process::start;
 use ubume_core::provider_launcher::launcher::{
     CliSpawner, LaunchCliOptions, ProviderLaunchResult, ProviderLaunchSpec,
     build_provider_launch_spec, command_exists_on_path, launch_cli_command,
@@ -1304,16 +1305,16 @@ pub fn setup_command(app: &App, provider: ProviderId) -> Option<(String, SetupSp
 }
 
 fn start_setup(setup: &SetupSpawn, cwd: &str, env: &Env) -> SetupEnd {
-    let started = std::process::Command::new(&setup.command)
+    let mut command = std::process::Command::new(&setup.command);
+    command
         .args(&setup.args)
         .current_dir(cwd)
         .env_clear()
         .envs(env.iter())
         .stdin(std::process::Stdio::inherit())
         .stdout(std::process::Stdio::inherit())
-        .stderr(std::process::Stdio::inherit())
-        .status();
-    match started {
+        .stderr(std::process::Stdio::inherit());
+    match start::spawn(&mut command).and_then(|mut child| child.wait()) {
         Ok(status) => SetupEnd::Exited(status.code().map(i64::from)),
         Err(error) => {
             SetupEnd::NotStarted(match ubume_core::node_error::code_and_description(&error) {

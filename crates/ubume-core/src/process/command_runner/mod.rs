@@ -31,6 +31,7 @@ use crate::process::output_capture::{OutputBuffer, OutputCapture};
 use crate::process::process_validation::{
     ExecutableValidationOptions, FileProbe, RealFiles, validate_executable_for_spawn,
 };
+use crate::process::start;
 use crate::terminal::terminal_title::{
     TerminalTitleSequenceStripper, TitleOrigin, TitleStream, TitleTraceContext,
 };
@@ -797,9 +798,7 @@ pub(crate) fn spawn_child(
     if new_group {
         sys::start_new_process_group(&mut command);
     }
-    command
-        .spawn()
-        .map_err(|error| launch_failure(&error, executable, &program))
+    start::spawn(&mut command).map_err(|error| launch_failure(&error, executable, &program))
 }
 
 /// The exit code the reference's runtime reports for `status`: none for a signal, and
