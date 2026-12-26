@@ -97,6 +97,9 @@ pub struct Response {
     /// Milliseconds before the answer starts.
     #[serde(default)]
     pub delay: u64,
+    /// Whether the answer waits for the step `answer`.
+    #[serde(default)]
+    pub hold: bool,
     /// A plain answer.
     pub text: Option<String>,
     /// Tool calls: names and arguments.
@@ -144,6 +147,11 @@ pub enum Step {
     },
     /// Calls a method with these parameters and goes on, also when it fails.
     Call(String, Value),
+    /// Waits until the model has been asked for an answer that is held back. What is sent now
+    /// arrives in the middle of a step, however slow the computer is.
+    Asked,
+    /// Lets the answer go that is held back, and waits for the end of the turn.
+    Answer,
     /// Ends the runtime and starts another.
     Restart,
     /// Lets this many milliseconds pass.
