@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `/help` says how to build and run Ubume from its repository with Cargo. It still named an npm script and an `ubume-dev` command that went away with the TypeScript sources.
+- The npm package's links use the repository's exact name.
+
+---
+
 ## [0.2.0] — 2026-12-25
 
 ### Changed
@@ -7,21 +16,14 @@
 - Ubume is now one native program written in Rust. It needs neither Node nor Bun, and looks and behaves like the TypeScript app; the intentional differences are listed in `DIVERGENCES.md`.
 - The agent for local models, its tools and the browser tools are part of the program. The Node harness and its packages are gone.
 - Released as archives on GitHub for macOS (Apple Silicon and Intel) and x64 Linux. The npm package stays at 0.1.18, the TypeScript app.
+- The identity migration from Codexa to Ubume is complete: use `ubume`, `UBUME_*`, `ubume.*` and `--ubume-prompt-policy`. Codexa model names, IDs, protocols, environment settings and `/codexa` model commands are unchanged.
+- Missing user files from Codexa are imported without overwriting current state, and the originals are kept. `CODEXA_DATA_DIR` and `CODEXA_PLAN_DIR` are read only as sources for that import.
 
 ### Removed
 
 - Windows and ARM Linux are not supported in this release.
 - The TypeScript sources and their documentation. They remain in the Git history before this release.
-
----
-
-## Unreleased
-
-### Changed
-
-- Complete Ubume application identity migration: remove deprecated `codexa`, `codexa-dev` and `cxd` entry points, application `CODEXA_*` aliases, `codexa.*` command-line overrides, and `--codexa-prompt-policy`. Use `ubume`, `ubume-dev` / `ubd`, `UBUME_*`, `ubume.*` and `--ubume-prompt-policy`.
-- Preserve Codexa model names, IDs, protocols, environment settings and `/codexa` model commands. Import missing legacy user artifacts into Ubume without overwriting current state; retain custom `CODEXA_DATA_DIR` and `CODEXA_PLAN_DIR` as migration sources only. Legacy originals remain available.
-- Organize maintained documentation by subject under `docs/`; keep generated reports local under ignored `docs/_reports/`.
+- The deprecated `codexa`, `codexa-dev` and `cxd` commands, `CODEXA_*` application aliases, `codexa.*` command-line overrides and `--codexa-prompt-policy`.
 
 ---
 
