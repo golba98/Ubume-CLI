@@ -20,7 +20,7 @@ use crate::models::model_cache::{
     CachedProviderModels, SeedOptions, load_seeded_codex_capabilities, save_cached_provider_models,
 };
 use crate::models::model_catalog::{CatalogContext, catalog_context_key};
-use crate::models::reasoning_control::reconcile_reasoning;
+use crate::models::reasoning_control::{nearest_level, reconcile_reasoning};
 use crate::process::process_validation::RealFiles;
 use crate::provider_runtime::types::{
     ProviderId, ProviderModel, ProviderModelSource, ReasoningControl,
@@ -656,39 +656,24 @@ pub fn get_preferred_model_from_capabilities(
         .map_or_else(|| current_model.to_string(), |model| model.model.clone())
 }
 
-/// The reasoning level to use with `model`: the current one when the model supports it (or
-/// when its levels are unknown), else the model's default, else its first level.
+/// The reasoning level to use with `model` for the one that was picked: the same when the model
+/// offers it, else the nearest one it does offer, and Default for Default. When nothing is known
+/// about the model's levels the pick stays, for the provider to judge.
 pub fn normalize_reasoning_for_model_capabilities(
     model: &str,
     current_reasoning: &str,
     capabilities: Option<&CodexModelCapabilities>,
 ) -> String {
-    let capability = find_model_capability(capabilities, model);
-    if let Some(control) = capability.and_then(|found| found.reasoning_control.as_ref()) {
+    let Some(capability) = find_model_capability(capabilities, model) else {
+        return current_reasoning.to_string();
+    };
+    if let Some(control) = &capability.reasoning_control {
         return reconcile_reasoning(Some(control), current_reasoning);
     }
-    let Some(capability) = capability else {
-        return current_reasoning.to_string();
-    };
-    let Some(supported) = capability
-        .supported_reasoning_levels
-        .as_ref()
-        .filter(|levels| !levels.is_empty())
-    else {
-        return current_reasoning.to_string();
-    };
-    if supported.iter().any(|item| item.id == current_reasoning) {
-        return current_reasoning.to_string();
+    match &capability.supported_reasoning_levels {
+        Some(levels) if !levels.is_empty() => nearest_level(levels, current_reasoning),
+        _ => current_reasoning.to_string(),
     }
-    if let Some(default) = capability
-        .default_reasoning_level
-        .as_ref()
-        .filter(|level| !level.is_empty())
-        && supported.iter().any(|item| item.id == *default)
-    {
-        return default.clone();
-    }
-    supported[0].id.clone()
 }
 
 /// The model list as text: where it came from, then each shown model with its reasoning

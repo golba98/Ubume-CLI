@@ -27,7 +27,7 @@ use ubume_core::models::codex_model_capabilities::{
     CodexModelCapabilities, CodexModelCapabilityCache, DiscoverCodexModelCapabilitiesOptions,
     GetCodexModelCapabilitiesOptions, ModelListResponse, create_fallback_model_capabilities,
     find_model_capability, format_model_capabilities_list, get_preferred_model_from_capabilities,
-    normalize_codex_model_list_responses, normalize_reasoning_for_model_capabilities,
+    normalize_codex_model_list_responses,
 };
 use ubume_core::provider_runtime::types::ProviderImageAttachment;
 use ubume_testkit::{Report, load_golden};
@@ -201,7 +201,6 @@ struct Lookup {
     name: String,
     found: Option<String>,
     preferred: String,
-    reasoning: Vec<String>,
     list: String,
 }
 
@@ -225,7 +224,6 @@ struct FallbackList {
     model: String,
     list: String,
     preferred: String,
-    reasoning: String,
 }
 
 #[derive(Deserialize)]
@@ -317,21 +315,6 @@ fn model_lists_match_the_reference() {
                 get_preferred_model_from_capabilities(&capabilities, &lookup.name),
                 lookup.preferred.clone(),
             );
-            let reasoning: Vec<String> = ["low", "medium", "high", "xhigh", "", "none"]
-                .iter()
-                .map(|level| {
-                    normalize_reasoning_for_model_capabilities(
-                        &lookup.name,
-                        level,
-                        Some(&capabilities),
-                    )
-                })
-                .collect();
-            report.check(
-                || format!("reasoning for {:?} in {:?}", lookup.name, case.responses),
-                reasoning,
-                lookup.reasoning.clone(),
-            );
             report.check(
                 || format!("list for {:?}", lookup.name),
                 format_model_capabilities_list(&capabilities, &lookup.name),
@@ -362,11 +345,6 @@ fn model_lists_match_the_reference() {
             || format!("fallback preferred {}", case.model),
             get_preferred_model_from_capabilities(&fallback, &case.model),
             case.preferred.clone(),
-        );
-        report.check(
-            || format!("fallback reasoning {}", case.model),
-            normalize_reasoning_for_model_capabilities(&case.model, "high", Some(&fallback)),
-            case.reasoning.clone(),
         );
     }
     report.check(

@@ -297,9 +297,6 @@ for (let index = 0; index < 500; index += 1) {
       name,
       found: models.findModelCapability(capabilities, name)?.id ?? null,
       preferred: models.getPreferredModelFromCapabilities(capabilities, name),
-      reasoning: ["low", "medium", "high", "xhigh", "", "none"].map((level) =>
-        models.normalizeReasoningForModelCapabilities(name, level, capabilities),
-      ),
       list: models.formatModelCapabilitiesList(capabilities, name),
     }));
   }
@@ -319,7 +316,6 @@ const fallbackLists = ["gpt-5.4", "missing", "gpt-5.2"].map((model) => ({
   model,
   list: models.formatModelCapabilitiesList(fallbackCapabilities, model),
   preferred: models.getPreferredModelFromCapabilities(fallbackCapabilities, model),
-  reasoning: models.normalizeReasoningForModelCapabilities(model, "high", fallbackCapabilities),
 }));
 const erroredList = models.formatModelCapabilitiesList(
   models.createFallbackModelCapabilities(new Error("app-server exited"), { discoveredAt: 1 }),

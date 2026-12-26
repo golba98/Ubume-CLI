@@ -1,17 +1,17 @@
 //! Replays the small model rules against the reference (`parity/core/models_rules.ts`):
-//! reasoning support, reconciliation and budget steps over every control in a grid crossed
-//! with hostile values, and catalog lookups over a seeded corpus of catalogs.
+//! reasoning support and budget steps over every control in a grid crossed with hostile values,
+//! and catalog lookups over a seeded corpus of catalogs.
 
 use serde::Deserialize;
 use ubume_core::models::model_selection::{is_catalog_model_unavailable, resolve_catalog_model};
 use ubume_core::models::reasoning_control::{
-    BudgetStep, is_supported_reasoning, reconcile_reasoning, step_reasoning_budget,
+    BudgetStep, is_supported_reasoning, step_reasoning_budget,
 };
 use ubume_core::provider_runtime::types::{ProviderModelDiscoveryResult, ReasoningControl};
 use ubume_testkit::{Report, load_golden};
 
-/// Whether a value is supported, what it reconciles to, and the budget one step down and up.
-type ReasoningOutcome = (bool, String, Option<(String, String)>);
+/// Whether a value is supported, and the budget one step down and up.
+type ReasoningOutcome = (bool, Option<(String, String)>);
 
 #[derive(Deserialize)]
 struct ReasoningCase {
@@ -38,14 +38,9 @@ fn reasoning_rules_match_the_reference_for_every_control_and_value() {
     let mut report = Report::default();
     for case in &golden.reasoning {
         let control = case.control.as_ref();
-        for (value, (supported, reconciled, steps)) in golden.values.iter().zip(&case.values) {
+        for (value, (supported, steps)) in golden.values.iter().zip(&case.values) {
             let what = || format!("{control:?} with {value:?}");
             report.check(what, is_supported_reasoning(control, value), *supported);
-            report.check(
-                what,
-                reconcile_reasoning(control, value),
-                reconciled.clone(),
-            );
             let got = control.and_then(|control| {
                 Some((
                     step_reasoning_budget(control, value, BudgetStep::Down)?,

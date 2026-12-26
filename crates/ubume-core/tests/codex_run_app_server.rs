@@ -671,20 +671,24 @@ fn fallback_keeps_models_but_does_not_invent_reasoning_support() {
 }
 
 #[test]
-fn normalizes_reasoning_by_keeping_valid_values_and_clamping_invalid_ones() {
+fn a_picked_level_stays_or_becomes_the_nearest_one_codex_lists() {
     let capabilities = sample_capabilities();
-    assert_eq!(
-        normalize_reasoning_for_model_capabilities("gpt-5.4", "high", Some(&capabilities)),
-        "high"
-    );
-    assert_eq!(
-        normalize_reasoning_for_model_capabilities(
-            "gpt-5.1-codex-mini",
-            "xhigh",
-            Some(&capabilities)
-        ),
-        "medium"
-    );
+    for (model, picked, used) in [
+        ("gpt-5.4", "high", "high"),
+        ("gpt-5.4", "max", "xhigh"),
+        ("gpt-5.4", "minimal", "low"),
+        ("gpt-5.4", "", ""),
+        ("gpt-5.1-codex-mini", "xhigh", "high"),
+        ("gpt-5.1-codex-mini", "low", "medium"),
+        // Codex judges a level for a model that it did not describe.
+        ("missing-model", "xhigh", "xhigh"),
+    ] {
+        assert_eq!(
+            normalize_reasoning_for_model_capabilities(model, picked, Some(&capabilities)),
+            used,
+            "{model} {picked}"
+        );
+    }
 }
 
 #[test]
