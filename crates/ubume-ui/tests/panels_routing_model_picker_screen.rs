@@ -3,8 +3,7 @@
 //! and the props changes made while the picker is open.
 //!
 //! What the keys do is also recorded apart from the frames, in `snapshots/ui/model_picker_screen`,
-//! and typed again from that recording alone. The thinking-budget editor's keys, whose frames
-//! `panels_generic_simple_pickers` replays, are recorded here too.
+//! and typed again from that recording alone.
 
 #[path = "panels_routing_support/keys.rs"]
 mod keys;
@@ -16,16 +15,12 @@ use panels_routing_support::{ContextsJson, LayoutJson, picker_layout};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use ubume_core::models::codex_model_capabilities::CodexModelCapability;
-use ubume_core::provider_runtime::types::ReasoningControl;
 use ubume_term::input::Key;
 use ubume_testkit::{KeyCase, Report, load_golden, rerun_keys};
 use ubume_ui::layout::{AppLayoutBudget, BottomChromeBudget, LayoutMode, PanelLayout};
 use ubume_ui::panels::model_picker_screen::{
     DEFAULT_MODEL_PICKER_PROVIDER_LABEL, ModelPickerAction, ModelPickerProps, ModelPickerState,
     PickerLayout, view,
-};
-use ubume_ui::panels::reasoning_budget_picker::{
-    self, ReasoningBudgetPickerAction, ReasoningBudgetPickerProps, ReasoningBudgetPickerState,
 };
 
 #[derive(Deserialize, Clone)]
@@ -494,136 +489,4 @@ fn model_picker_keys_match_the_reference() {
         "panels_routing_model_picker_keys",
         "ui/model_picker_screen",
     );
-}
-
-// ─── Thinking-budget editor ──────────────────────────────────────────────────
-
-/// The cases of the simple pickers' golden that open the editor on its own.
-#[derive(Deserialize)]
-struct BudgetGolden {
-    direct: Vec<BudgetCase>,
-}
-
-#[derive(Deserialize)]
-struct BudgetCase {
-    control: ReasoningControl,
-    value: String,
-    initial: Recorded,
-    frames: Vec<StepFrame>,
-    columns: usize,
-}
-
-#[derive(Clone)]
-struct Budget {
-    control: ReasoningControl,
-    state: ReasoningBudgetPickerState,
-}
-
-impl Budget {
-    fn open(control: ReasoningControl, value: &str) -> Budget {
-        let state = ReasoningBudgetPickerState::new(&control, value);
-        Budget { control, state }
-    }
-
-    fn view(&self, focused: bool) -> ubume_layout::Element {
-        let control = &self.control;
-        reasoning_budget_picker::view(
-            &ReasoningBudgetPickerProps { control, focused },
-            &self.state,
-        )
-    }
-}
-
-impl Driven for Budget {
-    fn key(
-        &mut self,
-        rendered: &Self,
-        input: &str,
-        key: &Key,
-        focused: bool,
-        focus: &mut bool,
-        _now: f64,
-    ) -> Vec<Value> {
-        if key.tab {
-            *focus = true;
-        }
-        let control = &self.control;
-        self.state
-            .input(
-                &rendered.state,
-                input,
-                key,
-                &ReasoningBudgetPickerProps { control, focused },
-            )
-            .into_iter()
-            .map(|action| match action {
-                ReasoningBudgetPickerAction::Select(value) => json!(format!("select:{value}")),
-                ReasoningBudgetPickerAction::Cancel => json!("cancel"),
-            })
-            .collect()
-    }
-}
-
-fn budget_state(budget: &Budget) -> Value {
-    json!({ "draft": budget.state.draft, "typed": budget.state.entry })
-}
-
-#[test]
-fn budget_editor_keys_match_the_reference() {
-    let golden: BudgetGolden = load_golden("ui", "panels_generic_simple_pickers.json");
-    let mut report = Report::default();
-    let mut cases = Vec::new();
-    for case in &golden.direct {
-        let mut budget = Budget::open(case.control.clone(), &case.value);
-        let what = |step: &str| format!("budget editor {:?} {step}", case.value);
-        let mut recorded = KeyCase {
-            case: what("").trim_end().to_string(),
-            props: json!({ "control": case.control, "value": case.value }),
-            calls: Vec::new(),
-            state: budget_state(&budget),
-            steps: Vec::new(),
-        };
-        let mut ink = InkInput::new();
-        check_frame(
-            &mut report,
-            || what("initial"),
-            &budget.view(ink.focused),
-            case.columns,
-            &case.initial.frame,
-        );
-        for (index, step) in case.frames.iter().enumerate() {
-            let calls = ink.step(&mut budget, step.write.as_deref(), step.wait);
-            recorded.steps.push(keys::step(
-                step.write.as_deref(),
-                step.wait,
-                calls.clone(),
-                budget_state(&budget),
-            ));
-            report.check(
-                || what(&format!("calls after step {index} {:?}", step.write)),
-                calls,
-                step.calls.clone(),
-            );
-            check_frame(
-                &mut report,
-                || what(&format!("frame after step {index} {:?}", step.write)),
-                &budget.view(ink.focused),
-                case.columns,
-                &step.frame,
-            );
-        }
-        cases.push(recorded);
-    }
-    report.finish("budget editor keys");
-    keys::record("ui/reasoning_budget_picker", &cases);
-    rerun_keys("ui/reasoning_budget_picker", "keys", |case| {
-        let control = serde_json::from_value(case.props["control"].clone()).expect("a control");
-        let value = case.props["value"].as_str().expect("a value");
-        keys::rerun(
-            case,
-            Budget::open(control, value),
-            budget_state,
-            |_, _, _| {},
-        )
-    });
 }
