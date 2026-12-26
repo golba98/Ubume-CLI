@@ -9,6 +9,7 @@ use std::collections::HashMap;
 
 use ubume_text::sanitize::sanitize_terminal_output;
 
+use super::tool_details::output_tail;
 use super::types::{RunToolActivity, TimelineEvent};
 use crate::time::{Zone, format_time};
 
@@ -43,7 +44,8 @@ impl ToolOutputBudget {
     ///
     /// A cut ends at a character boundary, never inside a character, and sets
     /// `output_truncated` so the user knows the output is incomplete. A byte order mark at
-    /// the start of a cut output is dropped, as the reference's decoder drops it.
+    /// the start of a cut output is dropped, as the reference's decoder drops it. The end of a
+    /// cut output is kept in the details, because that is where a failure shows.
     pub fn bound(&mut self, activity: &RunToolActivity) -> RunToolActivity {
         let Some(output) = activity.output.as_deref() else {
             return activity.clone();
@@ -67,9 +69,14 @@ impl ToolOutputBudget {
             output
         };
         self.sizes.insert(activity.id.clone(), bounded.len());
+        let mut details = activity.details.clone();
+        if over && details.output_tail.is_none() {
+            details.output_tail = Some(output_tail(output));
+        }
         RunToolActivity {
             output: Some(bounded.to_string()),
             output_truncated: Some(activity.output_truncated.unwrap_or(false) || over),
+            details,
             ..activity.clone()
         }
     }

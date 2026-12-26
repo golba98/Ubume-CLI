@@ -937,6 +937,7 @@ fn update_tool_authorization(
         output: None,
         output_truncated: None,
         stream_seq: None,
+        details: Default::default(),
     });
     let status = if matches!(
         authorization,

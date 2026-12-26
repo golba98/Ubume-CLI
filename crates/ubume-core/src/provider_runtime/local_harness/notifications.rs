@@ -260,6 +260,7 @@ fn tool_activity(
         output: None,
         output_truncated: None,
         stream_seq: None,
+        details: Default::default(),
     }
 }
 

@@ -694,6 +694,7 @@ impl Shared {
                 output: Some(output),
                 output_truncated: None,
                 stream_seq: None,
+                details: Default::default(),
             }
         } else {
             RunToolActivity {
@@ -711,6 +712,7 @@ impl Shared {
                 output: None,
                 output_truncated: None,
                 stream_seq: None,
+                details: Default::default(),
             }
         };
         self.options

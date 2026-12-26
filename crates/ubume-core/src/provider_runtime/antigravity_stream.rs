@@ -300,6 +300,7 @@ impl AntigravityStreamParser {
                     output: None,
                     output_truncated: None,
                     stream_seq: None,
+                    details: Default::default(),
                 }));
             self.tools.insert(
                 id.clone(),
@@ -336,6 +337,7 @@ impl AntigravityStreamParser {
             output: Some(output),
             output_truncated: None,
             stream_seq: None,
+            details: Default::default(),
         };
         self.handlers.event(ProviderEvent::ToolActivity(activity));
     }

@@ -319,6 +319,7 @@ fn tool_output_is_bounded_like_the_reference() {
                 output: output.clone(),
                 output_truncated: item["outputTruncated"].as_bool(),
                 stream_seq: None,
+                details: Default::default(),
             };
             let result = budget.bound(&tool);
             let got = result.output.as_deref().unwrap_or("");

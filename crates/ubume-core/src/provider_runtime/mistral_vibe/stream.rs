@@ -239,6 +239,7 @@ impl VibeStreamParser {
             output: None,
             output_truncated: None,
             stream_seq: None,
+            details: Default::default(),
         }
     }
 
@@ -319,6 +320,7 @@ impl VibeStreamParser {
                 output: Some(output),
                 output_truncated: None,
                 stream_seq: None,
+                details: Default::default(),
             });
             return true;
         }
@@ -393,6 +395,7 @@ impl VibeStreamParser {
             output: Some(content),
             output_truncated: None,
             stream_seq: None,
+            details: Default::default(),
         });
     }
 

@@ -104,6 +104,7 @@ fn tool(id: &str, command: &str, status: ToolStatus, completed_at: Option<f64>) 
         output: None,
         output_truncated: None,
         stream_seq: None,
+        details: Default::default(),
     }
 }
 

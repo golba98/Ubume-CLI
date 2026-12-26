@@ -151,6 +151,7 @@ impl LocalHarnessRunner for ScriptedHarness {
                 output: None,
                 output_truncated: None,
                 stream_seq: None,
+                details: Default::default(),
             }));
         }
         script.outcome.clone().map_err(HarnessError::new)

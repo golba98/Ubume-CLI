@@ -95,6 +95,7 @@ pub fn provider(kind: &str, gate: PathBuf) -> Option<Arc<Scripted>> {
                             output: finished.then(|| "keep\n".to_string()),
                             output_truncated: None,
                             stream_seq: None,
+                            details: Default::default(),
                         };
                         handlers.event(ProviderEvent::ToolActivity(activity(
                             ToolStatus::Running,

@@ -165,6 +165,7 @@ impl ClaudeToolParser {
                         output: None,
                         output_truncated: None,
                         stream_seq: None,
+                        details: Default::default(),
                     }));
             } else if kind == Some("tool_result")
                 && let Some(Value::String(id)) = block.get("tool_use_id")
@@ -214,6 +215,7 @@ impl ClaudeToolParser {
                         output: Some(output),
                         output_truncated: None,
                         stream_seq: None,
+                        details: Default::default(),
                     }));
                 self.tools.remove(id);
             }

@@ -592,6 +592,7 @@ impl CodexTranscriptStreamParser {
             output: None,
             output_truncated: None,
             stream_seq: None,
+            details: Default::default(),
         }));
     }
 
@@ -620,6 +621,7 @@ impl CodexTranscriptStreamParser {
             output: None,
             output_truncated: None,
             stream_seq: None,
+            details: Default::default(),
         }));
         self.active_tool = Some(tool);
     }

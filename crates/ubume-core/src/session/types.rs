@@ -11,6 +11,7 @@
 use serde::{Deserialize, Serialize};
 use ubume_json::Tri;
 
+use super::tool_details::{self, ToolDetails};
 use crate::clock::Millis;
 use crate::config::runtime_types::ResolvedRuntimeConfig;
 use crate::workspace::types::{RunActivitySummary, RunFileActivity};
@@ -176,6 +177,13 @@ pub struct RunToolActivity {
     /// Order within the turn, against thinking blocks and response segments.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stream_seq: Option<u64>,
+    /// What the row shows besides the command, where the provider says it.
+    #[serde(
+        default,
+        deserialize_with = "tool_details::read_leniently",
+        skip_serializing_if = "ToolDetails::is_empty"
+    )]
+    pub details: Box<ToolDetails>,
 }
 
 crate::string_enum! {
