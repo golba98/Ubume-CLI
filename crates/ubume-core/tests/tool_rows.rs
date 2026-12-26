@@ -16,7 +16,7 @@ use ubume_core::providers::codex_json_stream::{
 use ubume_core::providers::codex_transcript::{CodexTranscriptStreamParser, TranscriptEvent};
 use ubume_core::providers::types::{ProviderEvent, RecordingHandlers, SharedRunHandlers};
 use ubume_core::session::tool_details::{ChangeLineKind, ToolChange, ToolKind};
-use ubume_core::session::types::{RunToolActivity, ToolStatus};
+use ubume_core::session::types::{RunToolActivity, ToolAuthorization, ToolStatus};
 use ubume_json::{Value, json};
 
 fn clock() -> Arc<dyn Clock> {
@@ -858,4 +858,83 @@ fn acp_diffs_become_changes_once_the_call_completed() {
     let large = "line\n".repeat(100_000);
     let reports = acp(&[call("edit", json!({"content": [diff(json!(large), "y")]}))]);
     assert_eq!(changes(&reports[0]), ["edit a +? -?"]);
+}
+
+#[test]
+fn codex_paths_over_the_limit_are_left_out_and_the_command_is_shortened() {
+    let long = "é".repeat(5000);
+    let item = |changes: Value| json!({"id": "f", "type": "file_change", "status": "completed", "changes": changes});
+    let reports = codex_tools(&[("completed", item(json!([{"path": long, "kind": "update"}])))]);
+    assert!(reports[0].details.changes.is_empty());
+    assert!(reports[0].command.len() <= 4096);
+    assert!(reports[0].command.starts_with("Updated é"));
+    assert!(is_file_change_row(&reports[0]));
+
+    let mixed = json!([{"path": long, "kind": "add"}, {"path": "a", "kind": "add"}]);
+    let reports = codex_tools(&[("completed", item(mixed))]);
+    assert_eq!(changes(&reports[0]), ["create a +? -?"]);
+
+    // The progress line stays as the reference has it.
+    let events = codex(&[("completed", item(json!([{"path": long, "kind": "update"}])))]);
+    assert!(events.iter().any(|event| matches!(
+        event,
+        CodexJsonEvent::Progress(update) if update.text == format!("Updated {long}")
+    )));
+}
+
+#[test]
+fn a_file_change_row_whose_run_was_stopped_is_still_one() {
+    let mut reports = codex_tools(&[(
+        "started",
+        json!({"id": "f", "type": "file_change", "changes": [{"path": "a", "kind": "update"}]}),
+    )]);
+    reports[0].authorization = Some(ToolAuthorization::Cancelled);
+    assert!(is_file_change_row(&reports[0]));
+    reports[0].authorization = Some(ToolAuthorization::Requested);
+    assert!(!is_file_change_row(&reports[0]));
+}
+
+#[test]
+fn a_file_change_without_a_status_is_running_and_keeps_its_start() {
+    let mut parser = CodexJsonStreamParser::new();
+    let clock = ManualClock::new(1000.0);
+    let mut reports = Vec::new();
+    for phase in ["started", "completed"] {
+        let item =
+            json!({"id": "f", "type": "file_change", "changes": [{"path": "a", "kind": "update"}]});
+        let line = ubume_json::stringify(&json!({"type": format!("item.{phase}"), "item": item}));
+        let _ = parser.feed_line(&line, &clock, &mut |event| {
+            if let CodexJsonEvent::ToolActivity(activity) = event {
+                reports.push(activity);
+            }
+        });
+        clock.advance(std::time::Duration::from_secs(5));
+    }
+    assert_eq!(reports[0].status, ToolStatus::Running);
+    assert_eq!(reports[1].status, ToolStatus::Completed);
+    assert_eq!(
+        (reports[0].started_at, reports[1].started_at),
+        (1000.0, 1000.0)
+    );
+    assert_eq!(reports[1].completed_at, ubume_json::Tri::Value(6000.0));
+}
+
+#[test]
+fn another_providers_row_that_only_looks_similar_is_no_file_change_row() {
+    let mut reports = codex_tools(&[(
+        "completed",
+        json!({"id": "f", "type": "file_change", "changes": [{"path": "x", "kind": "update"}]}),
+    )]);
+    let row = reports.remove(0);
+    assert!(is_file_change_row(&row));
+    let with_output = RunToolActivity {
+        output: Some("done".to_string()),
+        ..row.clone()
+    };
+    assert!(!is_file_change_row(&with_output));
+    let with_authorization = RunToolActivity {
+        authorization: Some(ToolAuthorization::Requested),
+        ..row
+    };
+    assert!(!is_file_change_row(&with_authorization));
 }

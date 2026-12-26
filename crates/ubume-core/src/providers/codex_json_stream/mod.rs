@@ -22,8 +22,10 @@ use ubume_text::{js, normalize_line_breaks};
 use self::js_value::{JsValue, get_optional, is_nullish, or_else, to_js_string, truthy};
 use crate::clock::Clock;
 use crate::providers::types::{BackendProgressUpdate, ProviderEvent};
-use crate::session::tool_details::{CHANGED_FILES, ToolChange, ToolDetails, ToolKind, target_text};
-use crate::session::types::{RunProgressSource, RunToolActivity, ToolStatus};
+use crate::session::tool_details::{
+    CHANGED_FILES, PATH_BYTES, ToolChange, ToolDetails, ToolKind, target_text,
+};
+use crate::session::types::{RunProgressSource, RunToolActivity, ToolAuthorization, ToolStatus};
 
 /// One report from the parser, in the order the reference calls its handlers.
 #[derive(Debug, Clone, PartialEq)]
@@ -256,14 +258,30 @@ fn changed_files(item: &JsValue) -> Vec<(&str, ToolKind)> {
         .collect()
 }
 
+/// The command of a file change's row, cut at the end when a path makes it too long.
+fn shortened(mut command: String) -> String {
+    if command.len() > PATH_BYTES {
+        let mut end = PATH_BYTES - '…'.len_utf8();
+        while !command.is_char_boundary(end) {
+            end -= 1;
+        }
+        command.truncate(end);
+        command.push('…');
+    }
+    command
+}
+
 /// Whether `activity` is the row of a `file_change` item. The reference reports these as
 /// progress only, so whatever prints activities for other programs leaves them out.
 pub fn is_file_change_row(activity: &RunToolActivity) -> bool {
     matches!(
         activity.details.kind,
         Some(ToolKind::Edit | ToolKind::Create | ToolKind::Delete)
-    ) && activity.authorization.is_none()
-        && activity.output.is_none()
+    ) && matches!(
+        // A row that was still running when its run was stopped is marked cancelled.
+        activity.authorization,
+        None | Some(ToolAuthorization::Cancelled)
+    ) && activity.output.is_none()
         && ["Created ", "Updated ", "Deleted ", "Applied "]
             .iter()
             .any(|verb| activity.command.starts_with(verb))
@@ -478,6 +496,7 @@ impl CodexJsonStreamParser {
         if status == ToolStatus::Completed {
             details.changes = files
                 .iter()
+                .filter(|(path, _)| path.len() <= PATH_BYTES)
                 .take(CHANGED_FILES)
                 .map(|(path, kind)| ToolChange::unknown(*path, *kind))
                 .collect();
@@ -499,7 +518,7 @@ impl CodexJsonStreamParser {
         let activity = RunToolActivity {
             authorization: None,
             id: to_js_string(item.get("id")),
-            command,
+            command: shortened(command),
             status,
             started_at,
             completed_at,
