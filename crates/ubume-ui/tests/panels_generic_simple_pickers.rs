@@ -281,16 +281,9 @@ fn replay(
     columns: usize,
     initial: &Recorded,
     frames: &[StepFrame],
-    case: (&str, Value),
-) -> KeyCase {
+) -> Vec<KeyStep> {
     let mut ink = InkInput::new();
-    let mut keys = KeyCase {
-        case: case.0.to_string(),
-        props: case.1,
-        calls: Vec::new(),
-        state: panel.recorded_state(ink.focused),
-        steps: Vec::new(),
-    };
+    let mut steps = Vec::new();
     report.check(
         || what("initial calls"),
         Vec::<Value>::new(),
@@ -317,14 +310,25 @@ fn replay(
             columns,
             &step.frame,
         );
-        keys.steps.push(KeyStep {
+        steps.push(KeyStep {
             keys: step.write.clone(),
             wait: step.wait as u64,
             calls: got,
             state: panel.recorded_state(ink.focused),
         });
     }
-    keys
+    steps
+}
+
+/// A recording of `panel` as it is opened, before anything is typed.
+fn key_case(case: &str, props: Value, panel: &Panel) -> KeyCase {
+    KeyCase {
+        case: case.to_string(),
+        props,
+        calls: Vec::new(),
+        state: panel.recorded_state(InkInput::new().focused),
+        steps: Vec::new(),
+    }
 }
 
 #[test]
@@ -347,7 +351,8 @@ fn simple_pickers_match_the_reference() {
                 case.name, case.theme, case.cols, case.rows
             )
         };
-        recorded.push(replay(
+        let mut keys = key_case(&case.name, recorded_props, &panel);
+        keys.steps = replay(
             &mut report,
             &what,
             panel,
@@ -355,8 +360,8 @@ fn simple_pickers_match_the_reference() {
             case.columns,
             &case.initial,
             &case.frames,
-            (&case.name, recorded_props),
-        ));
+        );
+        recorded.push(keys);
     }
     for direct in &golden.direct {
         let panel = Panel::budget(direct.control.clone(), &direct.value);
@@ -366,8 +371,9 @@ fn simple_pickers_match_the_reference() {
             "control": direct.control,
             "value": direct.value,
         });
+        let mut keys = key_case("budget editor", props, &panel);
         // The editor draws without theme colors, so any theme serves.
-        recorded.push(replay(
+        keys.steps = replay(
             &mut report,
             &what,
             panel,
@@ -375,8 +381,8 @@ fn simple_pickers_match_the_reference() {
             direct.columns,
             &direct.initial,
             &direct.frames,
-            ("budget editor", props),
-        ));
+        );
+        recorded.push(keys);
     }
     report.finish("panels_generic_simple_pickers");
 
