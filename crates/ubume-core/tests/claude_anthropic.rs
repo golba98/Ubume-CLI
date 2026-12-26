@@ -211,6 +211,12 @@ fn rule_runner(scenario: &Value, calls: Arc<Mutex<Vec<Value>>>) -> ClaudeCommand
     })
 }
 
+/// The activity as the reference reports it: no golden knows the row details.
+fn recorded_tool(mut activity: ubume_core::session::types::RunToolActivity) -> Value {
+    activity.details = Default::default();
+    serde_json::to_value(&activity).unwrap()
+}
+
 /// Records events in the reference's shape and notices the end of the run.
 #[derive(Default)]
 struct Recorder {
@@ -227,7 +233,7 @@ impl RunHandlers for Recorder {
             ProviderEvent::AssistantDelta(text) => json!(["delta", text]),
             ProviderEvent::FinalAnswerObserved(text) => json!(["final", text]),
             ProviderEvent::ToolActivity(activity) => {
-                json!(["tool", serde_json::to_value(&activity).unwrap()])
+                json!(["tool", recorded_tool(activity)])
             }
             ProviderEvent::NativeSession(session) => {
                 json!(["native", serde_json::to_value(&session).unwrap()])
@@ -2866,10 +2872,7 @@ fn the_tool_transcript_captures_the_command_full_result_and_failure() {
     impl RunHandlers for Activities {
         fn event(&self, event: ProviderEvent) {
             if let ProviderEvent::ToolActivity(activity) = event {
-                self.0
-                    .lock()
-                    .unwrap()
-                    .push(serde_json::to_value(&activity).unwrap());
+                self.0.lock().unwrap().push(recorded_tool(activity));
             }
         }
 

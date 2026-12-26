@@ -204,7 +204,11 @@ impl RunHandlers for Handlers {
                 *self.stopped.lock().unwrap() = Some(control.stopped);
             }
             ProviderEvent::Progress(update) => outcome.progress.push(update.text),
-            ProviderEvent::ToolActivity(tool) => outcome.tools.push(tool),
+            // No golden knows the row details.
+            ProviderEvent::ToolActivity(mut tool) => {
+                tool.details = Default::default();
+                outcome.tools.push(tool);
+            }
             ProviderEvent::NativeSession(session) => outcome.sessions.push(session),
             _ => {}
         }

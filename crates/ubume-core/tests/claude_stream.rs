@@ -38,6 +38,12 @@ fn numbers_as_doubles(value: &Value) -> Value {
 
 type Log = Arc<Mutex<Vec<Value>>>;
 
+/// The activity as the reference reports it: no golden knows the row details.
+fn recorded_tool(mut activity: ubume_core::session::types::RunToolActivity) -> Value {
+    activity.details = Default::default();
+    serde_json::to_value(&activity).unwrap()
+}
+
 /// Records progress, deltas and tool activity in the reference's shape.
 struct Recorder {
     log: Log,
@@ -51,7 +57,7 @@ impl RunHandlers for Recorder {
             }]),
             ProviderEvent::AssistantDelta(text) => json!(["delta", text]),
             ProviderEvent::ToolActivity(activity) => {
-                json!(["tool", serde_json::to_value(&activity).unwrap()])
+                json!(["tool", recorded_tool(activity)])
             }
             other => json!(["other", format!("{other:?}")]),
         };
