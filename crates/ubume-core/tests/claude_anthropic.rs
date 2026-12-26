@@ -8,6 +8,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use ubume_core::models::reasoning_control::{reasoning_for_model, reconcile_reasoning};
+use ubume_core::provider_runtime::claude_code_discovery::find_claude_model;
 use ubume_core::usage::normalize::build_usage_scope_key;
 
 use ubume_core::cancel::CancelToken;
@@ -323,6 +325,58 @@ fn models(value: &Value) -> Option<Vec<ProviderModel>> {
         .map(|_| serde_json::from_value(value.clone()).unwrap())
 }
 
+/// A deliberate difference: the direct API's default deadline is ten minutes, not two, because
+/// one answer may now be 16,000 tokens long, thinking included.
+fn expected_timeout(reference: f64) -> f64 {
+    if reference == 120_000.0 {
+        ANTHROPIC_API_TIMEOUT_MS
+    } else {
+        reference
+    }
+}
+
+/// A deliberate difference: where the reference refuses a run with this message, the model
+/// does not offer the effort, so the run goes ahead at the next lower one it does offer, or at
+/// none when it has none.
+fn is_effort_refusal(message: &Value) -> bool {
+    message
+        .as_str()
+        .is_some_and(|message| message.contains("does not advertise effort"))
+}
+
+/// The level a run takes for the one its route names.
+fn settled_level(request: &ProviderChatRequest, listed: &[ProviderModel]) -> String {
+    let models = match &request.model_descriptor {
+        Some(descriptor) => std::slice::from_ref(descriptor),
+        None => listed,
+    };
+    let picked = request.route.reasoning.as_deref().unwrap_or_default();
+    reasoning_for_model(find_claude_model(&request.route.model_id, models), picked)
+}
+
+/// What the direct API is now sent for this request's level, when it sends one at all.
+fn lowered_effort(request: &ProviderChatRequest) -> Option<String> {
+    let control = request
+        .model_descriptor
+        .as_ref()?
+        .reasoning_control
+        .as_ref();
+    let picked = map_reasoning_to_effort(request.route.reasoning.as_deref())?;
+    Some(reconcile_reasoning(control, &picked)).filter(|effort| !effort.is_empty())
+}
+
+/// `body` with `output_config.effort` where the request writes it, after the token limit.
+fn with_effort(body: &Value, effort: &str) -> Value {
+    let mut written = ubume_json::Object::new();
+    for (key, value) in body.as_object().unwrap() {
+        written.insert(key.clone(), value.clone());
+        if key == "max_tokens" {
+            written.insert("output_config".into(), json!({ "effort": effort }));
+        }
+    }
+    Value::Object(written)
+}
+
 // ── Goldens ──────────────────────────────────────────────────────────────────────────────
 
 #[test]
@@ -366,13 +420,13 @@ fn helpers_match_the_reference() {
         report.check(
             || format!("timeout {}", case["apiTimeoutMs"]),
             json!(anthropic_api_timeout_ms(config.as_ref())),
-            json!(case["result"].as_f64().unwrap()),
+            json!(expected_timeout(case["result"].as_f64().unwrap())),
         );
     }
     report.check(
         || "timeout without config".to_string(),
         anthropic_api_timeout_ms(None),
-        golden["noConfigTimeout"].as_f64().unwrap(),
+        expected_timeout(golden["noConfigTimeout"].as_f64().unwrap()),
     );
     report.finish("anthropic helpers");
 }
@@ -458,10 +512,26 @@ fn validation_and_its_consequences_match_the_reference() {
                 "permission": { "mode": permission.mode.id(), "requested": permission.requested.id() },
                 "backends": backends,
             });
+            // Where the reference refuses, the command line is the one built for the level
+            // the model does take.
+            let mut want = described.clone();
+            let mut settled = request.clone();
+            settled.route.reasoning = Some(settled_level(&request, &runtime.active_models()));
+            for (key, built) in [
+                ("streaming", args(runtime.build_claude_code_args(&settled))),
+                (
+                    "plain",
+                    args(runtime.build_claude_code_plain_text_args(&settled)),
+                ),
+            ] {
+                if is_effort_refusal(&want[key]["error"]) {
+                    want[key] = sandbox.mask(&built);
+                }
+            }
             report.check(
                 || format!("{name}: request {index} {overrides}"),
                 text(&sandbox.mask(&got)),
-                text(described),
+                text(&want),
             );
         }
     }
@@ -490,6 +560,7 @@ fn claude_code_runs_match_the_reference() {
         let runtime = AnthropicRuntime::new(options);
         runtime.reset_for_tests(models(&scenario["models"]));
         let request = request(&sandbox, &scenario["overrides"]);
+        let level = settled_level(&request, &runtime.active_models());
         // The reference also records the request's route afterwards, to show a rejected
         // effort is not lowered in place; here the run owns its request, so the caller's
         // route cannot change and there is nothing to compare.
@@ -511,16 +582,37 @@ fn claude_code_runs_match_the_reference() {
         );
         let events = Value::Array(recorder.finished());
         let specs = Value::Array(specs.lock().unwrap().clone());
-        report.check(
-            || format!("{name}: specs"),
-            text(&sandbox.mask(&specs)),
-            text(&case["specs"]),
-        );
-        report.check(
-            || format!("{name}: events"),
-            text(&sandbox.mask(&events)),
-            text(&case["events"]),
-        );
+        if is_effort_refusal(&case["events"][0][1]) {
+            // The reference starts nothing, so it recorded no command to compare with: the run
+            // goes ahead and every attempt names the level the model takes, or none.
+            let attempts = specs.as_array().unwrap();
+            let want = Some(level.as_str()).filter(|level| !level.is_empty());
+            let named = attempts.iter().all(|spec| {
+                let args: Vec<String> = serde_json::from_value(spec["args"].clone()).unwrap();
+                spec["effortEnv"].as_str() == want && value_after(&args, "--effort") == want
+            });
+            let refused = events
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|event| is_effort_refusal(&event[1]));
+            report.check(
+                || format!("{name}: runs without a level"),
+                (attempts.is_empty(), named, refused),
+                (false, true, false),
+            );
+        } else {
+            report.check(
+                || format!("{name}: specs"),
+                text(&sandbox.mask(&specs)),
+                text(&case["specs"]),
+            );
+            report.check(
+                || format!("{name}: events"),
+                text(&sandbox.mask(&events)),
+                text(&case["events"]),
+            );
+        }
         report.check(
             || format!("{name}: models after"),
             text(&serde_json::to_value(runtime.discover_models().models).unwrap()),
@@ -605,6 +697,7 @@ fn api_runs_match_the_reference() {
             },
             request.provider_config.as_ref(),
         );
+        let effort = lowered_effort(&request);
         let recorder = Arc::new(Recorder::default());
         runtime.run(request, Arc::clone(&recorder) as SharedRunHandlers);
         let events = recorder.finished();
@@ -624,10 +717,24 @@ fn api_runs_match_the_reference() {
                 })
             })
             .collect();
+        // Two deliberate differences. The reference allows 1,024 tokens, which thinking alone
+        // can use up; these requests name no model limit. And it leaves out a level the model
+        // does not offer, where the next lower one is sent now.
+        let mut want = case["requests"].clone();
+        for request in want.as_array_mut().unwrap() {
+            if request["body"]["max_tokens"] == 1024 {
+                request["body"]["max_tokens"] = 8192.into();
+            }
+            if let Some(effort) = &effort
+                && request["body"].get("output_config").is_none()
+            {
+                request["body"] = with_effort(&request["body"], effort);
+            }
+        }
         report.check(
             || format!("{name}: requests"),
             unmask(&ubume_json::stringify(&Value::Array(requests))),
-            ubume_json::stringify(&case["requests"]),
+            ubume_json::stringify(&want),
         );
         report.check(
             || format!("{name}: events"),
@@ -2290,27 +2397,36 @@ fn an_explicit_max_survives_an_inherited_effort_and_the_compatibility_retry() {
     }
 }
 
+// The reference refuses such a run. A level the tool does not offer is now left out or
+// lowered, so that switching models never ends a run with an error.
 #[test]
-fn an_unsupported_requested_effort_is_never_silently_left_out() {
+fn a_level_the_model_does_not_offer_is_left_out_of_the_run() {
     let sandbox = Sandbox::new();
     let runtime = sandbox.runtime(sandbox.host(None), 0.0);
     let mut descriptor = serde_json::to_value(&verified()[0]).unwrap();
     descriptor["supportedReasoningLevels"] = json!([]);
     descriptor["reasoningControl"] = json!({ "kind": "unsupported" });
     let request = request(&sandbox, &json!({ "modelDescriptor": descriptor }));
-    let refused = runtime.build_claude_code_args(&request).unwrap_err();
-    assert!(refused.contains("does not advertise effort"), "{refused}");
+    assert_eq!(request.route.reasoning.as_deref(), Some("high"));
+    let args = runtime.build_claude_code_args(&request).unwrap();
+    assert!(!args.iter().any(|arg| arg == "--effort"), "{args:?}");
     let specs = Arc::new(Mutex::new(Vec::new()));
-    let events = run_claude(&runtime, request, mock_launcher(&specs, |_| json!({})));
-    assert!(specs.lock().unwrap().is_empty());
-    let error = outcome(&events);
-    assert_eq!(error[0], "error");
-    assert!(
-        error[1]
-            .as_str()
-            .unwrap()
-            .contains("select a supported effort")
+    let events = run_claude(
+        &runtime,
+        request,
+        mock_launcher(&specs, |_| json!({ "stdout": "" })),
     );
+    let specs = specs.lock().unwrap();
+    assert!(!specs.is_empty(), "{events:?}");
+    for spec in specs.iter() {
+        assert!(!spec.args.iter().any(|arg| arg == "--effort"));
+        assert_eq!(
+            spec.env
+                .as_ref()
+                .and_then(|env| env.get("CLAUDE_CODE_EFFORT_LEVEL")),
+            None
+        );
+    }
 }
 
 /// A stand-in process that reports its result only once `release` is set.
@@ -2610,8 +2726,9 @@ fn validation_stores_what_later_runs_use_and_auth_alone_verifies_no_effort() {
         &sandbox,
         &json!({ "route": claude_route("claude-sonnet-4-20250514", Some("medium")), "prompt": "Hello" }),
     );
-    let refused = runtime.build_claude_code_args(&request).unwrap_err();
-    assert!(refused.contains("does not advertise effort"), "{refused}");
+    // Signing in alone verifies no level, so none is named.
+    let args = runtime.build_claude_code_args(&request).unwrap();
+    assert!(!args.iter().any(|arg| arg == "--effort"), "{args:?}");
     let mut plain = request.clone();
     plain.route.reasoning = None;
     let args = runtime.build_claude_code_args(&plain).unwrap();
@@ -2911,4 +3028,58 @@ fn the_tool_transcript_captures_the_command_full_result_and_failure() {
     assert_eq!(activities[1]["command"], "cat example.ts");
     assert_eq!(activities[1]["status"], "failed");
     assert_eq!(activities[1]["output"], "line one\nline two");
+}
+
+/// Runs one chat request for a model that can write `limit` tokens, at `level`; the body sent
+/// and the run's outcome.
+fn chat_call(level: Option<&str>, limit: u64, reply: Value) -> (Value, Value) {
+    let server = LoopbackServer::start(move |_| LoopbackResponse::json(200, &reply));
+    let sandbox = Sandbox::new();
+    let runtime = sandbox.runtime(sandbox.host(None), 0.0);
+    let mut request = api_request(&sandbox, server.url(), None);
+    let mut descriptor = verified().remove(2);
+    descriptor.reasoning_control = Some(
+        serde_json::from_value(json!({
+            "kind": "levels", "default": "", "transport": "parameter",
+            "levels": [{ "id": "low", "label": "Low", "description": null }],
+        }))
+        .unwrap(),
+    );
+    descriptor.raw = ubume_json::Tri::Value(ubume_json::json!({ "max_tokens": limit }));
+    request.model_descriptor = Some(descriptor);
+    request.route.reasoning = level.map(str::to_string);
+    let recorder = Arc::new(Recorder::default());
+    runtime.run(request, Arc::clone(&recorder) as SharedRunHandlers);
+    let events = recorder.finished();
+    let body = serde_json::from_slice(&server.requests()[0].body).unwrap();
+    (body, outcome(&events).clone())
+}
+
+#[test]
+fn a_chat_answer_gets_the_models_output_limit_up_to_a_cap() {
+    let reply = json!({ "content": [{ "type": "text", "text": "ok" }] });
+    for (limit, sent) in [(128_000, 16_000), (4096, 4096)] {
+        let (body, _) = chat_call(None, limit, reply.clone());
+        assert_eq!(body["max_tokens"], sent);
+        assert_eq!(body.get("output_config"), None);
+        assert_eq!(body.get("thinking"), None);
+    }
+    let (body, _) = chat_call(Some("low"), 128_000, reply.clone());
+    assert_eq!(body["output_config"], json!({ "effort": "low" }));
+    // A level the model does not offer becomes the next lower one.
+    let (body, _) = chat_call(Some("max"), 128_000, reply);
+    assert_eq!(body["output_config"], json!({ "effort": "low" }));
+}
+
+#[test]
+fn an_answer_lost_to_the_output_limit_is_named_as_such() {
+    let reply = json!({ "stop_reason": "max_tokens", "content": [
+        { "type": "thinking", "thinking": "", "signature": "s" },
+    ] });
+    let (_, outcome) = chat_call(Some("low"), 128_000, reply);
+    assert_eq!(outcome[0], "error");
+    assert!(
+        outcome[1].as_str().unwrap().contains("output limit"),
+        "{outcome}"
+    );
 }

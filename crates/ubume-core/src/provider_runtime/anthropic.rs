@@ -15,11 +15,13 @@ use ubume_text::sanitize::sanitize_terminal_output;
 pub use super::claude_code_discovery::parse_claude_auth_status;
 pub use super::claude_stream::{ClaudeToolParser, StreamJsonDelta, try_parse_stream_json_delta};
 
-use super::anthropic_discovery::{anthropic_api_base, fetch_anthropic_models};
+use super::anthropic_discovery::{
+    anthropic_api_base, anthropic_output_limit, fetch_anthropic_models,
+};
 use super::claude_code_discovery::{
     ClaudeCodeCapabilityDiscovery, ClaudeCodeModelSource, DiscoverClaudeCodeOptions,
-    claude_code_models_to_provider_models, discover_claude_code_capabilities,
-    find_claude_model_index, has_whitespace_or_control, model_supports_claude_effort,
+    claude_code_models_to_provider_models, discover_claude_code_capabilities, find_claude_model,
+    find_claude_model_index, has_whitespace_or_control,
 };
 use super::claude_permissions::{
     ClaudeApprovalBridge, ClaudeApprovalBridgeOptions, ClaudePermissionModeResolution, WriteLine,
@@ -53,6 +55,7 @@ use crate::host::Host;
 use crate::http::{HttpClient, Request, SystemHttp};
 use crate::latch::Latch;
 use crate::models::model_catalog::{ModelCatalog, ModelStamp};
+use crate::models::reasoning_control::{reasoning_for_model, reconcile_reasoning};
 use crate::process::command_runner::{
     CommandResult, CommandSpec, CommandStatus, CommandStreamHandlers, RunningCommand, StdinHandle,
     run_command,
@@ -69,12 +72,16 @@ use crate::usage::observed_rate_limits::{
 };
 
 const ANTHROPIC_VERSION: &str = "2023-06-01";
-const ANTHROPIC_MAX_TOKENS: u64 = 1024;
+/// The most one chat answer may take, thinking included, and no more than the model can write.
+/// A reply this long still arrives in one piece within the deadline.
+const ANTHROPIC_MAX_TOKENS: u64 = 16_000;
+/// The limit for a model whose own limit is not known; every current model can write this much.
+const ANTHROPIC_UNKNOWN_MODEL_MAX_TOKENS: u64 = 8_192;
 /// Default deadline for one direct Messages API request, covering connection, response
 /// headers and the full body. Override with `providers.anthropic.apiTimeoutMs`. A request
 /// that exceeds it fails as a network timeout and is never retried automatically, since a
 /// retried POST could repeat a paid generation.
-pub const ANTHROPIC_API_TIMEOUT_MS: f64 = 120_000.0;
+pub const ANTHROPIC_API_TIMEOUT_MS: f64 = 600_000.0;
 const ANTHROPIC_ROUTE_VALIDATION_TIMEOUT_MS: f64 = 15_000.0;
 /// The notice shown while only the fallback aliases are known.
 pub const DISCOVERY_FAILURE_MESSAGE: &str =
@@ -451,14 +458,14 @@ fn disable_effort(model: &ProviderModel, matching_id: Option<&str>, effort: &str
         .filter(|level| level.id != effort)
         .cloned()
         .collect();
-    let preferred = if levels
-        .iter()
-        .any(|level| Some(&level.id) == model.default_reasoning_level.as_ref())
-    {
-        model.default_reasoning_level.clone()
-    } else {
-        levels.first().map(|level| level.id.clone())
-    };
+    // A model without a default keeps none.
+    let preferred = model.default_reasoning_level.as_ref().and_then(|default| {
+        levels
+            .iter()
+            .find(|level| level.id == *default)
+            .or_else(|| levels.first())
+            .map(|level| level.id.clone())
+    });
     let reasoning_control = match &model.reasoning_control {
         Some(ReasoningControl::Levels { transport, .. }) => Some(ReasoningControl::Levels {
             levels: levels.clone(),
@@ -606,6 +613,18 @@ impl AnthropicRuntime {
         )
     }
 
+    /// The level the run is started with: the chosen one, or the next lower one the model
+    /// offers. `None` leaves it to Claude Code.
+    fn claude_code_effort(&self, request: &ProviderChatRequest) -> Option<String> {
+        let models = match &request.model_descriptor {
+            Some(descriptor) => vec![descriptor.clone()],
+            None => self.active_models(),
+        };
+        let picked = map_reasoning_to_effort(request.route.reasoning.as_deref())?;
+        let model = find_claude_model(&request.route.model_id, &models);
+        Some(reasoning_for_model(model, &picked)).filter(|level| !level.is_empty())
+    }
+
     /// `value` when it can be one argument of the Claude command line and not an option.
     fn assert_safe_claude_cli_arg(value: &str, label: &str) -> Result<String, String> {
         if value.is_empty() || value.starts_with('-') || has_whitespace_or_control(value) {
@@ -619,20 +638,7 @@ impl AnthropicRuntime {
         request: &ProviderChatRequest,
         host_approvals: bool,
     ) -> Result<Vec<String>, String> {
-        let effort = map_reasoning_to_effort(request.route.reasoning.as_deref());
-        let models = match &request.model_descriptor {
-            Some(descriptor) => vec![descriptor.clone()],
-            None => self.active_models(),
-        };
         let model_id = request.route.model_id.as_str();
-        let supported = effort
-            .clone()
-            .filter(|effort| model_supports_claude_effort(model_id, Some(effort), &models));
-        if let (Some(effort), None) = (&effort, &supported) {
-            return Err(format!(
-                "Claude model {model_id} does not advertise effort \"{effort}\". Refresh Claude models and select a supported effort or provider-managed reasoning."
-            ));
-        }
         let model_arg = if model_id.is_empty() {
             None
         } else {
@@ -641,7 +647,8 @@ impl AnthropicRuntime {
                 "model",
             )?)
         };
-        let effort_arg = supported
+        let effort_arg = self
+            .claude_code_effort(request)
             .map(|effort| Self::assert_safe_claude_cli_arg(&effort, "effort"))
             .transpose()?;
         let mut args = Vec::new();
@@ -678,7 +685,7 @@ impl AnthropicRuntime {
     }
 
     /// The streaming command line: prompt or history, model, effort and permissions. An
-    /// effort the model does not advertise is an error.
+    /// effort the model does not offer is left out.
     pub fn build_claude_code_args(
         &self,
         request: &ProviderChatRequest,
@@ -1437,8 +1444,14 @@ impl AnthropicRuntime {
         let text = reply_text(&parsed).map_err(|message| ApiError::Message(message.to_string()))?;
         let text = js::trim(&text);
         if text.is_empty() {
+            let cut_off = parsed.get("stop_reason").and_then(Value::as_str) == Some("max_tokens");
             return Err(ApiError::Message(
-                "Anthropic API returned no assistant text.".to_string(),
+                if cut_off {
+                    "Claude reached its output limit before it answered. Choose a lower reasoning level."
+                } else {
+                    "Anthropic API returned no assistant text."
+                }
+                .to_string(),
             ));
         }
         Ok(text.to_string())
@@ -1452,20 +1465,24 @@ fn messages_body(request: &ProviderChatRequest) -> Value {
         "model".into(),
         Value::String(request.route.model_id.clone()),
     );
-    body.insert("max_tokens".into(), Value::from(ANTHROPIC_MAX_TOKENS));
-    if let Some(reasoning) = request
-        .route
-        .reasoning
+    let max_tokens = request
+        .model_descriptor
         .as_ref()
-        .filter(|reasoning| !reasoning.is_empty())
-        && let Some(ReasoningControl::Levels { levels, .. }) = request
-            .model_descriptor
-            .as_ref()
-            .and_then(|descriptor| descriptor.reasoning_control.as_ref())
-        && levels.iter().any(|level| &level.id == reasoning)
-    {
+        .and_then(anthropic_output_limit)
+        .map_or(ANTHROPIC_UNKNOWN_MODEL_MAX_TOKENS, |limit| {
+            limit.min(ANTHROPIC_MAX_TOKENS)
+        });
+    body.insert("max_tokens".into(), Value::from(max_tokens));
+    let control = request
+        .model_descriptor
+        .as_ref()
+        .and_then(|descriptor| descriptor.reasoning_control.as_ref());
+    let effort = map_reasoning_to_effort(request.route.reasoning.as_deref())
+        .map(|picked| reconcile_reasoning(control, &picked))
+        .filter(|effort| !effort.is_empty());
+    if let Some(effort) = effort {
         let mut output = Object::new();
-        output.insert("effort".into(), Value::String(reasoning.clone()));
+        output.insert("effort".into(), Value::String(effort));
         body.insert("output_config".into(), Value::Object(output));
     }
     if let Tri::Value(instructions) = &request.project_instructions
@@ -1752,15 +1769,9 @@ impl ClaudeRun {
             pending: Vec::new(),
         }));
         let mut env = None;
-        if let Some(reasoning) = run
-            .request
-            .route
-            .reasoning
-            .as_ref()
-            .filter(|reasoning| !reasoning.is_empty())
-        {
+        if let Some(effort) = runtime.claude_code_effort(&attempt_request) {
             let mut vars = host.env.clone();
-            vars.set("CLAUDE_CODE_EFFORT_LEVEL", reasoning);
+            vars.set("CLAUDE_CODE_EFFORT_LEVEL", &effort);
             env = Some(vars);
         }
         let spec = CommandSpec {
