@@ -15,8 +15,14 @@ use crate::workspace::checkpoints::patch::create_two_files_patch;
 pub const CHANGE_LINES: usize = 12;
 /// The most lines kept of the end of an output.
 pub const TAIL_LINES: usize = 8;
-/// The most bytes kept of one line of either.
+/// The most bytes kept of one line of either, and of a target.
 const LINE_BYTES: usize = 500;
+/// The most files listed for one call.
+pub const CHANGED_FILES: usize = 20;
+/// The most text compared for one call.
+const COMPARED_BYTES: usize = 256 * 1024;
+/// No real path is longer.
+const PATH_BYTES: usize = 4096;
 /// How long comparing two versions of a file may take before its lines are left out.
 const COMPARE_LIMIT_MS: f64 = 200.0;
 
@@ -239,6 +245,56 @@ impl Hunk {
     }
 }
 
+/// The files one call changed, as its provider describes them: at most [`CHANGED_FILES`], and
+/// no more than [`COMPARED_BYTES`] of text compared for all of them.
+#[derive(Debug, Default)]
+pub struct Changes {
+    list: Vec<ToolChange>,
+    compared: usize,
+}
+
+impl Changes {
+    /// The change that put `after` where `before` was. With a `before` they are pieces cut
+    /// out of a file at a place nobody says, so the lines have no numbers; without one,
+    /// `after` is all of a new file.
+    pub fn compare(&mut self, path: &str, before: Option<&str>, after: &str) -> ToolChange {
+        let Some(before) = before else {
+            return ToolChange::between(path, None, Some(after));
+        };
+        if !before.is_empty() && !after.is_empty() {
+            let size = before.len().saturating_add(after.len());
+            if size > COMPARED_BYTES - self.compared {
+                return ToolChange::unknown(path, ToolKind::Edit);
+            }
+            self.compared += size;
+        }
+        let mut change = ToolChange::between(path, Some(before), Some(after)).without_numbers();
+        // A piece that is emptied is still an edit of its file.
+        change.kind = ToolKind::Edit;
+        change
+    }
+
+    /// Adds `change`, to what is known about its file already if there is something.
+    pub fn add(&mut self, change: ToolChange) {
+        if change.path.is_empty() || change.path.len() > PATH_BYTES {
+            return;
+        }
+        if let Some(known) = self.list.iter_mut().find(|known| known.path == change.path) {
+            let sum = |a: Option<u64>, b: Option<u64>| Some(a?.saturating_add(b?));
+            known.added = sum(known.added, change.added);
+            known.removed = sum(known.removed, change.removed);
+            let room = CHANGE_LINES.saturating_sub(known.lines.len());
+            known.lines.extend(change.lines.into_iter().take(room));
+        } else if self.list.len() < CHANGED_FILES {
+            self.list.push(change);
+        }
+    }
+
+    pub fn into_list(self) -> Vec<ToolChange> {
+        self.list
+    }
+}
+
 /// What a tool's row shows besides its command. Every field is optional.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -268,6 +324,22 @@ impl ToolDetails {
         }
     }
 
+    /// Details of a call of the tool `name` that acts on `target`. Where the call does not say
+    /// on what, the row names the tool, so that it never has to show the arguments.
+    pub fn acting_on(kind: ToolKind, target: Option<&str>, name: &str) -> ToolDetails {
+        match target.and_then(target_text) {
+            Some(target) => ToolDetails::new(kind, Some(target)),
+            None => ToolDetails::new(ToolKind::Tool, target_text(name)),
+        }
+    }
+
+    /// Details of a call that runs `line`. `command` is the activity's own command text, which
+    /// for some providers wraps the line in its arguments.
+    pub fn running(line: &str, command: &str) -> ToolDetails {
+        let target = (line != command).then(|| target_text(line)).flatten();
+        ToolDetails::new(ToolKind::Command, target)
+    }
+
     pub fn is_empty(&self) -> bool {
         *self == ToolDetails::default()
     }
@@ -289,6 +361,33 @@ impl ToolDetails {
             },
         }
     }
+}
+
+/// `text` as a row's target: one line without control characters, of at most [`LINE_BYTES`]
+/// bytes; `None` when nothing is left.
+pub fn target_text(text: &str) -> Option<String> {
+    let mut line = String::new();
+    let words = text.split(|c: char| c.is_whitespace() || c.is_control());
+    for word in words.filter(|word| !word.is_empty()) {
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        // More than is kept, so that the cut below is at a character boundary.
+        line.extend(word.chars().take(LINE_BYTES));
+        if line.len() >= LINE_BYTES {
+            break;
+        }
+    }
+    (!line.is_empty()).then(|| shortened(&line))
+}
+
+/// What a search looks for, with the folder it looks in when one is given.
+pub fn search_target(pattern: Option<&str>, folder: Option<&str>) -> Option<String> {
+    let pattern = pattern.and_then(target_text)?;
+    target_text(&match folder.and_then(target_text) {
+        Some(folder) => format!("{pattern} in {folder}"),
+        None => pattern,
+    })
 }
 
 /// Reads saved details. They only decide how a row looks, so damaged ones and those of a newer
@@ -401,6 +500,53 @@ mod tests {
         let output: String = (0..30).map(|n| format!("{n}\n")).collect();
         assert_eq!(output_tail(&output), "22\n23\n24\n25\n26\n27\n28\n29");
         assert_eq!(output_tail(""), "");
+    }
+
+    #[test]
+    fn a_target_is_one_short_line() {
+        assert_eq!(
+            target_text("  a\r\n\tb \u{1b}[2J ").as_deref(),
+            Some("a b [2J")
+        );
+        assert_eq!(target_text(" \n\u{0} "), None);
+        let long = target_text(&"é ".repeat(100_000)).unwrap();
+        assert!(long.len() <= LINE_BYTES);
+        assert_eq!(
+            search_target(Some("fn main"), Some("src")).as_deref(),
+            Some("fn main in src")
+        );
+        assert_eq!(search_target(Some("x"), Some("")).as_deref(), Some("x"));
+        assert_eq!(search_target(None, Some("src")), None);
+        let unnamed = ToolDetails::acting_on(ToolKind::Read, Some(" "), "Read");
+        assert_eq!(
+            unnamed,
+            ToolDetails::new(ToolKind::Tool, Some("Read".into()))
+        );
+    }
+
+    #[test]
+    fn changes_of_one_file_are_added_up_and_their_number_and_size_are_limited() {
+        let mut changes = Changes::default();
+        for (before, after) in [("a", "b"), ("c", "")] {
+            let change = changes.compare("x", Some(before), after);
+            changes.add(change);
+        }
+        for number in 0..30 {
+            changes.add(ToolChange::unknown(format!("f{number}"), ToolKind::Edit));
+        }
+        changes.add(ToolChange::unknown("", ToolKind::Edit));
+        let list = changes.into_list();
+        assert_eq!(list.len(), CHANGED_FILES);
+        assert_eq!((list[0].added, list[0].removed), (Some(1), Some(2)));
+        assert_eq!(list[0].kind, ToolKind::Edit);
+        assert_eq!(drawn(&list[0]), ["? -a", "? +b", "? -c"]);
+
+        let large = "x".repeat(200_000);
+        let mut changes = Changes::default();
+        let first = changes.compare("x", Some(&large), "new");
+        let second = changes.compare("x", Some(&large), "new");
+        assert!(first.added.is_some());
+        assert_eq!(second, ToolChange::unknown("x", ToolKind::Edit));
     }
 
     #[test]
