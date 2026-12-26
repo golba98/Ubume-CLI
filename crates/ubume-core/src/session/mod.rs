@@ -4,6 +4,7 @@ pub mod app_session;
 pub mod chat_lifecycle;
 pub mod conversation;
 pub mod event_ids;
+pub mod file_versions;
 pub mod live_render_scheduler;
 pub mod persisted_response;
 pub mod plan_flow;

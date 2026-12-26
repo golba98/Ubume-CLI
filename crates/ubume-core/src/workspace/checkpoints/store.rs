@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
+use std::process::{Command, Stdio};
 use std::sync::{Arc, LazyLock};
 
 use regex::Regex;
@@ -18,6 +19,7 @@ use crate::clock::{Clock, SystemClock};
 use crate::host::Host;
 use crate::path::Flavor;
 use crate::provider_runtime::failures::js_string_to_number;
+use crate::shared::github_diagnostics::SAFE_GIT_FLAGS;
 use crate::workspace::app_data::resolve_ubume_workspace_data_dir;
 use crate::workspace::conversation_store::json_error::parse_json;
 use crate::workspace::workspace_files::{
@@ -385,6 +387,45 @@ impl CheckpointStore {
             Ok(candidate) => candidate,
             Err(failure) if failure.missing => Candidate::Absent,
             Err(_) => Candidate::Error(path.to_string()),
+        }
+    }
+
+    /// What one path held at a boundary: `Some(Some(text))`, `Some(None)` when there was no
+    /// such file, and `None` when the boundary does not say: the file was too large, not text
+    /// or not captured, or it is one a capture leaves out.
+    pub fn content_at(&self, boundary: &FileBoundary, path: &str) -> Option<Option<String>> {
+        if let Some(file) = file_at(boundary, path) {
+            let bytes = self.bytes(file).ok()?;
+            return String::from_utf8(bytes).ok().map(Some);
+        }
+        // An incomplete boundary may have missed the file, as one not yet captured has.
+        let absent = boundary.complete
+            && !boundary.skipped.iter().any(|skipped| skipped == path)
+            && self.lists(path);
+        absent.then_some(None)
+    }
+
+    /// Whether a capture would list `path` as it is now. Ignored files, those of nested
+    /// repositories and other spellings of a name are not listed, so a boundary without them
+    /// does not mean they were not there.
+    fn lists(&self, path: &str) -> bool {
+        let from_git = self.git.as_deref().and_then(|git| {
+            let output = Command::new(git)
+                .args(SAFE_GIT_FLAGS)
+                .args(["--literal-pathspecs", "ls-files", "-z", "--cached"])
+                .args(["--others", "--exclude-standard", "--", path])
+                .current_dir(&self.workspace)
+                .stdin(Stdio::null())
+                .output()
+                .ok()?;
+            output.status.success().then_some(output.stdout)
+        });
+        match from_git {
+            Some(listed) => listed
+                .split(|byte| *byte == 0)
+                .any(|file| file == path.as_bytes()),
+            None => list_workspace_files_with(&self.workspace, None, self.flavor)
+                .is_ok_and(|files| files.iter().any(|file| file == path)),
         }
     }
 
