@@ -336,6 +336,30 @@ impl ResumePickerState {
         &self.model
     }
 
+    /// The session highlighted in a picker drawn with `props` and `layout`, by its key.
+    pub fn selected_key(
+        &self,
+        props: &ResumePickerProps<'_>,
+        layout: Option<&PanelLayout>,
+    ) -> Option<String> {
+        let derived = self.derive(props, layout);
+        derived
+            .selected
+            .map(|item| derived.sessions[item].key.clone())
+    }
+
+    /// In a picker drawn with `props` and `layout`: which of the listed sessions is
+    /// highlighted, which is shown first, and how many are listed.
+    pub fn list_position(
+        &self,
+        props: &ResumePickerProps<'_>,
+        layout: Option<&PanelLayout>,
+    ) -> (usize, usize, usize) {
+        let derived = self.derive(props, layout);
+        let (highlighted, first) = (derived.display_index, derived.viewport.start);
+        (highlighted, first, derived.items.len())
+    }
+
     /// The catalog state of `scope`, once asked for.
     pub fn list(&self, scope: ExternalListScope) -> Option<&ListState> {
         match scope {
