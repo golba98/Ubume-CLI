@@ -710,10 +710,15 @@ pub(super) fn answer(
     let mut answer = Answer::new(API, &request.model);
     answer.prefix = Some(prefix);
     // Should the API refuse thinking all the same, the request goes once more without any.
-    let mut bare = all_thinking_left_out(&body).map(|body| post(&body));
-    let had_thinking = bare.is_some();
-    let mut again =
-        |status: u16, refusal: &str| bare.take_if(|_| status == 400 && refusal.contains(UNBOUND));
+    let mut left_out = false;
+    let mut again = |status: u16, refusal: &str| {
+        if left_out || status != 400 || !refusal.contains(UNBOUND) {
+            return None;
+        }
+        let bare = all_thinking_left_out(&body)?;
+        left_out = true;
+        Some(post(&bare))
+    };
     let opened = pi::open_or_again(
         model,
         post(&body),
@@ -726,6 +731,6 @@ pub(super) fn answer(
     let Some(mut exchange) = opened else {
         return Ok(());
     };
-    answer.earlier_thinking_left_out = had_thinking && bare.is_none();
+    answer.earlier_thinking_left_out = left_out;
     read(model, cancel, &mut exchange, &mut answer, guard)
 }

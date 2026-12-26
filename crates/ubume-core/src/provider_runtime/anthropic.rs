@@ -1478,6 +1478,8 @@ fn messages_body(request: &ProviderChatRequest) -> Value {
         .model_descriptor
         .as_ref()
         .and_then(|descriptor| descriptor.reasoning_control.as_ref());
+    // None for a model nobody described: for a level it does not know, the API would refuse
+    // the whole request.
     let effort = map_reasoning_to_effort(request.route.reasoning.as_deref())
         .map(|picked| reconcile_reasoning(control, &picked))
         .filter(|effort| !effort.is_empty());

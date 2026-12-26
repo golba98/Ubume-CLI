@@ -12,7 +12,7 @@ use ubume_text::js;
 
 use crate::config::runtime_types::ResolvedSandboxMode;
 use crate::env::Env;
-use crate::models::reasoning_control::KnownReasoning;
+use crate::models::reasoning_control::reconcile_reasoning;
 use crate::provider_launcher::types::{
     LocalBackendId, ProviderInteractionMode, ProviderModelWorkspaceOverride,
     ProviderWorkspaceOverride,
@@ -51,8 +51,8 @@ pub const MAX_DEFAULT_MAX_OUTPUT_TOKENS: u64 = 32_768;
 /// The levels a Local server is asked for.
 const LOCAL_LEVELS: [&str; 3] = ["low", "medium", "high"];
 
-/// The most of a Claude model's context window the agent fills before it summarizes.
 const DEFAULT_CONTEXT_WINDOW: u64 = 32_768;
+/// The most of a Claude model's context window the agent fills before it summarizes.
 const MAX_ANTHROPIC_CONTEXT_WINDOW: u64 = 200_000;
 
 /// Whether `name` can be sent as a reasoning level: a short name of lower-case letters,
@@ -145,7 +145,9 @@ fn is_claude(request: &ProviderChatRequest) -> bool {
 }
 
 /// The reasoning level to request. A Local model gets one only when it has opted in through
-/// its settings; a Claude model gets the route's level, or the next lower one it offers.
+/// its settings; a Claude model gets the route's level, or the next lower one it offers. One
+/// that nobody described gets none: for a level it does not know, the API would refuse the
+/// whole request.
 pub fn resolve_harness_reasoning_effort(
     request: &ProviderChatRequest,
     model: &str,
@@ -156,8 +158,12 @@ pub fn resolve_harness_reasoning_effort(
             .reasoning
             .as_deref()
             .filter(|level| !level.is_empty())?;
-        let level = KnownReasoning::from(request.model_descriptor.as_ref())
-            .settle(ProviderId::Anthropic, picked);
+        let control = request
+            .model_descriptor
+            .as_ref()?
+            .reasoning_control
+            .as_ref();
+        let level = reconcile_reasoning(control, picked);
         return Some(level).filter(|level| is_level_name(level));
     }
     let opted_in = model_config(local_config(request), model)

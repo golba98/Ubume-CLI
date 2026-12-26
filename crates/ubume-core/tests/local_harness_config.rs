@@ -579,6 +579,11 @@ fn a_claude_model_gets_the_chosen_level_and_room_for_the_answer() {
         config(Some("medium")).reasoning_effort.as_deref(),
         Some("low")
     );
+    // The API would refuse a request with a level the model does not know.
+    let mut undescribed = claude_request(Some("low"), adaptive.clone());
+    undescribed.model_descriptor = None;
+    let undescribed = resolve_harness_config(&undescribed, &no_env()).unwrap();
+    assert_eq!(undescribed.reasoning_effort, None);
     let old = json!({ "types": {
         "adaptive": { "supported": false }, "enabled": { "supported": true },
     } });
