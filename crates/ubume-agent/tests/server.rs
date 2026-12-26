@@ -607,7 +607,14 @@ fn subagent_call_has_details(background: bool) {
         parent["params"]["event"]["data"]["details"],
         json!({ "kind": "agent", "target": "Look around" })
     );
+    assert_eq!(parent["params"]["childSessionId"], Value::Null);
     let child = served.until(call("child-call"));
+    let session = child["params"]["childSessionId"].clone();
+    assert!(session.is_string(), "{child}");
+    let asked = served.until(|message| {
+        message["method"] == "tool/policy" && message["params"]["callId"] == "child-call"
+    });
+    assert_eq!(asked["params"]["childSessionId"], session);
     assert_eq!(
         child["params"]["event"]["data"]["details"],
         json!({ "kind": "list", "target": "*.none" }),
@@ -644,4 +651,47 @@ fn a_result_shortened_for_the_model_is_not_sent_to_ubume_again() {
         );
         assert_eq!(results, sent, "{capabilities:?}");
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_command_that_was_stopped_says_why_instead_of_an_exit_code() {
+    let bash = |command: &str| {
+        let arguments = json!({ "command": command, "description": "Run it", "timeoutMs": 700 });
+        ("bash", arguments)
+    };
+    let calls = vec![
+        // It ends with 0 all the same.
+        bash("seq 1 1000; trap 'exit 0' TERM; sleep 20"),
+        bash("seq 1 1000; kill -9 $$"),
+    ];
+    let (_served, events) = events_of(IsolatedEnv::new(), &["tool-details"], calls);
+    let notes = ["[timed out after 700ms]", "[killed by signal: SIGKILL]"];
+    for (number, note) in notes.into_iter().enumerate() {
+        let (_, result) = details(&events, number);
+        assert_eq!(result["exitCode"], Value::Null, "{result}");
+        let tail = result["outputTail"].as_str().unwrap();
+        // The shell may add a line of its own before the note.
+        assert!(tail.contains("1000\n") && tail.ends_with(note), "{tail}");
+    }
+}
+
+#[test]
+fn a_write_over_a_file_too_large_to_compare_has_no_lines_and_no_counts() {
+    let env = IsolatedEnv::new();
+    let large = format!("{}\n", "x".repeat(1023)).repeat(10 * 1024);
+    std::fs::write(env.project().join("large.txt"), large).unwrap();
+    let calls = vec![
+        ("read", json!({ "file_path": "large.txt", "limit": 1 })),
+        (
+            "write",
+            json!({ "file_path": "large.txt", "content": "small\n" }),
+        ),
+    ];
+    let (_served, events) = events_of(env, &["tool-details"], calls);
+    let (_, result) = details(&events, 1);
+    assert_eq!(
+        result["changes"],
+        json!([{ "path": "large.txt", "kind": "edit" }])
+    );
 }

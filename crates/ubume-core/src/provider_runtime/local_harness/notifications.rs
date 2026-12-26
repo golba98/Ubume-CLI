@@ -60,6 +60,33 @@ impl HarnessUsage {
     }
 }
 
+/// Which call is meant. A call id is the model's own, so a subagent can use the same one as its
+/// parent or as another subagent; the harness then names the subagent's session.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CallKey {
+    /// The session of the subagent that makes the call; `None` for the run's own.
+    pub child: Option<String>,
+    pub call: String,
+}
+
+impl CallKey {
+    /// The key of the call `call` that `params` of a request or notification are about.
+    pub fn new(params: &Object, call: impl Into<String>) -> CallKey {
+        CallKey {
+            child: string(params, "childSessionId").map(str::to_string),
+            call: call.into(),
+        }
+    }
+
+    /// The id of the row of the first call with this key.
+    pub fn row_id(&self) -> String {
+        match &self.child {
+            Some(child) => format!("local-tool-{child}/{}", self.call),
+            None => format!("local-tool-{}", self.call),
+        }
+    }
+}
+
 /// A tool call the harness announced, kept until its result arrives.
 #[derive(Debug, Clone, PartialEq)]
 pub struct KnownToolCall {
@@ -67,6 +94,8 @@ pub struct KnownToolCall {
     pub arguments: Object,
     /// When the call began, or when the person allowed it.
     pub started_at: Millis,
+    /// The id of its row in the conversation.
+    pub row_id: String,
 }
 
 /// How a run ends, shared by the runtime and whoever waits for the run.
@@ -122,10 +151,13 @@ pub struct HarnessRunState {
     pub running_seen: bool,
     pub settled: bool,
     pub completing: bool,
-    pub tool_arguments: HashMap<String, KnownToolCall>,
+    pub tool_arguments: HashMap<CallKey, KnownToolCall>,
+    /// The rows of the calls that have their result. Some model servers number their calls
+    /// anew in every answer, and a later call must not take over the row of an earlier one.
+    pub ended_rows: HashSet<String>,
     /// The arguments the policy decided on, by call, kept apart from the arguments the
     /// session events display so an approval prompt names exactly what was decided.
-    pub policy_arguments: HashMap<String, KnownToolCall>,
+    pub policy_arguments: HashMap<CallKey, KnownToolCall>,
     /// The reasoning shown per step and block, already bounded.
     pub reasoning_text: HashMap<String, String>,
     /// Exact actions allowed for the rest of the run.
@@ -173,6 +205,7 @@ impl HarnessRunState {
             settled: false,
             completing: false,
             tool_arguments: HashMap::new(),
+            ended_rows: HashSet::new(),
             policy_arguments: HashMap::new(),
             reasoning_text: HashMap::new(),
             approvals: HashSet::new(),
@@ -190,6 +223,28 @@ impl HarnessRunState {
             consecutive_no_progress_windows: 0,
             cancelled: false,
         }
+    }
+
+    /// The row of the call `key` that has been announced, or the one it would get first.
+    pub fn row_of(&self, key: &CallKey) -> String {
+        let known = self.tool_arguments.get(key);
+        known.map_or_else(|| key.row_id(), |known| known.row_id.clone())
+    }
+
+    /// The row of a call that is announced: its own if it has no result yet and is announced
+    /// again, else one that no finished call has.
+    fn row_for_start(&self, key: &CallKey) -> String {
+        if let Some(known) = self.tool_arguments.get(key) {
+            return known.row_id.clone();
+        }
+        let first = key.row_id();
+        let mut row = first.clone();
+        let mut number = 1;
+        while self.ended_rows.contains(&row) {
+            number += 1;
+            row = format!("{first}#{number}");
+        }
+        row
     }
 
     /// The text's length in UTF-16 units, as the reference measures it.
@@ -367,9 +422,9 @@ pub fn route_notification(method: &str, params: &Object, process: &mut dyn Notif
     } else if kind == "assistant/message" {
         on_assistant_message(process, data);
     } else if kind == "tool/call" {
-        on_tool_start(process, event, data);
+        on_tool_start(process, params, event, data);
     } else if kind == "tool/result" && record(data, "message").is_some() {
-        on_tool_result(process, event, data);
+        on_tool_result(process, params, event, data);
     }
 }
 
@@ -540,7 +595,12 @@ fn call_id_of(
     primary.or(seq).map_or_else(fallback, js_string)
 }
 
-fn on_tool_start(process: &mut dyn NotificationProcess, event: &Object, data: &Object) {
+fn on_tool_start(
+    process: &mut dyn NotificationProcess,
+    params: &Object,
+    event: &Object,
+    data: &Object,
+) {
     let call_id = call_id_of(defined(data, "callId"), defined(event, "seq"), || {
         uuid::Uuid::new_v4().to_string()
     });
@@ -554,12 +614,21 @@ fn on_tool_start(process: &mut dyn NotificationProcess, event: &Object, data: &O
     let Some(state) = process.active() else {
         return;
     };
+    let key = CallKey::new(params, call_id.as_str());
+    // Only the harness that was asked for details sends them. A stream without them is read as
+    // the reference reads it: one row for each call id.
+    let row_id = if data.contains_key("details") {
+        state.row_for_start(&key)
+    } else {
+        key.row_id()
+    };
     state.tool_arguments.insert(
-        call_id.clone(),
+        key,
         KnownToolCall {
             tool: tool.clone(),
             arguments: args.clone(),
             started_at: now,
+            row_id: row_id.clone(),
         },
     );
     state.tool_event_count += 1;
@@ -572,17 +641,17 @@ fn on_tool_start(process: &mut dyn NotificationProcess, event: &Object, data: &O
         fields.insert("arguments".into(), Value::Object(args.clone()));
         fields
     });
-    let mut activity = tool_activity(
-        format!("local-tool-{call_id}"),
-        command_from(&tool, &args),
-        ToolStatus::Running,
-        now,
-    );
+    let mut activity = tool_activity(row_id, command_from(&tool, &args), ToolStatus::Running, now);
     activity.details = details_of(data);
     process.emit(ProviderEvent::ToolActivity(activity));
 }
 
-fn on_tool_result(process: &mut dyn NotificationProcess, event: &Object, data: &Object) {
+fn on_tool_result(
+    process: &mut dyn NotificationProcess,
+    params: &Object,
+    event: &Object,
+    data: &Object,
+) {
     let Some(message) = record(data, "message") else {
         return;
     };
@@ -597,7 +666,10 @@ fn on_tool_result(process: &mut dyn NotificationProcess, event: &Object, data: &
     let Some(state) = process.active() else {
         return;
     };
-    let known = state.tool_arguments.remove(&call_id);
+    let key = CallKey::new(params, call_id.as_str());
+    let row_id = state.row_of(&key);
+    let known = state.tool_arguments.remove(&key);
+    state.ended_rows.insert(row_id.clone());
     state.tool_event_count += 1;
     let session_id = state.session_id.clone();
     trace(Channel::LocalStream, "harness.tool.result", || {
@@ -624,7 +696,7 @@ fn on_tool_result(process: &mut dyn NotificationProcess, event: &Object, data: &
         "Tool completed".to_string()
     };
     let mut activity = tool_activity(
-        format!("local-tool-{call_id}"),
+        row_id,
         command,
         if failed {
             ToolStatus::Failed

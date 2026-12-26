@@ -61,6 +61,13 @@ impl Link {
         self.owners().get(id).cloned()
     }
 
+    /// The subagent's session to name beside `owner`'s, under which its calls are sent: call
+    /// ids are only unique within one session. Only an Ubume that asks for details is told.
+    fn subagent<'a>(&self, session: &'a str, owner: &str) -> Option<&'a str> {
+        let wanted = self.tool_details.load(Ordering::Relaxed) && session != owner;
+        wanted.then_some(session)
+    }
+
     pub fn tell(&self, method: &str, params: Value) {
         self.transport.notify(method, params);
     }
@@ -98,7 +105,10 @@ impl Front for Link {
             return;
         };
         if let Some(owner) = self.owner(session) {
-            let params = json!({ "sessionId": owner, "event": projected });
+            let mut params = json!({ "sessionId": owner, "event": projected });
+            if let Some(child) = self.subagent(session, &owner) {
+                params["childSessionId"] = child.into();
+            }
             self.tell("session.event", params);
         }
     }
@@ -147,12 +157,14 @@ impl Front for Link {
         let Some(owner) = self.owner(session) else {
             return deny("Unrecognized Local Harness agent session.");
         };
-        let question = vec![
+        let child = self.subagent(session, &owner);
+        let mut question = vec![
             ("sessionId", owner.into()),
             ("callId", call.into()),
             ("tool", tool.into()),
             ("arguments", policy_arguments(arguments, tool)),
         ];
+        question.extend(child.map(|child| ("childSessionId", child.into())));
         let answer = self.ask("tool/policy", question, cancel)?;
         if !answer.is_object() && !answer.is_array() {
             return deny("Ubume returned an invalid tool-policy decision.");
@@ -178,11 +190,13 @@ impl Approver for Link {
         let Some(owner) = self.owner(session_id) else {
             return ApprovalOutcome::Rejected;
         };
+        let child = self.subagent(session_id, &owner);
         let mut question = vec![
             ("sessionId", owner.into()),
             ("tool", tool.into()),
             ("callId", call_id.into()),
         ];
+        question.extend(child.map(|child| ("childSessionId", child.into())));
         question.extend(reason.map(|reason| ("reason", reason.into())));
         match self.ask("approval/request", question, cancel) {
             Err(_) if cancel.is_cancelled() => ApprovalOutcome::Cancelled,

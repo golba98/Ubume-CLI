@@ -1134,6 +1134,199 @@ fn a_browser_approval_belongs_to_the_row_of_its_call() {
     assert_eq!(asked.tool_use_id.as_deref(), Some("local-tool-browser-1"));
 }
 
+impl Fixture {
+    /// An entry of the run's own log, or of a subagent's, which the harness then names.
+    fn event_of(&self, child: Option<&str>, kind: &str, data: Value) {
+        let event = json!({ "type": kind, "data": data });
+        let mut params = json!({ "sessionId": "session-1", "event": event });
+        if let Some(child) = child {
+            params["childSessionId"] = json!(child);
+        }
+        self.notify("session.event", params);
+    }
+
+    fn call(&self, child: Option<&str>, id: &str, name: &str, arguments: Value) {
+        let arguments = ubume_json::stringify(&arguments);
+        let data = json!({
+            "callId": id,
+            "name": name,
+            "arguments": arguments,
+            "details": { "kind": "tool" },
+        });
+        self.event_of(child, "tool/call", data);
+    }
+
+    fn result_of(&self, child: Option<&str>, id: &str, text: &str, details: Value) {
+        let content = json!([{ "type": "text", "text": text }]);
+        let message = json!({ "source": { "callId": id }, "content": content });
+        let data = json!({ "message": message, "details": details });
+        self.event_of(child, "tool/result", data);
+    }
+
+    /// Asks for the policy and then for the person, as the harness does for a command.
+    fn question(child: Option<&str>, id: &str, command: &str) -> Value {
+        let mut question = json!({
+            "sessionId": "session-1",
+            "callId": id,
+            "tool": "bash",
+            "arguments": { "command": command },
+        });
+        if let Some(child) = child {
+            question["childSessionId"] = json!(child);
+        }
+        question
+    }
+}
+
+#[test]
+fn a_call_id_used_again_gets_a_row_of_its_own() {
+    let fixture = Fixture::new(Some(Box::new(|_: &ToolApprovalRequest| {
+        ToolApprovalDecision::AllowOnce
+    })));
+    fixture.call(None, "call_0", "edit", json!({ "file_path": "a.rs" }));
+    let changes = json!([{ "path": "a.rs", "kind": "edit", "added": 3, "removed": 1 }]);
+    fixture.result_of(None, "call_0", "edited", json!({ "changes": changes }));
+    for (number, command) in [(2, "ls"), (3, "pwd")] {
+        fixture.call(None, "call_0", "bash", json!({ "command": command }));
+        let question = Fixture::question(None, "call_0", command);
+        fixture.bridge("tool/policy", question.clone());
+        fixture.bridge("approval/request", question);
+        fixture.result_of(None, "call_0", "out", json!({ "exitCode": 7 }));
+        let asked = fixture.handlers.approvals.lock().unwrap().pop().unwrap();
+        assert_eq!(
+            asked.tool_use_id,
+            Some(format!("local-tool-call_0#{number}"))
+        );
+    }
+    let rows = activities(&fixture);
+    let shown: Vec<(&str, &str, Option<i64>, usize)> = rows
+        .iter()
+        .filter(|row| row.status != ToolStatus::Running)
+        .map(|row| {
+            let details = &row.details;
+            let changes = details.changes.len();
+            (
+                row.id.as_str(),
+                row.command.as_str(),
+                details.exit_code,
+                changes,
+            )
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("local-tool-call_0", "edit a.rs", None, 1),
+            ("local-tool-call_0#2", "ls", Some(7), 0),
+            ("local-tool-call_0#3", "pwd", Some(7), 0),
+        ]
+    );
+}
+
+#[test]
+fn a_subagents_call_does_not_take_over_its_parents_row() {
+    let fixture = Fixture::new(None);
+    fixture.call(None, "call_0", "subagent", json!({}));
+    fixture.clock.advance(Duration::from_secs(1));
+    fixture.call(Some("child"), "call_0", "bash", json!({ "command": "ls" }));
+    fixture.clock.advance(Duration::from_secs(2));
+    fixture.result_of(Some("child"), "call_0", "files", json!({ "exitCode": 0 }));
+    fixture.clock.advance(Duration::from_secs(4));
+    fixture.result_of(None, "call_0", "done", json!(null));
+    let rows = activities(&fixture);
+    let shown: Vec<_> = rows
+        .into_iter()
+        .filter(|row| row.status != ToolStatus::Running)
+        .map(|row| {
+            let Tri::Value(ended) = row.completed_at else {
+                panic!("not ended");
+            };
+            (
+                row.id,
+                row.command,
+                row.output.unwrap(),
+                ended - row.started_at,
+            )
+        })
+        .collect();
+    let row = |id: &str, command: &str, output: &str, time| {
+        (
+            id.to_string(),
+            command.to_string(),
+            output.to_string(),
+            time,
+        )
+    };
+    assert_eq!(
+        shown,
+        [
+            row("local-tool-child/call_0", "ls", "files", 2_000.0),
+            row("local-tool-call_0", "subagent", "done", 7_000.0),
+        ]
+    );
+}
+
+#[test]
+fn two_subagents_with_the_same_call_id_are_each_asked_about_their_own_command() {
+    let fixture = Fixture::new(Some(Box::new(|asked: &ToolApprovalRequest| {
+        if asked.command.as_deref() == Some("make a") {
+            ToolApprovalDecision::AllowOnce
+        } else {
+            ToolApprovalDecision::Deny
+        }
+    })));
+    let calls = [("a", "make a"), ("b", "make b")];
+    for (child, command) in calls {
+        fixture.call(Some(child), "call_0", "bash", json!({ "command": command }));
+        let question = Fixture::question(Some(child), "call_0", command);
+        assert_eq!(fixture.bridge("tool/policy", question)["kind"], "ask");
+    }
+    let outcomes: Vec<Value> = calls
+        .iter()
+        .map(|(child, command)| {
+            let question = Fixture::question(Some(child), "call_0", command);
+            fixture.bridge("approval/request", question)["outcome"].clone()
+        })
+        .collect();
+    assert_eq!(outcomes, ["allowed-once", "rejected"]);
+    let asked = fixture.handlers.approvals.lock().unwrap();
+    let asked: Vec<_> = asked
+        .iter()
+        .map(|asked| (asked.tool_use_id.clone(), asked.command.clone()))
+        .collect();
+    let of = |row: &str, command: &str| (Some(row.to_string()), Some(command.to_string()));
+    assert_eq!(
+        asked,
+        [
+            of("local-tool-a/call_0", "make a"),
+            of("local-tool-b/call_0", "make b"),
+        ]
+    );
+}
+
+#[test]
+fn a_browser_call_does_not_answer_for_a_later_command_or_serve_a_subagent() {
+    let fixture = Fixture::new(Some(Box::new(|_: &ToolApprovalRequest| {
+        ToolApprovalDecision::Deny
+    })));
+    let click = json!({
+        "sessionId": "session-1",
+        "callId": "call_0",
+        "tool": "browser_click",
+        "arguments": { "element": "e1" },
+    });
+    assert_eq!(fixture.bridge("tool/policy", click.clone())["kind"], "ask");
+    fixture.bridge("approval/request", click.clone());
+    let question = Fixture::question(None, "call_0", "make");
+    fixture.bridge("tool/policy", question.clone());
+    fixture.bridge("approval/request", question);
+    let asked = fixture.handlers.approvals.lock().unwrap().pop().unwrap();
+    assert_eq!(asked.command.as_deref(), Some("make"));
+    let mut theirs = click;
+    theirs["childSessionId"] = json!("child");
+    assert_eq!(fixture.bridge("tool/policy", theirs)["kind"], "deny");
+}
+
 #[test]
 fn tool_activity_counts_as_progress_and_stays_in_the_same_run() {
     let fixture = Fixture::new(None).with_transport(Arc::new(FakeTransport::default()));
@@ -1438,7 +1631,9 @@ fn long_reasoning_and_finished_tool_arguments_stay_bounded() {
         "tool/result",
         json!({ "message": { "source": { "callId": "call-1" }, "content": [{ "type": "text", "text": "clean" }] } }),
     );
-    assert!(!fixture.with_active(|state| state.tool_arguments.contains_key("call-1")));
+    assert!(
+        !fixture.with_active(|state| state.tool_arguments.keys().any(|key| key.call == "call-1"))
+    );
 }
 
 #[test]

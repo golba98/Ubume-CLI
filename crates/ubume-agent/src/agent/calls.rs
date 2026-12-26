@@ -516,4 +516,16 @@ mod tests {
         assert_eq!(odd, ToolDetails::new(ToolKind::Read, None));
         assert_eq!(call_details("edit", &json!("nonsense")).target, None);
     }
+
+    #[test]
+    fn a_browser_result_that_is_shown_as_its_summary_keeps_no_output_lines() {
+        let long = "page\n".repeat(MAX_TOOL_TEXT);
+        let mut output = ToolOutput::text(long.as_str());
+        output.meta = Some(json!({ "browserSummary": "Opened the page." }));
+        bound_details(&mut output);
+        assert_eq!(output.details.output_tail, None);
+        output.meta = None;
+        bound_details(&mut output);
+        assert!(output.details.output_tail.is_some());
+    }
 }

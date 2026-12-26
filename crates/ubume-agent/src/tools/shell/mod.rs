@@ -522,7 +522,9 @@ impl ShellTool {
             denied,
         };
         let mut output = ToolOutput::text(render_result(&result));
-        if result.signal.is_none() {
+        // A command that was out of time may still end with 0, which says nothing. One ended by a
+        // signal has no code.
+        if !result.timed_out {
             output.details.exit_code = result.exit_code;
         }
         output.details.output_tail = Some(last_lines(&result));
