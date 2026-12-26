@@ -7,6 +7,7 @@ use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
@@ -26,7 +27,7 @@ use crate::normal::Normal;
 use crate::scenario::{Protocol, Rule, Scenario, Step};
 
 /// How long any single wait may take.
-const PATIENCE: Duration = Duration::from_secs(40);
+pub const PATIENCE: Duration = Duration::from_secs(40);
 
 /// How many bytes the path of a replay's folder has.
 const ROOT_LENGTH: usize = 40;
@@ -176,6 +177,8 @@ struct Replay<'a> {
     /// The browser call that is answered once it is cancelled: the question's id and the
     /// call's.
     browsing: Option<(Value, Value)>,
+    /// Where the model's answers with `hold` wait.
+    gate: Arc<mock_model::Gate>,
 }
 
 /// Writes the profile the TypeScript app starts the harness with, as it was recorded from it
@@ -220,7 +223,8 @@ pub fn replay(runtime: &Runtime, scenario: &Scenario) -> Value {
             *arguments = place.fill_value(arguments);
         }
     }
-    let server = mock_model::start(scenario.protocol, responses);
+    let gate = Arc::new(mock_model::Gate::default());
+    let server = mock_model::start(scenario.protocol, responses, Arc::clone(&gate));
     let request = chat_request(scenario, &place.workspace, server.url());
     let config = resolve_harness_config(&request, &place.host.env).unwrap();
     let dsh_home = ensure_harness_home(&place.workspace, &place.host).unwrap();
@@ -260,6 +264,7 @@ pub fn replay(runtime: &Runtime, scenario: &Scenario) -> Value {
         approvals: scenario.approvals.clone().into(),
         browser: scenario.browser_answers.clone().into(),
         browsing: None,
+        gate,
     };
     replay.start();
     for step in &scenario.steps {
@@ -357,6 +362,21 @@ impl Replay<'_> {
             Step::Call(method, parameters) => {
                 let parameters = self.place.fill_value(parameters);
                 self.call(method, &parameters);
+            }
+            Step::Asked => {
+                self.gate.wait_until_asked();
+                // The runtime tells of a request before it sends it, so the message is here or
+                // on its way.
+                self.wait_for("word of the request to the model", |replay, _| {
+                    let last = replay.log.iter().rev().find_map(|entry| {
+                        (entry["tells"] == "harness.inference").then(|| &entry["with"]["phase"])
+                    });
+                    last.is_some_and(|phase| phase == "start")
+                });
+            }
+            Step::Answer => {
+                self.gate.release();
+                self.wait_for("the end of the turn", |replay, _| replay.idle);
             }
             Step::Restart => {
                 self.stop();

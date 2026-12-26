@@ -1,16 +1,55 @@
 //! The model server of a replay: gives the scripted answers and keeps the requests.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
 use ubume_testkit::{LoopbackRequest, LoopbackResponse, LoopbackServer};
 
+use crate::runtime::PATIENCE;
 use crate::scenario::{Protocol, Response};
+
+/// Holds back the answers with `hold`: how many wait here now, and how many may still go.
+#[derive(Default)]
+pub struct Gate {
+    counts: Mutex<(usize, usize)>,
+    changed: Condvar,
+}
+
+impl Gate {
+    /// Waits until the answer may go, or until the replay has given up.
+    fn hold(&self) {
+        let mut counts = self.counts.lock().unwrap();
+        counts.0 += 1;
+        self.changed.notify_all();
+        let (mut counts, _) = self
+            .changed
+            .wait_timeout_while(counts, PATIENCE, |(_, free)| *free == 0)
+            .unwrap();
+        counts.0 -= 1;
+        counts.1 = counts.1.saturating_sub(1);
+    }
+
+    /// Returns when a request waits for its answer.
+    pub fn wait_until_asked(&self) {
+        let counts = self.counts.lock().unwrap();
+        let (_counts, waited) = self
+            .changed
+            .wait_timeout_while(counts, PATIENCE, |(held, _)| *held == 0)
+            .unwrap();
+        assert!(!waited.timed_out(), "the model is not asked");
+    }
+
+    /// Lets one answer go.
+    pub fn release(&self) {
+        self.counts.lock().unwrap().1 += 1;
+        self.changed.notify_all();
+    }
+}
 
 /// Starts a server for `responses`. A request that no answer fits gets the status 418, which
 /// no runtime tries again.
-pub fn start(protocol: Protocol, responses: Vec<Response>) -> LoopbackServer {
+pub fn start(protocol: Protocol, responses: Vec<Response>, gate: Arc<Gate>) -> LoopbackServer {
     let given = Arc::new(Mutex::new(vec![false; responses.len()]));
     LoopbackServer::start(move |request| {
         let body = request.body_text();
@@ -31,6 +70,9 @@ pub fn start(protocol: Protocol, responses: Vec<Response>) -> LoopbackServer {
         };
         match chosen {
             Some(index) => {
+                if responses[index].hold {
+                    gate.hold();
+                }
                 std::thread::sleep(Duration::from_millis(responses[index].delay));
                 answer(protocol, index, &responses[index])
             }
