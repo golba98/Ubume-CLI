@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>select-single</title>
+<script type="application/json" id="probe">{"act": [["select", "#s", [{"value": "r"}]], ["select", "#s", [{"label": "Green"}]], ["select", "#s", [{"label": "Labelled option"}]], ["select", "#s", [{"value": "b"}]], ["select", "#s", [{"value": "k"}]], ["select", "#s", [{"label": "White"}]], ["select", "#s", [{"value": "nope"}]], ["select", "#s", [{"index": 0}]], ["select", "#s", [{"valueOrLabel": "Red"}]]]}</script>
+<label for="s">Colour</label>
+<select id="s"><option value="r">Red</option><option value="g" selected>Green</option><option value="b" disabled>Blue</option><option label="Labelled  option" value="l">text</option><optgroup label="Dark" disabled><option value="k">Black</option></optgroup><optgroup label="Light"><option value="w">  White  </option></optgroup></select>
+<script>
+window.log = [];
+for (const type of ["click", "input", "change", "keydown", "keyup", "focus", "blur", "mousedown", "mouseup", "submit"])
+  addEventListener(type, (e) => { log.push(type + ":" + (e.target.id || e.target.nodeName)); if (type === "submit") e.preventDefault(); }, true);
+</script>

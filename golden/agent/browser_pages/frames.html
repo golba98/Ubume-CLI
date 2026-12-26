@@ -1,0 +1,6 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>frames</title>
+<script type="application/json" id="probe">{"css": ["iframe", "button", "p"]}</script>
+<h1>Outer</h1><iframe src="frame-child.html" title="Child" width="300" height="150" id="one"></iframe><iframe srcdoc="<h2>Srcdoc</h2><button>sd</button>" width="200" height="100"></iframe>
+<iframe src="frame-child.html" style="display:none"></iframe><iframe src="frame-child.html" aria-hidden="true" width="100" height="50"></iframe>

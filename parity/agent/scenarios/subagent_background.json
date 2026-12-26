@@ -1,0 +1,17 @@
+{
+  "about": "A child agent that works on its own, and reports.",
+  "parallel": true,
+  "responses": [
+    {"calls": [["subagent", {"description": "bg child", "prompt": "CHILDTASK bg", "run_in_background": true}]]},
+    {"text": "child finished", "when": ["CHILDTASK bg"], "without": ["bg child"], "delay": 1200},
+    {"calls": [["list_agents", {}]], "delay": 200},
+    {"text": "Done."},
+    {"text": "Noticed.", "repeat": true}
+  ],
+  "steps": [
+    {"open": {"resume": false}},
+    {"prompt": "Work"},
+    {"wait": 2500},
+    {"call": ["session/flush", {"sessionId": "11111111-1111-4111-8111-111111111111"}]}
+  ]
+}

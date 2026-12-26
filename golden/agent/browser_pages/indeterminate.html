@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>indeterminate</title>
+<script type="application/json" id="probe">{"act": [["click", "#a"], ["click", "#b"]]}</script>
+<label><input type="checkbox" id="a">All</label><label><input type="checkbox" id="b" checked>Some</label>
+<div role="checkbox" aria-checked="mixed" tabindex="0">Custom mixed</div><div role="checkbox" aria-checked="true">Custom on</div><div role="switch" aria-checked="false">Wifi</div>
+<div role="radio" aria-checked="true">R</div><ul role="tree"><li role="treeitem" aria-checked="true" aria-level="2" aria-selected="true">Leaf</li></ul>
+<div role="menu"><div role="menuitemcheckbox" aria-checked="true">Show</div><div role="menuitemradio" aria-checked="false">Big</div></div>
+<script>document.getElementById("a").indeterminate = true;</script><script>
+window.log = [];
+for (const type of ["click", "input", "change", "keydown", "keyup", "focus", "blur", "mousedown", "mouseup", "submit"])
+  addEventListener(type, (e) => { log.push(type + ":" + (e.target.id || e.target.nodeName)); if (type === "submit") e.preventDefault(); }, true);
+</script>

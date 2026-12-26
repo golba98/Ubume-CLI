@@ -1,0 +1,13 @@
+{
+  "about": "A turn cancelled while the model answers.",
+  "responses": [
+    {"stream": [{"choices": [{"index": 0, "delta": {"role": "assistant", "content": "partial "}, "finish_reason": null}]}], "ending": "stall"},
+    {"text": "next"}
+  ],
+  "steps": [
+    {"open": {"resume": false}},
+    {"cancel": {"prompt": "one", "on": "assistant/chunk", "after": 200}},
+    {"prompt": "two"},
+    {"call": ["session/flush", {"sessionId": "11111111-1111-4111-8111-111111111111"}]}
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "about": "A goal that is worked on until its limit of rounds, and one that is stopped.",
+  "responses": [
+    {"calls": [["get_goal", {}]]},
+    {"calls": [["create_goal", {"objective": "Ship it", "max_goal_rounds": 2}]]},
+    {"calls": [["create_goal", {"objective": "Another"}]]},
+    {"text": "Started."},
+    {"text": "Round one."},
+    {"calls": [["bash", {"command": "echo round two", "description": "r"}]]},
+    {"text": "Round two."},
+    {"calls": [["get_goal", {}], ["update_goal", {"goal_id": "nope", "revision": 1, "action": "complete"}]]},
+    {"text": "Looked."}
+  ],
+  "steps": [
+    {"open": {"resume": false}},
+    {"prompt": "Reach the goal"},
+    {"wait": 1500},
+    {"prompt": "How is the goal?"},
+    {"wait": 300},
+    {"call": ["session/flush", {"sessionId": "11111111-1111-4111-8111-111111111111"}]}
+  ]
+}

@@ -1,0 +1,10 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>disabled-and-states</title>
+<script type="application/json" id="probe">{"act": [["click", "#a"], ["fill", "#b", "x"], ["fill", "#c", "x"], ["click", "#e"], ["click", "#h"], ["fill", "#i", "x"], ["fill", "#g", "x"], ["select", "#d", [{"value": "x"}]], ["hover", "#a"]]}</script>
+<button id="a" disabled>a</button><input id="b" disabled><input id="c" readonly><select id="d" disabled><option>x</option></select><div role="button" id="e" aria-disabled="true">e</div><fieldset disabled><button id="f">f</button></fieldset><p id="g">g</p><div id="h" style="display:none">h</div><textarea id="i" style="visibility:hidden"></textarea>
+<script>
+window.log = [];
+for (const type of ["click", "input", "change", "keydown", "keyup", "focus", "blur", "mousedown", "mouseup", "submit"])
+  addEventListener(type, (e) => { log.push(type + ":" + (e.target.id || e.target.nodeName)); if (type === "submit") e.preventDefault(); }, true);
+</script>

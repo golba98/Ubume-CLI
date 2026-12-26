@@ -1,3 +1,7 @@
+# Rust build output
+/target/
+/.dev-home/
+
 # Dependencies
 node_modules/
 .npm/

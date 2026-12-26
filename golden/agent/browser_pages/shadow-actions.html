@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>shadow-actions</title>
+<script type="application/json" id="probe">{"act": [["fill", "#i", "shadow"], ["click", "#b"], ["click", "#c"], ["focus", "#i"]], "shot": ["#i"]}</script>
+<div id="h"></div>
+<script>
+const r = document.getElementById("h").attachShadow({mode:"open"});
+r.innerHTML = '<input id="i" aria-label="Shadow input"><button id="b">Shadow go</button><div style="position:relative"><button id="c">under</button><div style="position:absolute;inset:0;background:red">veil</div></div>';
+</script><script>
+window.log = [];
+for (const type of ["click", "input", "change", "keydown", "keyup", "focus", "blur", "mousedown", "mouseup", "submit"])
+  addEventListener(type, (e) => { log.push(type + ":" + (e.target.id || e.target.nodeName)); if (type === "submit") e.preventDefault(); }, true);
+</script>

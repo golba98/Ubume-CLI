@@ -1,0 +1,116 @@
+# Builds the program for every system, packs the npm package and tries it. Publishes nothing.
+name: Package
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: package-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  RUST_VERSION: '1.100.1'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+defaults:
+  run:
+    shell: bash
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, folder: linux-x64 }
+          - { os: macos-15, folder: darwin-arm64 }
+          - { os: macos-15-intel, folder: darwin-x64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - id: build
+        run: |
+          read -r target program < <(jq -r '.[] | select(.folder == "${{ matrix.folder }}") | "\(.target) \(.program)"' npm/targets.json | tr -d '\r')
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target "$target"
+          case "$target" in
+            *-musl)
+              # One static program for every distribution. The C parts (SQLite, ring) need musl's headers.
+              sudo apt-get update -q && sudo apt-get install -q -y musl-tools ;;
+          esac
+          cargo "+$RUST_VERSION" build --locked --release -p ubume-cli --target "$target"
+          mkdir -p "builds/${{ matrix.folder }}"
+          cp "target/$target/release/$program" "builds/${{ matrix.folder }}/"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: build-${{ matrix.folder }}
+          path: builds
+          if-no-files-found: error
+          retention-days: 7
+  pack:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: build-*
+          merge-multiple: true
+          path: builds
+      - run: node npm/build.mjs builds output
+      - run: bash npm/archives.sh output archives
+      - uses: actions/upload-artifact@v6
+        with:
+          name: package
+          path: output/*.tgz
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v6
+        with:
+          name: archives
+          path: archives
+          if-no-files-found: error
+          retention-days: 30
+  try:
+    needs: pack
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: package
+          path: package
+      - run: node npm/smoke.mjs package/*.tgz
+      - uses: actions/download-artifact@v7
+        with:
+          name: archives
+          path: archives
+      # The archives hold the same programs; this checks that each unpacks and starts.
+      - run: |
+          case "$(uname -s)-$(uname -m)" in
+            Darwin-arm64) system=darwin-arm64 ;; Darwin-x86_64) system=darwin-x64 ;; Linux-x86_64) system=linux-x64 ;;
+          esac
+          cd archives && shasum -a 256 -c SHA256SUMS
+          tar -xzf ubume-*-"$system".tar.gz
+          version=$(./ubume-*-"$system"/ubume --version)
+          test -f "ubume-$version-$system.tar.gz"

@@ -1,0 +1,8 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>aria-owns-cycles</title>
+<div id="x" role="group" aria-owns="y"><span>x</span></div><div id="y" role="group" aria-owns="x"><span>y</span></div>
+<div id="s" role="list" aria-owns="s">self</div>
+<div role="button" aria-owns="late">Owner </div><span id="late">owned text</span>
+<div role="list" aria-owns="i2 i1 missing i2"></div><div id="i1" role="listitem">first</div><div id="i2" role="listitem">second</div>
+<div id="outer" role="group" aria-owns="outer">o</div>

@@ -3,6 +3,12 @@
 This file explains what users get in each release. For exact implementation
 details and test notes, see the [changelog](CHANGELOG.md).
 
+## v0.2.0 — 2026-12-25
+
+Ubume is now a single native program, rewritten in Rust. Settings, chats and sessions from earlier versions are read as they are, and the screens and commands are the same. Neither Node nor Bun is needed.
+
+Download it from the GitHub release: macOS on Apple Silicon and Intel, and x64 Linux. Windows and ARM Linux are not supported yet. The npm package `ubume` stays on 0.1.18, the TypeScript version.
+
 ## v0.1.18 — 2026-10-17 (prepared)
 
 Failed model selections now leave provider and model controls usable. Older validation results cannot overwrite a newer choice, and failed saves preserve the previous route and preferences.

@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>dialogs</title>
+<button>Behind</button>
+<dialog open aria-labelledby="t"><h2 id="t">Confirm delete</h2><p>Really?</p><button>Yes</button><button autofocus>No</button></dialog>
+<dialog>closed</dialog>
+<div role="dialog" aria-label="Custom"><input></div>
+<div role="alertdialog">alert dialog</div>
+<script>
+window.log = [];
+for (const type of ["click", "input", "change", "keydown", "keyup", "focus", "blur", "mousedown", "mouseup", "submit"])
+  addEventListener(type, (e) => { log.push(type + ":" + (e.target.id || e.target.nodeName)); if (type === "submit") e.preventDefault(); }, true);
+</script>

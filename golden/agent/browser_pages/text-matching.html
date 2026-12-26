@@ -1,0 +1,6 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>text-matching</title>
+<script type="application/json" id="probe">{"css": ["body >> text=Hello World", "body >> text=\"Item\"", "body >> text='Inner'", "body >> text=/hell.\\s+w/i", "div >> text=Inner", ":text-is(\"Outer\")", "li:text(\"ite\")", "div:has-text('inner')", ":text('world')", "body >> text=Outer >> nth=0", "body >> xpath=//li[2]", "body >> //ul/li", "div >> xpath=./span", "body >> text:light=Item", "body >> text:light=absent", "body >> xpath:light=//li", "body >> \"Hello World\"", "body >> 'Item'", "body >> text=it", "text=Hello World", "body >> text=unlisted value", "div >> text=unlisted", "body >> text=οδος", "body >> text=οδοσα"]}</script>
+<div>Hello <span>World</span></div><p>  Hello    World  </p><button>Hello World</button><input type="button" value="Hello World"><input type="submit" value="Submit me"><ul><li>Item</li><li>Item </li><li><b>It</b>em</li></ul>
+<div>Outer<div>Inner</div>Tail</div><script>var x = "Hello World";</script><!-- Hello World --><div style="display:none">Invisible text</div><div>"quoted" \ back >> arrows</div><div><input type="button" value="Unlisted value"></div><div><b>ΟΔΟΣ</b>Α</div>

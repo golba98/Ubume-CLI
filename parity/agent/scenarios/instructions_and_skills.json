@@ -1,0 +1,20 @@
+{
+  "about": "Instruction files, skills, the editor tool, todos and goals.",
+  "files": {
+    "e.txt": "l1\nl2\n",
+    ".claude/skills/demo/SKILL.md": "---\nname: demo\ndescription: A demo skill\n---\nBody of demo\n",
+    ".agents/skills/two/SKILL.md": "---\nname: two\ndescription: Second skill\n---\nBody two\n",
+    "AGENTS.md": "AGENTS RULE\n",
+    "CLAUDE.md": "CLAUDE RULE\n"
+  },
+  "responses": [
+    {"calls": [["str_replace_editor", {"command": "view", "path": "${ws}/e.txt"}], ["str_replace_editor", {"command": "str_replace", "path": "${ws}/e.txt", "old_str": "l1", "new_str": "L1"}], ["skill", {"name": "demo"}], ["skill", {"skill": "two"}], ["todo_write", {"todos": [{"content": "a", "status": "in_progress"}]}]]},
+    {"calls": [["get_goal", {}], ["nosuchtool", {"a": 1}], ["exit_plan_mode", {"plan": "# T\n\nbody"}]]},
+    {"text": "Done."}
+  ],
+  "steps": [
+    {"open": {"resume": false}},
+    {"prompt": "Work"},
+    {"call": ["session/flush", {"sessionId": "11111111-1111-4111-8111-111111111111"}]}
+  ]
+}

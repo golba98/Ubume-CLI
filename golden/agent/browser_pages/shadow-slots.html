@@ -1,0 +1,10 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>shadow-slots</title>
+<script type="application/json" id="probe">{"css": ["#h span", "slot", "button slot", "#h em", "p"]}</script>
+<div id="h"><span slot="name">Slotted name</span><span>default content</span><em slot="nowhere">lost</em></div>
+<div id="h2">light without slot</div>
+<script>
+document.getElementById("h").attachShadow({mode:"open"}).innerHTML = '<button><slot name="name">fallback</slot></button><p><slot></slot></p><h2><slot name="empty">Fallback heading</slot></h2>';
+document.getElementById("h2").attachShadow({mode:"open"}).innerHTML = '<p>only shadow</p>';
+</script>

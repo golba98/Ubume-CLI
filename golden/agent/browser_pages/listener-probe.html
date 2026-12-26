@@ -1,0 +1,10 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>listener-probe</title>
+<script type="application/json" id="probe">{"act": [["click", "#swap"]]}</script>
+<button id="swap">Swap the document element</button>
+<script>
+// A page that listens for a name the script once used must hear nothing.
+addEventListener("__ubume_listeners__", () => document.documentElement.setAttribute("data-log", "heard"));
+document.getElementById("swap").onclick = () => document.replaceChild(document.documentElement.cloneNode(true), document.documentElement);
+</script>

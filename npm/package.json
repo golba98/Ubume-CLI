@@ -1,0 +1,27 @@
+{
+  "name": "ubume",
+  "version": "0.0.0",
+  "description": "Terminal UI for Ubume",
+  "type": "module",
+  "bin": {
+    "ubume": "bin/ubume.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/golba98/Ubume-cli.git"
+  },
+  "bugs": {
+    "url": "https://github.com/golba98/Ubume-cli/issues"
+  },
+  "homepage": "https://github.com/golba98/Ubume-cli#readme",
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org"
+  },
+  "license": "MIT",
+  "files": [
+    "bin/",
+    "licenses/",
+    "vendor/",
+    "THIRD-PARTY-NOTICES.txt"
+  ]
+}

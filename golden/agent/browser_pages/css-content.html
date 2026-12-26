@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>css-content</title>
+<style>
+.b::before{content:"Before "} .a::after{content:" after"} .block::before{content:"blk";display:block}
+.alt::before{content:url(data:,) / "alt text"} .attr::before{content:attr(data-x) " joined"} .none::before{content:none}
+.hid::before{content:"nope";visibility:hidden} .counter::before{content:counter(c)} .quote::before{content:"a\"b\\c"}
+.self{content:"replaced" / "self alt"} .nl::before{content:"x\a y"} .emoji::after{content:"\1F600"} .empty::before{content:""}
+i.icon::before{content:"\2605"}
+</style>
+<button class="b">one</button><button class="a">two</button><button class="block">three</button><button class="alt">four</button><button class="attr" data-x="data">five</button>
+<button class="none">six</button><button class="hid">seven</button><button class="counter">eight</button><button class="quote">nine</button><button class="self">ten</button><button class="nl">eleven</button><button class="emoji">twelve</button>
+<p class="b">paragraph</p><div class="empty">e</div><button><i class="icon"></i></button><span class="b"></span>

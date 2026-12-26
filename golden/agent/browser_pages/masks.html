@@ -1,0 +1,9 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>masks</title>
+<script type="application/json" id="probe">{"shot": ["input[type=\"password\"],[autocomplete*=\"password\"],[autocomplete=\"one-time-code\"],[name*=\"token\" i]", "#d", "#r", "#s", "#f", "#nothing"]}</script>
+<input type="password" value="secret" aria-label="pw"><input autocomplete="one-time-code" value="123456"><input name="apiToken" value="t" style="margin:20px"><div style="height:50px;width:50px;background:#333" id="d">box</div>
+<input type="password" style="display:none"><div style="transform:rotate(10deg);width:100px;height:20px;background:orange" id="r">rot</div>
+<span id="s">inline span that wraps onto a second line because the container is narrow</span>
+<iframe src="frame-child.html" width="300" height="120"></iframe>
+<style>body{width:200px} x-pw-highlight{display:none!important}</style>

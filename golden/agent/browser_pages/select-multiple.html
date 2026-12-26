@@ -1,0 +1,12 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>select-multiple</title>
+<script type="application/json" id="probe">{"act": [["select", "#s", [{"value": "c"}, {"value": "o"}]], ["select", "#s", [{"label": "Ham"}, {"label": "Pineapple"}]], ["select", "#s", []], ["select", "#s", [{"value": "c"}, {"value": "zz"}]], ["select", "#t", [{"value": "c"}]], ["focus", "#s"]]}</script>
+<select id="s" multiple size="4" aria-label="Toppings"><option value="c">Cheese</option><option value="h" selected>Ham</option><option value="o">Olives</option><option value="p" disabled>Pineapple</option></select>
+<select size="3"><option>x</option></select><select></select>
+<label for="t">Not a select</label><input id="t">
+<script>
+window.log = [];
+for (const type of ["click", "input", "change", "keydown", "keyup", "focus", "blur", "mousedown", "mouseup", "submit"])
+  addEventListener(type, (e) => { log.push(type + ":" + (e.target.id || e.target.nodeName)); if (type === "submit") e.preventDefault(); }, true);
+</script>

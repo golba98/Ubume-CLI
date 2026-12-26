@@ -1,0 +1,5 @@
+[
+  { "folder": "darwin-arm64", "program": "ubume", "target": "aarch64-apple-darwin" },
+  { "folder": "darwin-x64", "program": "ubume", "target": "x86_64-apple-darwin" },
+  { "folder": "linux-x64", "program": "ubume", "target": "x86_64-unknown-linux-musl" }
+]

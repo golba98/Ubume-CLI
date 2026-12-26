@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>form-basic</title>
+<script type="application/json" id="probe">{"act": [["fill", "#u", "ann"], ["fill", "#p", "hunter2"], ["click", "#r"], ["click", "button"], ["type", "#u", "bo"], ["press", "#u", "Enter"], ["press", "#r", "Space"]]}</script>
+<h1>Sign in</h1>
+<form aria-label="Login" action="/x">
+  <label for="u">User name</label><input id="u" name="user" placeholder="you@example.com">
+  <label>Password <input id="p" type="password"></label>
+  <label><input type="checkbox" id="r" checked> Remember me</label>
+  <button type="submit">Sign in</button> <a href="/forgot">Forgot password?</a>
+</form><script>
+window.log = [];
+for (const type of ["click", "input", "change", "keydown", "keyup", "focus", "blur", "mousedown", "mouseup", "submit"])
+  addEventListener(type, (e) => { log.push(type + ":" + (e.target.id || e.target.nodeName)); if (type === "submit") e.preventDefault(); }, true);
+</script>

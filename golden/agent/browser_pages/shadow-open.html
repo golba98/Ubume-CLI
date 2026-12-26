@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>shadow-open</title>
+<script type="application/json" id="probe">{"css": ["span", "div span", "#host span", "#host button", "#host > span", "#host input + button", "b", "#host a", "#deep .s", "div div a", ":light(span)", "body >> css:light=span", "#host >> span", "#host >> text=Deep text", ":has(span)", "#host:has(a)", "div:has(> span)", ":is(a, span)"]}</script>
+<div id="host" aria-label="Host"></div><div id="deep"></div>
+<script>
+const r = document.getElementById("host").attachShadow({mode:"open"});
+r.innerHTML = '<style>b{color:red}</style><span id="lbl">Shadow label</span><input aria-labelledby="lbl"><button><b>Shadow</b> button</button><div id="in"></div>';
+r.getElementById("in").attachShadow({mode:"open"}).innerHTML = '<a href="/deep">Deep link</a><p>Deep text</p>';
+document.getElementById("deep").attachShadow({mode:"open"}).innerHTML = '<div><span class="s">inner span</span></div>';
+</script>

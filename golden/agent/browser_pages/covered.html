@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>covered</title>
+<script type="application/json" id="probe">{"act": [["click", "#a"], ["click", "#b"], ["click", "#c"], ["click", "#d"], ["click", "#e"], ["click", "#f"], ["click", "#g"], ["hover", "#a"], ["hover", "#b"]]}</script>
+<style>.w{position:relative;width:200px;height:40px;margin:10px}.o{position:absolute;inset:0;background:rgba(0,0,0,.2)}button{width:200px;height:40px}</style>
+<div class="w"><button id="a">A</button><div class="o" id="veil" data-kind="overlay">overlay text</div></div>
+<div class="w"><button id="b">B</button><div class="o" style="pointer-events:none">passes</div></div>
+<div class="w"><button id="c">C</button><section class="o"><p style="height:40px">para in section</p></section></div>
+<div class="w"><button id="d"><span>inside d</span></button></div>
+<div class="w"><button id="e">E</button><img class="o" style="width:200px;height:40px"></div>
+<div style="display:contents"><button id="f">F</button></div>
+<div class="w" style="pointer-events:none"><button id="g">G</button></div>
+<script>
+window.log = [];
+for (const type of ["click", "input", "change", "keydown", "keyup", "focus", "blur", "mousedown", "mouseup", "submit"])
+  addEventListener(type, (e) => { log.push(type + ":" + (e.target.id || e.target.nodeName)); if (type === "submit") e.preventDefault(); }, true);
+</script>

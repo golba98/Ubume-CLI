@@ -1,0 +1,10 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>focus-active</title>
+<script type="application/json" id="probe">{"act": [["focus", "#b"], ["focus", "#c"], ["press", "#c", "Tab"]]}</script>
+<input id="a" autofocus aria-label="first"><button id="b">second</button><div tabindex="0" id="c">third</div>
+<script>
+window.log = [];
+for (const type of ["click", "input", "change", "keydown", "keyup", "focus", "blur", "mousedown", "mouseup", "submit"])
+  addEventListener(type, (e) => { log.push(type + ":" + (e.target.id || e.target.nodeName)); if (type === "submit") e.preventDefault(); }, true);
+</script>

@@ -1,0 +1,10 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>animations-shot</title>
+<script type="application/json" id="probe">{"shot": []}</script>
+<style>@keyframes fade{from{opacity:0;width:10px}to{opacity:1;width:200px}} .f{height:30px;background:green;animation:fade 30s forwards} .i{height:30px;width:30px;background:blue;animation:fade 5s infinite} .t{height:20px;width:50px;background:red;transition:width 20s}</style>
+<div class="f"></div><div class="i"></div><div class="t" id="t"></div><input id="in" autofocus value="caret"><textarea>x</textarea><div contenteditable style="caret-color:red">ce</div><div id="h"></div>
+<script>
+document.getElementById("h").attachShadow({mode:"open"}).innerHTML = '<style>@keyframes g{from{width:0}to{width:100px}} b{display:block;height:10px;background:black;animation:g 20s forwards}</style><b></b>';
+requestAnimationFrame(() => document.getElementById("t").style.width = "300px");
+</script>

@@ -1,0 +1,17 @@
+{
+  "about": "More access for one call, refused by the person.",
+  "mode": "read-only",
+  "responses": [
+    {"calls": [["bash", {"command": "echo a > in.txt; echo rc=$?", "description": "d", "sandbox_permissions": "workspace-write", "justification": "need it"}]]},
+    {"calls": [["write", {"file_path": "w.txt", "content": "x", "sandbox_permissions": "workspace-write", "justification": "need it"}]]},
+    {"text": "Done."}
+  ],
+  "approvals": [
+    {"answer": {"outcome": "denied"}}
+  ],
+  "steps": [
+    {"open": {"resume": false}},
+    {"prompt": "Work"},
+    {"call": ["session/flush", {"sessionId": "11111111-1111-4111-8111-111111111111"}]}
+  ]
+}

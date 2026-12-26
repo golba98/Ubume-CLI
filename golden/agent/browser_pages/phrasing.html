@@ -1,0 +1,7 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>phrasing</title>
+<script type="application/json" id="probe">{"css": ["p *", "p > strong + em", "p strong ~ code", "div div div", ":text('deep text')", ":text-is('a')", "span:text-matches('^a$', 'i')", "p:has-text('BREAK')"]}</script>
+<p>Some <strong>strong</strong> <em>em</em> <code>code</code> <del>del</del> <ins>ins</ins> <sub>sub</sub> <sup>sup</sup> <mark>mark</mark> <time>time</time> <dfn>dfn</dfn> text.</p>
+<p><span>span only</span></p><div><div><div>deep text</div></div></div><div><span>a</span><span>b</span></div><div style="display:inline">inline</div>
+<p>line<br>break</p><math><mi>x</mi></math>

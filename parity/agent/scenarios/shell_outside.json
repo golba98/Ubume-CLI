@@ -1,0 +1,15 @@
+{
+  "about": "Commands that write outside the workspace are stopped by the system.",
+  "perSystem": true,
+  "responses": [
+    {"calls": [["bash", {"command": "echo x > ${outside}/no.txt; echo rc=$?", "description": "probe"}]]},
+    {"calls": [["bash", {"command": "echo x > ${outside}/no.txt", "description": "probe"}]]},
+    {"calls": [["bash", {"command": "echo x > ${home}/no.txt", "description": "probe"}]]},
+    {"text": "Done."}
+  ],
+  "steps": [
+    {"open": {"resume": false}},
+    {"prompt": "Work"},
+    {"call": ["session/flush", {"sessionId": "11111111-1111-4111-8111-111111111111"}]}
+  ]
+}

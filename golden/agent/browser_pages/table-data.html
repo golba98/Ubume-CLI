@@ -1,0 +1,8 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>table-data</title>
+<script type="application/json" id="probe">{"css": ["table td", "tr > th", "th + td", "thead ~ tbody tr", "td:has-text(\"2\")", "tr:has(td) th"]}</script>
+<table><caption>Prices</caption>
+<thead><tr><th>Item</th><th scope="col">Cost</th></tr></thead>
+<tbody><tr><th scope="row">Tea</th><td>2</td></tr><tr><th>Coffee</th><td>3</td></tr></tbody>
+<tfoot><tr><td></td><th>Total</th></tr></tfoot></table>
