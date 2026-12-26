@@ -4,6 +4,8 @@
 //! A provider fills in what it reports. Nothing but the display depends on these details, and
 //! chats saved before they existed have none.
 
+use std::borrow::Cow;
+
 use std::time::Instant;
 
 use serde::{Deserialize, Deserializer, Serialize};
@@ -22,7 +24,7 @@ pub const CHANGED_FILES: usize = 20;
 /// The most text compared for one call.
 const COMPARED_BYTES: usize = 256 * 1024;
 /// No real path is longer.
-const PATH_BYTES: usize = 4096;
+pub(crate) const PATH_BYTES: usize = 4096;
 /// How long comparing two versions of a file may take before its lines are left out.
 const COMPARE_LIMIT_MS: f64 = 200.0;
 
@@ -256,19 +258,28 @@ pub struct Changes {
 impl Changes {
     /// The change that put `after` where `before` was. With a `before` they are pieces cut
     /// out of a file at a place nobody says, so the lines have no numbers; without one,
-    /// `after` is all of a new file.
+    /// `after` is all of a new file. A piece that does not end with a line break is followed
+    /// by one in the file, so both pieces get one before they are compared.
     pub fn compare(&mut self, path: &str, before: Option<&str>, after: &str) -> ToolChange {
         let Some(before) = before else {
             return ToolChange::between(path, None, Some(after));
         };
+        let mut pieces = (Cow::Borrowed(before), Cow::Borrowed(after));
         if !before.is_empty() && !after.is_empty() {
             let size = before.len().saturating_add(after.len());
             if size > COMPARED_BYTES - self.compared {
                 return ToolChange::unknown(path, ToolKind::Edit);
             }
             self.compared += size;
+            if !before.ends_with('\n') || !after.ends_with('\n') {
+                let crlf = before.contains("\r\n") || after.contains("\r\n");
+                let end = if crlf { "\r\n" } else { "\n" };
+                pieces.0.to_mut().push_str(end);
+                pieces.1.to_mut().push_str(end);
+            }
         }
-        let mut change = ToolChange::between(path, Some(before), Some(after)).without_numbers();
+        let mut change =
+            ToolChange::between(path, Some(&pieces.0), Some(&pieces.1)).without_numbers();
         // A piece that is emptied is still an edit of its file.
         change.kind = ToolKind::Edit;
         change
@@ -563,5 +574,26 @@ mod tests {
         assert_eq!(both.exit_code, Some(0));
         assert_eq!(both.updated(&ToolDetails::default()), both);
         assert!(ToolDetails::default().is_empty() && !both.is_empty());
+    }
+
+    #[test]
+    fn pieces_without_a_last_line_break_are_followed_by_one() {
+        let counted = |before: &str, after: &str| {
+            let change = Changes::default().compare("x", Some(before), after);
+            (change.added, change.removed)
+        };
+        // A line appended, and the last line removed.
+        let appended = counted("fn a() {}", "fn a() {}\nfn b() {}");
+        assert_eq!(appended, (Some(1), Some(0)));
+        assert_eq!(counted("x\ny", "x"), (Some(0), Some(1)));
+        // Only one side ends with a break: both get one more.
+        assert_eq!(counted("x\n", "x\ny"), (Some(1), Some(1)));
+        assert_eq!(counted("x\ny", "x\ny\n"), (Some(1), Some(0)));
+        // CRLF pieces get a CRLF.
+        assert_eq!(counted("a\r\nb", "a\r\nb\r\nc"), (Some(1), Some(0)));
+        assert_eq!(counted("a\r\nb", "a"), (Some(0), Some(1)));
+        // As before: a one-line change, and pieces that both end with a break.
+        assert_eq!(counted("a", "b"), (Some(1), Some(1)));
+        assert_eq!(counted("a\n", "a\nb\n"), (Some(1), Some(0)));
     }
 }
