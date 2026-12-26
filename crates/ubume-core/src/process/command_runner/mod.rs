@@ -11,7 +11,7 @@ pub(crate) mod sys;
 use std::collections::VecDeque;
 use std::io::Write;
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -313,7 +313,7 @@ struct ControlState {
 
 struct Control {
     state: Mutex<ControlState>,
-    events: Mutex<Option<Sender<Event>>>,
+    events: Mutex<Option<SyncSender<Event>>>,
     lifecycle: Mutex<LifecycleQueue>,
 }
 
@@ -346,8 +346,10 @@ impl Control {
             state.canceled = true;
         }
         self.emit(ProcessLifecycle::Cancel);
+        // Only wakes a worker that waits for output. With a full queue it is awake, and it looks
+        // at the state above before each piece it takes.
         if let Some(events) = lock(&self.events).as_ref() {
-            let _ = events.send(Event::Stop);
+            let _ = events.try_send(Event::Stop);
         }
     }
 
@@ -561,8 +563,17 @@ impl Stream {
 enum Event {
     Output(Stream, Vec<u8>),
     Closed(Stream),
+    /// The run was cancelled.
     Stop,
 }
+
+/// How many pieces of output, each up to 64 KiB, may wait to be handled. After that the program
+/// waits for its reader, as it does in the reference, which reads and handles output on one
+/// thread. Without a limit a program that prints without end fills the memory.
+///
+/// Large enough that a program which first prints megabytes and only then reads its input does
+/// not lock up with a handler that is answering it.
+const QUEUED_OUTPUT: usize = 256;
 
 // ─── Starting ─────────────────────────────────────────────────────────────────
 
@@ -956,7 +967,7 @@ fn run_process(
             .spawn(move || lock(&shared.state).flush_pending());
     }
 
-    let (sender, receiver) = mpsc::channel();
+    let (sender, receiver) = mpsc::sync_channel(QUEUED_OUTPUT);
     let outputs = child.stdout.take().zip(child.stderr.take());
     let events = sender.clone();
     let reader = thread::Builder::new()
@@ -1179,6 +1190,10 @@ impl Worker {
         let mut exit: Option<Option<ExitStatus>> = None;
 
         loop {
+            // Not when the request comes up in the queue: it would wait behind all the output.
+            if self.control.is_canceled() {
+                self.stop(&mut teardown);
+            }
             let now = Instant::now();
             if let Some(deadline) = timeout_deadline
                 && timeout_pending
@@ -1226,8 +1241,8 @@ impl Worker {
             match receiver.recv_timeout(wait) {
                 Ok(Event::Output(stream, bytes)) => self.output(stream, &bytes),
                 Ok(Event::Closed(stream)) => open[stream.index()] = false,
-                Ok(Event::Stop) => self.stop(&mut teardown),
-                Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {}
+                Ok(Event::Stop)
+                | Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {}
             }
         }
 
