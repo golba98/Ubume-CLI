@@ -81,7 +81,25 @@ fn check_reference(name: &str) {
 
 fn check_native(name: &str) {
     let scenario = load(name);
-    check(name, &scenario, &replay(&Runtime::Native, &scenario));
+    let mut recording = replay(&Runtime::Native, &scenario);
+    without_fingerprints(&mut recording);
+    check(name, &scenario, &recording);
+}
+
+/// A Messages answer is saved with the fingerprint of what it rested on, which the reference
+/// did not keep. Only that key is taken out; everything else is compared.
+fn without_fingerprints(value: &mut Value) {
+    if let Some(response) = value.pointer_mut("/replayState/response")
+        && response["api"] == "anthropic-messages"
+        && let Some(response) = response.as_object_mut()
+    {
+        response.shift_remove("prefix");
+    }
+    match value {
+        Value::Array(items) => items.iter_mut().for_each(without_fingerprints),
+        Value::Object(fields) => fields.values_mut().for_each(without_fingerprints),
+        _ => {}
+    }
 }
 
 /// One test for each scenario in a module named after the runtime.
