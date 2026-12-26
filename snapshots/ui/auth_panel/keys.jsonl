@@ -1,0 +1,37 @@
+{"case":"status-0 dark 100x22","props":{},"state":{}}
+{"case":"keys dark 120x40","props":{},"state":{}}
+{"keys":"1","calls":[{"preference":"chatgpt-login-goal"}]}
+{"keys":"2","calls":[{"preference":"api-key-first"}]}
+{"keys":"3","calls":[{"preference":"runner-managed"}]}
+{"keys":"4"}
+{"keys":"0"}
+{"keys":"r","calls":["refresh"]}
+{"keys":"R","calls":["refresh"]}
+{"keys":"q","calls":["close"]}
+{"keys":"Q","calls":["close"]}
+{"keys":"12"}
+{"keys":" 2","calls":[{"preference":"api-key-first"}]}
+{"keys":"+3","calls":[{"preference":"runner-managed"}]}
+{"keys":"2x","calls":[{"preference":"api-key-first"}]}
+{"keys":"x2"}
+{"keys":"-1"}
+{"keys":"3.9","calls":[{"preference":"runner-managed"}]}
+{"keys":"٣"}
+{"keys":"\t"}
+{"keys":"\u0003"}
+{"keys":"\u001b","wait":60,"calls":["close"]}
+{"keys":"\t"}
+{"keys":"r","calls":["refresh"]}
+{"keys":"\r"}
+{"keys":"\u001b[B"}
+{"keys":"1r","calls":[{"preference":"chatgpt-login-goal"}]}
+{"keys":"r1"}
+{"keys":"a"}
+{"keys":"²"}
+{"case":"keys-q dark 100x30","props":{},"state":{}}
+{"keys":"q","calls":["close"]}
+{"case":"keys-esc dark 100x30","props":{},"state":{}}
+{"keys":"\u001b","wait":60,"calls":["close"]}
+{"keys":"1"}
+{"keys":"\t"}
+{"keys":"1","calls":[{"preference":"chatgpt-login-goal"}]}

@@ -1,7 +1,12 @@
 //! Replays the goldens dumped by `parity/ui/panels_routing_sign_in_panels.ts`: the auth panel,
 //! the permissions panel and the provider setup prompt as the reference's Ink drew them, cell
 //! for cell, with the callbacks after every key.
+//!
+//! What the keys do is also recorded apart from the frames, in `snapshots/ui/<panel>`, and
+//! typed again from that recording alone.
 
+#[path = "panels_routing_support/keys.rs"]
+mod keys;
 mod panel_support;
 mod panels_routing_support;
 
@@ -9,16 +14,18 @@ use panel_support::{Driven, InkInput, check_frame, theme};
 use panels_routing_support::{PanelLayoutJson, mode};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use ubume_core::codex::codex_auth::CodexAuthProbeResult;
+use ubume_core::Platform;
+use ubume_core::codex::codex_auth::{CodexAuthProbeResult, CodexAuthState};
+use ubume_core::config::runtime_config::{default_runtime_config, resolve_runtime_config};
 use ubume_core::config::runtime_types::{ResolvedRuntimeConfig, RuntimeConfig};
 use ubume_core::time::Zone;
 use ubume_term::input::Key;
-use ubume_testkit::{Report, load_golden};
-use ubume_ui::layout::PanelLayout;
+use ubume_testkit::{KeyCase, Report, load_golden, rerun_keys};
+use ubume_ui::layout::{LayoutMode, PanelLayout};
 use ubume_ui::panels::auth_panel::{self, AuthPanelAction, AuthPanelProps, AuthPanelProvider};
 use ubume_ui::panels::permissions_panel::{PermissionsPanel, PermissionsPanelEvent};
 use ubume_ui::panels::provider_setup_prompt::{ProviderSetupEvent, ProviderSetupPrompt};
-use ubume_ui::panels::selection_panel::{SelectionPanelAction, SelectionPanelState};
+use ubume_ui::panels::selection_panel::{SelectionItem, SelectionPanelAction, SelectionPanelState};
 
 fn layout_of(json: &Option<PanelLayoutJson>) -> Option<PanelLayout> {
     json.as_ref().map(|panel| PanelLayout {
@@ -40,6 +47,42 @@ struct StepFrame {
     wait: f64,
     frame: String,
     calls: Vec<Value>,
+}
+
+// ─── What the keys do ────────────────────────────────────────────────────────
+
+/// A case before anything is typed.
+fn opened(case: String, props: Value, state: Value) -> KeyCase {
+    KeyCase {
+        case,
+        props,
+        calls: Vec::new(),
+        state,
+        steps: Vec::new(),
+    }
+}
+
+/// The rows the shell gives the panel, or `null` where it gives none.
+fn rows_json(layout: Option<PanelLayout>) -> Value {
+    json!(layout.map(|layout| layout.available_rows))
+}
+
+fn rows_from(value: &Value) -> Option<PanelLayout> {
+    value.as_u64().map(|rows| PanelLayout {
+        mode: LayoutMode::Regular,
+        available_rows: rows as usize,
+        available_cols: 80,
+    })
+}
+
+/// What a person could notice changing in a menu on a selection panel.
+fn menu_state(state: &SelectionPanelState, items: &[SelectionItem]) -> Value {
+    json!({
+        "at": state.selected_index,
+        "of": items.len(),
+        "entry": items.get(state.selected_index).map(|item| &item.value),
+        "scroll": state.scroll_offset,
+    })
 }
 
 // ─── Auth panel ──────────────────────────────────────────────────────────────
@@ -131,6 +174,9 @@ impl Driven for Auth {
 
 #[test]
 fn auth_panel_frames_and_keys_match_the_reference() {
+    // The panel keeps nothing of its own: a key only asks for something.
+    let no_state = |_: &Auth| json!({});
+    let mut cases = Vec::new();
     let golden: AuthGolden = load_golden("ui", "panels_routing_auth_panel.json");
     let mut report = Report::default();
     for case in &golden.cases {
@@ -154,6 +200,7 @@ fn auth_panel_frames_and_keys_match_the_reference() {
             zone: Zone::fixed_minutes(case.offset),
         };
         let mut ink = InkInput::new();
+        let mut recorded = opened(what("").trim_end().to_string(), json!({}), no_state(&auth));
         report.check(
             || what("initial calls"),
             Vec::<Value>::new(),
@@ -168,6 +215,12 @@ fn auth_panel_frames_and_keys_match_the_reference() {
         );
         for (index, step) in case.frames.iter().enumerate() {
             let calls = ink.step(&mut auth, step.write.as_deref(), step.wait);
+            recorded.steps.push(keys::step(
+                step.write.as_deref(),
+                step.wait,
+                calls.clone(),
+                no_state(&auth),
+            ));
             report.check(
                 || what(&format!("calls after step {index} {:?}", step.write)),
                 calls,
@@ -181,8 +234,30 @@ fn auth_panel_frames_and_keys_match_the_reference() {
                 &step.frame,
             );
         }
+        cases.push(recorded);
     }
     report.finish("panels_routing_auth_panel");
+    keys::record("ui/auth_panel", &cases);
+    rerun_keys("ui/auth_panel", "keys", |case| {
+        let auth = Auth {
+            provider: AuthPanelProvider {
+                label: String::new(),
+                auth_label: String::new(),
+                status_message: String::new(),
+            },
+            preference: String::new(),
+            status: CodexAuthProbeResult {
+                state: CodexAuthState::Unknown,
+                checked_at: 0.0,
+                raw_summary: String::new(),
+                recommended_action: String::new(),
+            },
+            busy: false,
+            layout: None,
+            zone: Zone::UTC,
+        };
+        keys::rerun(case, auth, no_state, |_, _, _| {})
+    });
 }
 
 // ─── Permissions panel ───────────────────────────────────────────────────────
@@ -216,6 +291,21 @@ struct Permissions {
 }
 
 impl Permissions {
+    fn open(panel: PermissionsPanel, layout: Option<PanelLayout>) -> Permissions {
+        let state = panel.state();
+        let mut picker = Permissions {
+            panel,
+            state,
+            layout,
+        };
+        picker.effects();
+        picker
+    }
+
+    fn record(&self) -> Value {
+        menu_state(&self.state, &self.panel.items)
+    }
+
     fn effects(&mut self) {
         let props = self.panel.props(true);
         self.state.sync_effects(&props, self.layout.as_ref());
@@ -263,6 +353,7 @@ impl Driven for Permissions {
 fn permissions_panel_frames_and_keys_match_the_reference() {
     let golden: PermissionsGolden = load_golden("ui", "panels_routing_permissions_panel.json");
     let mut report = Report::default();
+    let mut cases = Vec::new();
     for case in &golden.cases {
         let theme = theme(&case.theme);
         let what = |step: &str| {
@@ -276,13 +367,15 @@ fn permissions_panel_frames_and_keys_match_the_reference() {
             &case.resolved,
             case.provider_managed.unwrap_or(false),
         );
-        let state = panel.state();
-        let mut picker = Permissions {
-            panel,
-            state,
-            layout: layout_of(&case.panel_layout),
-        };
-        picker.effects();
+        let mut picker = Permissions::open(panel, layout_of(&case.panel_layout));
+        let mut recorded = opened(
+            what("").trim_end().to_string(),
+            json!({
+                "providerManaged": picker.panel.provider_managed,
+                "rows": rows_json(picker.layout),
+            }),
+            picker.record(),
+        );
         let mut ink = InkInput::new();
         report.check(
             || what("initial calls"),
@@ -303,6 +396,12 @@ fn permissions_panel_frames_and_keys_match_the_reference() {
         );
         for (index, step) in case.frames.iter().enumerate() {
             let calls = ink.step(&mut picker, step.write.as_deref(), step.wait);
+            recorded.steps.push(keys::step(
+                step.write.as_deref(),
+                step.wait,
+                calls.clone(),
+                picker.record(),
+            ));
             report.check(
                 || what(&format!("calls after step {index} {:?}", step.write)),
                 calls,
@@ -316,8 +415,18 @@ fn permissions_panel_frames_and_keys_match_the_reference() {
                 &step.frame,
             );
         }
+        cases.push(recorded);
     }
     report.finish("panels_routing_permissions_panel");
+    keys::record("ui/permissions_panel", &cases);
+    rerun_keys("ui/permissions_panel", "keys", |case| {
+        let runtime = default_runtime_config();
+        let resolved = resolve_runtime_config(&runtime, Platform::Linux);
+        let managed = case.props["providerManaged"] == json!(true);
+        let panel = PermissionsPanel::new(&runtime, &resolved, managed);
+        let picker = Permissions::open(panel, rows_from(&case.props["rows"]));
+        keys::rerun(case, picker, Permissions::record, |_, _, _| {})
+    });
 }
 
 // ─── Provider setup prompt ───────────────────────────────────────────────────
@@ -358,6 +467,21 @@ struct Setup {
 }
 
 impl Setup {
+    fn open(prompt: ProviderSetupPrompt, layout: Option<PanelLayout>) -> Setup {
+        let state = prompt.state();
+        let mut setup = Setup {
+            prompt,
+            state,
+            layout,
+        };
+        setup.effects();
+        setup
+    }
+
+    fn record(&self) -> Value {
+        menu_state(&self.state, &self.prompt.items)
+    }
+
     fn effects(&mut self) {
         let props = self.prompt.props(true);
         self.state.sync_effects(&props, self.layout.as_ref());
@@ -405,6 +529,7 @@ impl Driven for Setup {
 fn provider_setup_prompt_frames_and_keys_match_the_reference() {
     let golden: SetupGolden = load_golden("ui", "panels_routing_provider_setup_prompt.json");
     let mut report = Report::default();
+    let mut cases = Vec::new();
     for case in &golden.cases {
         let theme = theme(&case.theme);
         let what = |step: &str| {
@@ -419,13 +544,15 @@ fn provider_setup_prompt_frames_and_keys_match_the_reference() {
             case.props.install_command.as_deref(),
             &case.props.setup_command,
         );
-        let state = prompt.state();
-        let mut setup = Setup {
-            prompt,
-            state,
-            layout: layout_of(&case.panel_layout),
-        };
-        setup.effects();
+        let mut setup = Setup::open(prompt, layout_of(&case.panel_layout));
+        let mut recorded = opened(
+            what("").trim_end().to_string(),
+            json!({
+                "canInstall": setup.prompt.install_command.is_some(),
+                "rows": rows_json(setup.layout),
+            }),
+            setup.record(),
+        );
         let mut ink = InkInput::new();
         report.check(
             || what("initial calls"),
@@ -446,6 +573,12 @@ fn provider_setup_prompt_frames_and_keys_match_the_reference() {
         );
         for (index, step) in case.frames.iter().enumerate() {
             let calls = ink.step(&mut setup, step.write.as_deref(), step.wait);
+            recorded.steps.push(keys::step(
+                step.write.as_deref(),
+                step.wait,
+                calls.clone(),
+                setup.record(),
+            ));
             report.check(
                 || what(&format!("calls after step {index} {:?}", step.write)),
                 calls,
@@ -459,6 +592,14 @@ fn provider_setup_prompt_frames_and_keys_match_the_reference() {
                 &step.frame,
             );
         }
+        cases.push(recorded);
     }
     report.finish("panels_routing_provider_setup_prompt");
+    keys::record("ui/provider_setup_prompt", &cases);
+    rerun_keys("ui/provider_setup_prompt", "keys", |case| {
+        let install = (case.props["canInstall"] == json!(true)).then_some("install it");
+        let prompt = ProviderSetupPrompt::new("Provider", "provider", install, "sign in");
+        let setup = Setup::open(prompt, rows_from(&case.props["rows"]));
+        keys::rerun(case, setup, Setup::record, |_, _, _| {})
+    });
 }
