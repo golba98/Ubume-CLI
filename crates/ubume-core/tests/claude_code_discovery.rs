@@ -8,25 +8,29 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use ubume_core::cancel::CancelToken;
 use ubume_core::clock::ManualClock;
 use ubume_core::env::{Env, Platform};
-use ubume_core::executables::executable_resolver::reset_claude_executable_cache_for_tests;
+use ubume_core::executables::executable_resolver::{
+    default_run_command, reset_claude_executable_cache_for_tests,
+};
 use ubume_core::host::Host;
 use ubume_core::process::command_runner::{CommandResult, CommandSpec, CommandStatus};
+use ubume_core::provider_runtime::claude_code_control::CLAUDE_CONTROL_ARGS;
 use ubume_core::provider_runtime::claude_code_discovery::{
-    ClaudeCodeModel, ClaudeCodeModelSource, DiscoverClaudeCodeOptions,
-    claude_code_models_to_provider_models, claude_help_supports_host_approvals,
-    discover_claude_code_capabilities, discover_models_from_claude_package_metadata,
-    find_claude_model, get_claude_model_default_effort, model_supports_claude_effort,
-    parse_claude_auth_status, parse_claude_effort_levels_from_help,
-    parse_claude_permission_modes_from_help,
+    ClaudeCodeCapabilityDiscovery, ClaudeCodeModel, ClaudeCodeModelSource,
+    DiscoverClaudeCodeOptions, claude_code_models_to_provider_models,
+    claude_help_supports_host_approvals, discover_claude_code_capabilities,
+    discover_models_from_claude_package_metadata, find_claude_model,
+    get_claude_model_default_effort, model_supports_claude_effort, parse_claude_auth_status,
+    parse_claude_effort_levels_from_help, parse_claude_permission_modes_from_help,
 };
 use ubume_core::provider_runtime::models::{
     anthropic_fallback_models, get_known_claude_code_effort,
 };
-use ubume_core::provider_runtime::types::ProviderModel;
+use ubume_core::provider_runtime::types::{ProviderModel, ReasoningControl};
 use ubume_json::{Tri, Value, json};
-use ubume_testkit::{Report, load_golden};
+use ubume_testkit::{FakeExecutable, IsolatedEnv, Report, load_golden};
 
 /// The executable cache is process-wide; discoveries in one test binary take turns.
 static RESOLVER: Mutex<()> = Mutex::new(());
@@ -351,9 +355,20 @@ fn discovery_matches_the_reference_goldens() {
     for case in golden["runs"].as_array().unwrap() {
         let name = case["scenario"]["name"].as_str().unwrap().to_string();
         let outcome = run(&case["scenario"], now);
+        // Ubume also asks a signed-in Claude Code with stream-json input for its models
+        // (`initialize`). The reference never does, and no scripted runner answers it, so
+        // that one call is left out; every result is compared as before.
+        let calls: Vec<Value> = outcome
+            .calls
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|call| call["args"][0] != "-p")
+            .cloned()
+            .collect();
         report.check(
             || format!("{name}: calls"),
-            text(&outcome.calls),
+            text(&Value::Array(calls)),
             text(&case["calls"]),
         );
         report.check(
@@ -876,4 +891,400 @@ fn claude_preserves_explicit_empty_fixed_and_single_level_controls() {
         Some("max"),
         &models
     ));
+}
+
+// ── Models from `initialize` ─────────────────────────────────────────────────────────────
+
+/// The table behind Claude Code's answer, for the case where it gives none.
+#[test]
+fn the_table_knows_the_levels_and_default_of_each_current_model() {
+    for (model, default) in [
+        ("claude-fable-5", "high"),
+        ("claude-fable-5-1", "high"),
+        ("claude-fable-5-2", "medium"),
+        ("claude-opus-4-7", "xhigh"),
+        ("claude-opus-4-8", "high"),
+        ("claude-opus-5", "high"),
+        ("claude-opus-5-5", "medium"),
+        ("claude-opus-5-6", "medium"),
+        ("claude-sonnet-5", "high"),
+        ("claude-sonnet-5-5", "medium"),
+        ("claude-sonnet-5-6", "medium"),
+        ("claude-haiku-5-5", "medium"),
+    ] {
+        let known = get_known_claude_code_effort(model).expect(model);
+        assert_eq!(
+            known.levels,
+            ["low", "medium", "high", "xhigh", "max"],
+            "{model}"
+        );
+        assert_eq!(known.default, default, "{model}");
+    }
+}
+
+/// A fake Claude Code. `scenario.mode` says how it answers `initialize`.
+#[cfg(unix)]
+const FAKE_CLAUDE: &str = r#"
+const args = process.argv.slice(2);
+if (args[0] === "auth") {
+  console.log(JSON.stringify({ loggedIn: scenario.mode !== "signed-out", apiProvider: "firstParty" }));
+  process.exit(scenario.mode === "signed-out" ? 1 : 0);
+}
+if (args[0] === "--help") {
+  console.log("  --effort <level>  Effort (low, medium, high, xhigh, max)");
+  if (scenario.mode !== "old") console.log("  --input-format <format>  Input format");
+  process.exit(0);
+}
+if (args[0] !== "-p") process.exit(1);
+log({ args });
+let input = "";
+process.stdin.on("data", (chunk) => { input += chunk; });
+process.stdin.on("end", () => {
+  for (const line of input.split("\n").filter(Boolean)) log({ stdin: JSON.parse(line) });
+  const reply = (body) => JSON.stringify({ type: "control_response", response: { request_id: "ubume-init", ...body } }) + "\n";
+  const answer = reply({ subtype: "success", response: { commands: [], models: scenario.models } });
+  if (scenario.mode === "hang") return setInterval(() => {}, 1000);
+  if (scenario.mode === "error") process.stdout.write(reply({ subtype: "error", error: "boom" }));
+  else if (scenario.mode === "no-models") process.stdout.write(reply({ subtype: "success", response: {} }));
+  else if (scenario.mode === "dies") { process.stdout.write(answer.slice(0, answer.length / 2)); process.exitCode = 3; }
+  else if (scenario.mode === "rubbish") process.stdout.write("\u0000 not json {\n[1,2\nnull\n");
+  else if (scenario.mode === "too-long") process.stdout.write(reply({ subtype: "success", response: { models: scenario.models, commands: "x".repeat(5 * 1024 * 1024) } }));
+  else process.stdout.write('{"type":"system","subtype":"init"}\n' + answer);
+});
+"#;
+
+/// Discovery through the real process runner against [`FAKE_CLAUDE`], with these Claude
+/// settings files (`user`, `project` or `managed`) and environment variables. Returns what
+/// the fake was asked too.
+#[cfg(unix)]
+fn ask_fake_claude(
+    mode: &str,
+    models: Value,
+    settings: &[(&str, &str)],
+    vars: &[(&str, &str)],
+    cancel_after: Option<std::time::Duration>,
+) -> (ClaudeCodeCapabilityDiscovery, Vec<serde_json::Value>) {
+    let _guard = resolver_lock();
+    reset_claude_executable_cache_for_tests();
+    let fake = FakeExecutable::new(
+        "claude",
+        FAKE_CLAUDE,
+        &json!({ "mode": mode, "models": models }),
+    );
+    let env = IsolatedEnv::new();
+    let mut process_env = Env::from_pairs(Platform::current(), env.vars());
+    let root = env.root().display().to_string();
+    process_env.set("CLAUDE_CONFIG_DIR", &format!("{root}/claude"));
+    for (name, value) in vars {
+        process_env.set(name, value);
+    }
+    let host = Host::new(
+        Platform::current(),
+        process_env,
+        &env.home().display().to_string(),
+        &env.project().display().to_string(),
+    );
+    let managed = format!("{root}/managed-settings.json");
+    for (layer, text) in settings {
+        let path = match *layer {
+            "user" => format!("{root}/claude/settings.json"),
+            "project" => format!("{}/.claude/settings.json", host.cwd),
+            _ => managed.clone(),
+        };
+        write(&path, text);
+    }
+    let signal = CancelToken::new();
+    let run = |spec: CommandSpec| {
+        let spec = CommandSpec {
+            signal: Some(signal.clone()),
+            ..spec
+        };
+        // Cancel once the slow part, the question for the models, has started.
+        if let Some(delay) = cancel_after.filter(|_| spec.stdin_data.is_some()) {
+            let signal = signal.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(delay);
+                signal.cancel();
+            });
+        }
+        default_run_command(spec, &host)
+    };
+    let discovery = discover_claude_code_capabilities(
+        &DiscoverClaudeCodeOptions {
+            cwd: host.cwd.clone(),
+            run_command: Some(&run),
+            configured_path: Some(fake.path().display().to_string()),
+            settings_path: Tri::Absent,
+            timeout_ms: (mode == "hang" && cancel_after.is_none()).then_some(1_500.0),
+            metadata_paths: Some(Vec::new()),
+            managed_settings_path: Some(managed),
+        },
+        &host,
+        &ManualClock::new(0.0),
+    )
+    .unwrap();
+    (discovery, fake.read_log())
+}
+
+/// What a current Claude Code lists, with the values made up.
+#[cfg(unix)]
+fn listed_models() -> Value {
+    let all = ["low", "medium", "high", "xhigh", "max"];
+    json!([
+        { "value": "default", "displayName": "Default (recommended)", "description": "Opus 5.6",
+          "resolvedModel": "claude-opus-5-6[1m]", "supportsEffort": true, "supportedEffortLevels": all },
+        { "value": "sonnet", "displayName": "Sonnet", "description": "Sonnet 5.6 for daily work",
+          "resolvedModel": "claude-sonnet-5-6", "supportsEffort": true,
+          "supportedEffortLevels": ["low", "medium", "high"], "supportsAdaptiveThinking": true },
+        { "value": "haiku", "displayName": "Haiku", "description": "Fastest",
+          "resolvedModel": "claude-haiku-4-5-20251001" },
+        { "value": "claude-next-9", "displayName": "Next", "description": "A model the table lacks",
+          "supportsEffort": true, "supportedEffortLevels": ["high", "max"] },
+        { "value": "fable", "displayName": "Fable", "resolvedModel": "claude-fable-5-2",
+          "supportsEffort": false },
+        { "value": "--dangerous", "displayName": "Bad id" },
+        { "value": "two words", "displayName": "Bad id" },
+        "not an object"
+    ])
+}
+
+#[cfg(unix)]
+fn levels(model: &ProviderModel) -> Vec<&str> {
+    model
+        .supported_reasoning_levels
+        .iter()
+        .flatten()
+        .map(|level| level.id.as_str())
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn claude_code_tells_its_own_models_and_levels() {
+    let (discovery, log) = ask_fake_claude("models", listed_models(), &[], &[], None);
+    assert_eq!(discovery.model_source, ClaudeCodeModelSource::ClaudeCode);
+    let models = claude_code_models_to_provider_models(&discovery.models);
+    let ids: Vec<&str> = models.iter().map(|model| model.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        ["opus[1m]", "sonnet", "haiku", "claude-next-9", "fable"]
+    );
+
+    let sonnet = find_claude_model("sonnet", &models).unwrap();
+    assert_eq!(sonnet.label, "Claude Sonnet 5.6");
+    assert_eq!(
+        sonnet.description.as_deref(),
+        Some("Sonnet 5.6 for daily work")
+    );
+    // Claude Code's own levels, though the table gives this model five.
+    assert_eq!(levels(sonnet), ["low", "medium", "high"]);
+    assert_eq!(sonnet.default_reasoning_level.as_deref(), Some("medium"));
+    assert_eq!(sonnet.effort_verified, Some(true));
+    assert_eq!(
+        sonnet.effort_source.map(|source| source.id()),
+        Some("claude-code")
+    );
+
+    // The `default` entry is the only one with Opus, so it takes the alias.
+    let opus = find_claude_model("opus", &models).unwrap();
+    assert_eq!(opus.id, "opus[1m]");
+    assert_eq!(opus.label, "Claude Opus 5.6 (1M context)");
+    assert_eq!(opus.default_reasoning_level.as_deref(), Some("medium"));
+
+    // It says nothing about effort, so the table decides: Haiku 4.5 has none.
+    let haiku = find_claude_model("haiku", &models).unwrap();
+    assert_eq!(haiku.canonical_id.as_deref(), Some("claude-haiku-4-5"));
+    assert_eq!(haiku.reasoning_control, Some(ReasoningControl::Unsupported));
+
+    let fable = find_claude_model("claude-fable-5-2", &models).unwrap();
+    assert_eq!(fable.reasoning_control, Some(ReasoningControl::Unsupported));
+
+    let unknown = find_claude_model("claude-next-9", &models).unwrap();
+    assert_eq!(levels(unknown), ["high", "max"]);
+    assert_eq!(unknown.default_reasoning_level.as_deref(), Some("high"));
+
+    // One exchange, with no tools and no hooks, and no user message.
+    assert_eq!(log.len(), 2);
+    assert_eq!(log[0]["args"], serde_json::json!(CLAUDE_CONTROL_ARGS));
+    assert_eq!(log[1]["stdin"]["request"]["subtype"], "initialize");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_saved_alias_still_finds_its_model() {
+    let listed = json!([
+        { "value": "default", "resolvedModel": "claude-sonnet-5-6" },
+        { "value": "sonnet", "resolvedModel": "claude-sonnet-5-6" },
+        { "value": "claude-opus-4-8", "resolvedModel": "claude-opus-4-8" },
+        { "value": "haiku" }
+    ]);
+    let (discovery, _) = ask_fake_claude("models", listed, &[], &[], None);
+    let models = claude_code_models_to_provider_models(&discovery.models);
+    // `default` offers nothing that `sonnet` does not.
+    let ids: Vec<&str> = models.iter().map(|model| model.id.as_str()).collect();
+    assert_eq!(ids, ["sonnet", "claude-opus-4-8", "haiku"]);
+    for (saved, id) in [
+        ("sonnet", "sonnet"),
+        ("claude-sonnet-5-6", "sonnet"),
+        ("opus", "claude-opus-4-8"),
+        ("haiku", "haiku"),
+    ] {
+        assert_eq!(find_claude_model(saved, &models).unwrap().id, id, "{saved}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_users_claude_settings_keep_their_say_over_the_answer() {
+    let settings = r#"{"effortLevel":"low","maxEffortLevel":"high",
+        "availableModels":["claude-sonnet-5-6","opus"],
+        "modelSettings":{"claude-opus-5-6":{"effortLevel":"high"}}}"#;
+    let (discovery, _) = ask_fake_claude(
+        "models",
+        listed_models(),
+        &[("project", settings)],
+        &[],
+        None,
+    );
+    let models = claude_code_models_to_provider_models(&discovery.models);
+    let ids: Vec<&str> = models.iter().map(|model| model.id.as_str()).collect();
+    assert_eq!(ids, ["opus[1m]", "sonnet"]);
+    assert_eq!(levels(&models[0]), ["low", "medium", "high"]);
+    assert_eq!(models[0].default_reasoning_level.as_deref(), Some("high"));
+    assert_eq!(models[1].default_reasoning_level.as_deref(), Some("low"));
+}
+
+/// Without a usable answer the result is what it was before Claude Code was asked.
+#[cfg(unix)]
+#[test]
+fn without_a_usable_answer_discovery_goes_the_old_way() {
+    for mode in [
+        "no-models",
+        "error",
+        "hang",
+        "dies",
+        "rubbish",
+        "too-long",
+        "signed-out",
+        "old",
+    ] {
+        let started = std::time::Instant::now();
+        let (discovery, log) = ask_fake_claude(mode, listed_models(), &[], &[], None);
+        assert_eq!(
+            discovery.model_source,
+            ClaudeCodeModelSource::Fallback,
+            "{mode}"
+        );
+        let ids: Vec<&str> = discovery.models.iter().map(|m| m.value.as_str()).collect();
+        assert_eq!(ids, ["fable", "opus", "sonnet", "haiku"], "{mode}");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(8),
+            "{mode}"
+        );
+        let asked = !matches!(mode, "signed-out" | "old");
+        assert_eq!(!log.is_empty(), asked, "{mode}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn cancelling_stops_the_question_for_the_models() {
+    let started = std::time::Instant::now();
+    let (discovery, _) = ask_fake_claude(
+        "hang",
+        json!([]),
+        &[],
+        &[],
+        Some(std::time::Duration::from_millis(500)),
+    );
+    assert_eq!(discovery.model_source, ClaudeCodeModelSource::Fallback);
+    assert!(started.elapsed() < std::time::Duration::from_secs(8));
+}
+
+/// Ubume sends no effort when the user picked none, so the default it shows has to be what
+/// Claude Code then uses.
+#[cfg(unix)]
+#[test]
+fn the_default_level_is_the_one_claude_code_would_use() {
+    let listed = json!([
+        { "value": "opus", "resolvedModel": "claude-opus-5-6", "supportsEffort": true,
+          "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"] },
+        { "value": "sonnet", "resolvedModel": "claude-sonnet-4-6", "supportsEffort": true,
+          "supportedEffortLevels": ["low", "medium", "high", "max"] },
+    ]);
+    let defaults = |settings: &[(&str, &str)], vars: &[(&str, &str)]| {
+        let (discovery, _) = ask_fake_claude("models", listed.clone(), settings, vars, None);
+        claude_code_models_to_provider_models(&discovery.models)
+            .into_iter()
+            .map(|model| model.default_reasoning_level.unwrap_or_default())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(defaults(&[], &[]), ["medium", "high"]);
+    // The user's own `effortLevel` does not reach the newest models; a project's does.
+    let low = r#"{"effortLevel":"low"}"#;
+    assert_eq!(defaults(&[("user", low)], &[]), ["medium", "low"]);
+    assert_eq!(defaults(&[("project", low)], &[]), ["low", "low"]);
+    // A level the model lacks runs as the next one down, and `max` is not a setting.
+    let xhigh = r#"{"effortLevel":"xhigh"}"#;
+    assert_eq!(defaults(&[("project", xhigh)], &[]), ["xhigh", "high"]);
+    let max = r#"{"effortLevel":"max"}"#;
+    assert_eq!(defaults(&[("project", max)], &[]), ["medium", "high"]);
+    // A highest level holds the default down.
+    let cap = r#"{"maxEffortLevel":"low"}"#;
+    assert_eq!(defaults(&[("managed", cap)], &[]), ["low", "low"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_effort_variable_beats_every_setting() {
+    let listed = json!([
+        { "value": "opus", "resolvedModel": "claude-opus-5-6", "description": "Most capable",
+          "supportsEffort": true,
+          "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"] },
+    ]);
+    let project = r#"{"effortLevel":"low"}"#;
+    for (value, default, note) in [
+        ("max", "max", true),
+        ("HIGH", "high", true),
+        ("auto", "medium", false),
+        ("nonsense", "low", false),
+    ] {
+        let (discovery, _) = ask_fake_claude(
+            "models",
+            listed.clone(),
+            &[("project", project)],
+            &[("CLAUDE_CODE_EFFORT_LEVEL", value)],
+            None,
+        );
+        let model = claude_code_models_to_provider_models(&discovery.models).remove(0);
+        assert_eq!(
+            model.default_reasoning_level.as_deref(),
+            Some(default),
+            "{value}"
+        );
+        let wanted = if note {
+            format!("Most capable - CLAUDE_CODE_EFFORT_LEVEL sets {default}")
+        } else {
+            "Most capable".to_string()
+        };
+        assert_eq!(
+            model.description.as_deref(),
+            Some(wanted.as_str()),
+            "{value}"
+        );
+    }
+    // A settings file may set it too, and it holds without any answer from Claude Code.
+    let (discovery, _) = ask_fake_claude(
+        "old",
+        json!([]),
+        &[(
+            "user",
+            r#"{"env":{"CLAUDE_CODE_EFFORT_LEVEL":"low"},"model":"claude-opus-5-6"}"#,
+        )],
+        &[],
+        None,
+    );
+    let models = claude_code_models_to_provider_models(&discovery.models);
+    let opus = find_claude_model("claude-opus-5-6", &models).unwrap();
+    assert_eq!(opus.default_reasoning_level.as_deref(), Some("low"));
 }
