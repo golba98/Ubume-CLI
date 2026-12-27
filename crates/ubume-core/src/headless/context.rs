@@ -56,6 +56,9 @@ pub struct HeadlessExecutionContext {
     pub config: ProviderWorkspaceConfig,
     /// The route the run takes.
     pub route: ProviderRoute,
+    /// The reasoning somebody picked, which is what a saved chat records: the route's, without
+    /// the level Codex's own configuration gives it.
+    pub picked_reasoning: Option<String>,
     /// The runtime configuration with the route's model and reasoning and the provider's
     /// overrides applied; plan mode is off.
     pub runtime: ResolvedRuntimeConfig,
@@ -147,7 +150,7 @@ fn build_provider_route(
     launch_args: &LaunchArgs,
     saved_route: Option<&ProviderRoute>,
     fallback_backend_kind: ProviderBackendKind,
-) -> ProviderRoute {
+) -> (ProviderRoute, Option<String>) {
     let workspace_route = config
         .active_route
         .as_ref()
@@ -189,17 +192,22 @@ fn build_provider_route(
             .or_else(|| {
                 saved_model_reasoning(config, selected, &model_id, local_backend).filter(picked)
             })
-            .or_else(|| (selected == ProviderId::Openai).then(|| base.reasoning_level.clone()))
     }
     .filter(picked);
+    // Codex then takes what its own configuration says, which nobody picked here.
+    let inherited = (selected == ProviderId::Openai
+        && !launch_args.overrides("model_reasoning_effort"))
+    .then(|| base.reasoning_level.clone())
+    .filter(picked);
 
-    ProviderRoute {
+    let route = ProviderRoute {
         provider_id: selected,
         model_id,
         backend_kind: saved_route.map_or(fallback_backend_kind, |route| route.backend_kind),
-        reasoning,
+        reasoning: reasoning.clone().or(inherited),
         local_backend,
-    }
+    };
+    (route, reasoning)
 }
 
 /// Fails fast if the provider tool is missing, so the user sees an actionable message instead
@@ -374,7 +382,7 @@ pub fn resolve_execution_context(
             provider.backend_kind(),
         )
     });
-    let route = build_provider_route(
+    let (route, picked_reasoning) = build_provider_route(
         registry,
         selected,
         &base,
@@ -436,6 +444,7 @@ pub fn resolve_execution_context(
         layered,
         config,
         route,
+        picked_reasoning,
         runtime,
         provider: routed,
         saved_sessions,

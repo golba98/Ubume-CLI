@@ -7,6 +7,9 @@ mod app_support;
 use app_models::{FakeRuntime, contents, ready, with_levels};
 use app_support::{app, host, run_app, saved_config, write};
 use ubume_cli::app::App;
+use ubume_cli::app::conversation::use_active_conversation::{
+    append_conversation_message, save_active_conversation,
+};
 use ubume_cli::app::models::use_active_model_metadata::current_reasoning_source_label;
 use ubume_cli::app::models::use_model_catalog::refresh_model_capabilities;
 use ubume_cli::app::models::use_model_picker_model::model_picker;
@@ -22,6 +25,7 @@ use ubume_core::models::reasoning_control::KnownReasoning;
 use ubume_core::provider_launcher::types::{ProviderId, ProviderPickerAction};
 use ubume_core::provider_launcher::workspace_config::get_provider_workspace_config_file;
 use ubume_core::provider_runtime::types::{ProviderBackendKind, ProviderModel};
+use ubume_core::workspace::conversation_store::{ConversationMessage, ConversationMessageRole};
 use ubume_core::workspace::workspace_root::resolve_workspace_root;
 use ubume_testkit::IsolatedEnv;
 
@@ -315,4 +319,50 @@ fn a_level_the_claude_api_would_not_be_sent_is_not_shown() {
             "Anthropic's API has not said which reasoning levels claude-custom offers, so its default is used."
         )
     );
+}
+
+/// The level the open chat is saved with.
+fn saved_level(app: &App) -> Option<String> {
+    let chat = app.state.active_conversation.as_ref().expect("a chat");
+    chat.metadata.reasoning.clone()
+}
+
+fn say(app: &mut App, content: &str) {
+    let message = ConversationMessage {
+        generation_metadata: None,
+        role: ConversationMessageRole::User,
+        content: content.to_string(),
+        activity_summary: None,
+        submitted_content: None,
+        turn_id: None,
+        created_at: None,
+    };
+    run_app(app, move |app, cx| {
+        append_conversation_message(app, cx, message);
+    });
+}
+
+#[test]
+fn a_chat_saves_the_level_that_was_picked_and_no_other() {
+    let (_sandbox, host) = home("{}");
+    write(
+        &format!("{}/config.toml", host.env.get("CODEX_HOME").expect("set")),
+        "model = \"gpt-5\"\nmodel_reasoning_effort = \"low\"\n",
+    );
+    let mut app = usual(&host, &[]);
+    say(&mut app, "Explain the forecast.");
+    assert_eq!(next_run(&app), runs("gpt-5", "low"));
+    assert_eq!(saved_level(&app), None, "inherited, not picked");
+    pick(&mut app, "high");
+    save_active_conversation(&mut app);
+    assert_eq!(saved_level(&app).as_deref(), Some("high"));
+    pick(&mut app, "");
+    save_active_conversation(&mut app);
+    assert_eq!(saved_level(&app), None, "Default takes it out again");
+    // A level the model lacks is kept as picked, not as lowered.
+    pick(&mut app, "medium");
+    switch_model(&mut app, "gpt-5-mini");
+    pick(&mut app, "low");
+    save_active_conversation(&mut app);
+    assert_eq!(saved_level(&app).as_deref(), Some("low"));
 }

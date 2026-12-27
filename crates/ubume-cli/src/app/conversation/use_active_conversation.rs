@@ -131,6 +131,16 @@ fn persist(app: &mut App, record: ConversationRecord) {
     save_conversation_record(app, current, ACTIVE_SAVE_OPTIONS);
 }
 
+/// The active route as a chat records it: with the reasoning that was picked, not with a level
+/// that is inherited or that the model made of the pick. Default records none.
+fn recorded_route(app: &App) -> ProviderRoute {
+    let picked = &app.derived.picked_reasoning;
+    ProviderRoute {
+        reasoning: Some(picked.clone()).filter(|level| !level.is_empty()),
+        ..app.derived.active_route.clone()
+    }
+}
+
 /// Saves the active conversation with the current workbench snapshot. The route is updated to
 /// the active one unless the conversation was resumed and its saved route must be kept.
 /// Without a conversation this does nothing.
@@ -141,18 +151,14 @@ pub fn save_active_conversation(app: &mut App) {
     let metadata = if app.state.preserve_saved_route {
         current.metadata.clone()
     } else {
-        let route = app.derived.active_route.clone();
+        let route = recorded_route(app);
         // Keys the route adds are written after the ones the conversation had, in this order.
         if route.local_backend.is_some() {
             app.state
                 .conversation_store
                 .note_assigned(&current.metadata.id, "localBackend");
         }
-        if route
-            .reasoning
-            .as_deref()
-            .is_some_and(|level| !level.is_empty())
-        {
+        if route.reasoning.is_some() {
             app.state
                 .conversation_store
                 .note_assigned(&current.metadata.id, "reasoning");
@@ -191,7 +197,7 @@ pub fn append_conversation_message(app: &mut App, _cx: &mut Cx<App>, message: Co
     let current = match app.state.active_conversation.clone() {
         Some(current) => current,
         None => {
-            let route = new_conversation_route(&app.derived.active_route);
+            let route = new_conversation_route(&recorded_route(app));
             match app.state.conversation_store.create_conversation(route) {
                 Ok(created) => created,
                 Err(error) => {

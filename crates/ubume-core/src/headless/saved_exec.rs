@@ -56,6 +56,7 @@ use crate::headless::redact::{Redactor, provider_secrets};
 use crate::host::Host;
 use crate::provider_launcher::types::ProviderId;
 use crate::provider_runtime::registry::ProviderRegistry;
+use crate::provider_runtime::types::ProviderRoute;
 use crate::providers::codex_json_stream::is_file_change_row;
 use crate::providers::types::{BackendProgressUpdate, ProviderEventKind};
 use crate::session::chat_lifecycle::{RunEventParams, create_run_event};
@@ -709,7 +710,7 @@ pub fn run_status_for_exit_code(code: i32) -> RunStatus {
 fn apply_route(
     store: &mut ConversationStore,
     record: &mut ConversationRecord,
-    route: &crate::provider_runtime::types::ProviderRoute,
+    route: &ProviderRoute,
 ) {
     let had_reasoning = record.metadata.reasoning.is_some();
     let had_local_backend = record.metadata.local_backend.is_some();
@@ -928,6 +929,10 @@ fn run_saved_exec_inner(
         return Err(CommandError::new(message).into());
     }
     if !options.no_save {
+        let recorded = ProviderRoute {
+            reasoning: context.picked_reasoning.clone(),
+            ..context.route.clone()
+        };
         let mut current = match record.take() {
             Some(record) => record,
             None => store
@@ -935,13 +940,13 @@ fn run_saved_exec_inner(
                     provider_id: Some(context.route.provider_id.id().to_string()),
                     model_id: context.route.model_id.clone(),
                     backend_kind: Some(context.route.backend_kind.id().to_string()),
-                    reasoning: context.route.reasoning.clone(),
+                    reasoning: recorded.reasoning.clone(),
                     local_backend: context.route.local_backend,
                 })
                 .map_err(CommandFailure::error)?,
         };
         store.acquire(&current.metadata.id)?;
-        apply_route(store, &mut current, &context.route);
+        apply_route(store, &mut current, &recorded);
         record = Some(current);
     }
 

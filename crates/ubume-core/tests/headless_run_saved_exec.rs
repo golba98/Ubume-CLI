@@ -178,6 +178,7 @@ impl World {
                 reasoning: Some("medium".into()),
                 local_backend: None,
             },
+            picked_reasoning: None,
             runtime: resolved,
             provider: Arc::new(Mock { run: Box::new(run) }),
             saved_sessions: Arc::new(Mutex::new(SavedProviderSessions::default())),
@@ -688,4 +689,17 @@ fn file_change_rows_are_saved_apart_from_the_commands() {
         .expect("a summary");
     assert!(summary.starts_with("completed: ls\n"));
     assert!(!summary.contains("Updated x"));
+}
+
+#[test]
+fn a_saved_run_records_the_picked_level_and_not_an_inherited_one() {
+    let world = World::new();
+    // The mock context runs on `medium`, which nobody picked.
+    let context = world.context(|_, _, handlers| {
+        handlers.event(ProviderEvent::Response("done".into()));
+        idle()
+    });
+    let (result, _, _) = world.run(world.options(context));
+    result.expect("the run is saved");
+    assert_eq!(world.only_record().metadata.reasoning, None);
 }
