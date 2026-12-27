@@ -451,7 +451,7 @@ struct Parts {
 }
 
 /// What a run says on standard error about the reasoning it is sent with.
-fn reasoning_notice(text: String) -> ProviderEvent {
+pub(super) fn reasoning_notice(text: String) -> ProviderEvent {
     ProviderEvent::Progress(BackendProgressUpdate {
         id: "reasoning-level".to_string(),
         source: RunProgressSource::Stderr,

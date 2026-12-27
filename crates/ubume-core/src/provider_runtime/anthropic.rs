@@ -20,7 +20,7 @@ use super::anthropic_discovery::{
 };
 use super::claude_code_discovery::{
     ClaudeCodeCapabilityDiscovery, ClaudeCodeModelSource, DiscoverClaudeCodeOptions,
-    claude_code_models_to_provider_models, claude_settings_force_effort,
+    claude_code_models_to_provider_models, claude_settings_forced_effort,
     discover_claude_code_capabilities, find_claude_model, find_claude_model_index,
     has_whitespace_or_control,
 };
@@ -39,6 +39,7 @@ use super::models::anthropic_fallback_models;
 use super::native_continuation::{
     completed_native_session, is_missing_native_session, native_continuation,
 };
+use super::registry::reasoning_notice;
 use super::types::{
     ApprovalSurface, DiagnosticValue, Diagnostics, InventoryFreshness, ModelRefreshState,
     ProviderBackendKind, ProviderChatRequest, ProviderId, ProviderModel,
@@ -48,6 +49,7 @@ use super::types::{
 };
 use crate::cancel::CancelToken;
 use crate::clock::{Clock, SystemClock};
+use crate::config::settings::format_reasoning_label;
 use crate::env::Platform;
 use crate::executables::executable_resolver::{
     build_claude_spawn_spec, default_run_command, reset_claude_executable_cache_for_tests,
@@ -663,7 +665,7 @@ impl AnthropicRuntime {
         }
         if let Some(effort) = effort_arg {
             // Only `--settings` is applied above the settings files.
-            if claude_settings_force_effort(&self.inner.host, &request.workspace_root) {
+            if claude_settings_forced_effort(&self.inner.host, &request.workspace_root).is_some() {
                 let mut env = Object::new();
                 env.insert(
                     "CLAUDE_CODE_EFFORT_LEVEL".into(),
@@ -859,6 +861,39 @@ impl AnthropicRuntime {
                 )
             },
         ));
+    }
+
+    /// The arguments `executable` is started with on `platform`. Says so where the level
+    /// that was picked cannot be handed to it above its settings files.
+    pub fn claude_code_launch_args(
+        &self,
+        request: &ProviderChatRequest,
+        plain_text: bool,
+        executable: &str,
+        platform: Platform,
+        handlers: &SharedRunHandlers,
+    ) -> Result<Vec<String>, String> {
+        let args = if plain_text {
+            self.build_claude_code_plain_text_args(request)?
+        } else {
+            self.build_claude_code_args(request)?
+        };
+        if !is_batch_file(executable, platform) {
+            return Ok(args);
+        }
+        let forced = claude_settings_forced_effort(&self.inner.host, &request.workspace_root);
+        if let Some(forced) = forced
+            && let Some(picked) = self.claude_code_effort(request)
+            && !forced.eq_ignore_ascii_case(&picked)
+        {
+            let name = executable.rsplit(['/', '\\']).next().unwrap_or(executable);
+            handlers.event(reasoning_notice(format!(
+                "Claude Code's settings fix the reasoning level at {forced}, and Ubume cannot \
+                 change that for {name}. The {} you picked does not apply.",
+                format_reasoning_label(&picked)
+            )));
+        }
+        Ok(without_settings(args))
     }
 
     /// Starts Claude Code through `launcher` with bounded compatibility retries. The token
@@ -1713,13 +1748,13 @@ impl ClaudeRun {
         if !allow_resume {
             attempt_request.native_sessions = Some(Vec::new());
         }
-        let args = match mode {
-            AttemptMode::StreamJson => runtime.build_claude_code_args(&attempt_request)?,
-            AttemptMode::PlainText => {
-                runtime.build_claude_code_plain_text_args(&attempt_request)?
-            }
-        };
-        let args = without_forced_effort_for_batch(args, &run.executable, host.platform);
+        let args = runtime.claude_code_launch_args(
+            &attempt_request,
+            mode == AttemptMode::PlainText,
+            &run.executable,
+            host.platform,
+            &run.handlers,
+        )?;
         let spawn = build_claude_spawn_spec(&run.executable, &args, host)?;
         let host_approvals =
             mode == AttemptMode::StreamJson && runtime.claude_uses_host_approvals(&attempt_request);
@@ -2198,18 +2233,16 @@ impl ProviderRuntime for AnthropicRuntime {
     }
 }
 
-/// `args` without `--settings` where Claude Code is a Windows batch file: `cmd.exe` cannot be
-/// handed the quotes of its JSON, and the whole run would be refused.
-fn without_forced_effort_for_batch(
-    mut args: Vec<String>,
-    executable: &str,
-    platform: Platform,
-) -> Vec<String> {
+/// Whether `executable` is a Windows batch file: `cmd.exe` cannot be handed the quotes of
+/// the JSON of `--settings`, and the whole run would be refused.
+fn is_batch_file(executable: &str, platform: Platform) -> bool {
     let lower = executable.to_lowercase();
-    if platform.is_windows()
-        && (lower.ends_with(".cmd") || lower.ends_with(".bat"))
-        && let Some(at) = args.iter().position(|arg| arg == "--settings")
-    {
+    platform.is_windows() && (lower.ends_with(".cmd") || lower.ends_with(".bat"))
+}
+
+/// `args` without `--settings`.
+fn without_settings(mut args: Vec<String>) -> Vec<String> {
+    if let Some(at) = args.iter().position(|arg| arg == "--settings") {
         args.drain(at..(at + 2).min(args.len()));
     }
     args
@@ -2246,22 +2279,5 @@ mod tests {
             ),
             r#"Claude Code command args: ["claude","-p","<prompt redacted: 8 chars>"]"#
         );
-    }
-
-    #[test]
-    fn a_windows_batch_file_is_not_handed_json() {
-        let args = || {
-            ["-p", "--settings", "{}", "--effort", "high"]
-                .map(String::from)
-                .to_vec()
-        };
-        let kept =
-            |executable, platform| without_forced_effort_for_batch(args(), executable, platform);
-        assert_eq!(
-            kept("claude.CMD", Platform::Win32),
-            ["-p", "--effort", "high"]
-        );
-        assert_eq!(kept("claude.exe", Platform::Win32), args());
-        assert_eq!(kept("claude.cmd", Platform::Linux), args());
     }
 }

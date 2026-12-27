@@ -3293,3 +3293,46 @@ fn a_picked_level_beats_the_one_in_claude_codes_settings() {
         std::fs::remove_file(&file).unwrap();
     }
 }
+
+#[test]
+fn a_windows_batch_claude_is_not_handed_json_and_says_that_its_settings_win() {
+    let sandbox = Sandbox::new();
+    let runtime = sandbox.runtime(sandbox.host(None), 0.0);
+    let started = |effort: &str, forced: &str, executable: &str, platform| {
+        let file = format!("{}/.claude/settings.json", sandbox.project());
+        std::fs::create_dir_all(std::path::Path::new(&file).parent().unwrap()).unwrap();
+        let env = json!({ "env": { "CLAUDE_CODE_EFFORT_LEVEL": forced } });
+        std::fs::write(&file, ubume_json::stringify(&env)).unwrap();
+        let request = request(
+            &sandbox,
+            &json!({ "route": {
+                "providerId": "anthropic", "modelId": "claude-opus-5-6",
+                "backendKind": "claude-code-auth", "reasoning": effort,
+            }}),
+        );
+        let recorder = Arc::new(Recorder::default());
+        let handlers = Arc::clone(&recorder) as SharedRunHandlers;
+        let args = runtime
+            .claude_code_launch_args(&request, false, executable, platform, &handlers)
+            .expect("arguments");
+        (args, recorder.log.lock().unwrap().clone())
+    };
+    let (args, said) = started("high", "medium", "C:\\tools\\claude.cmd", Platform::Win32);
+    assert!(!args.iter().any(|arg| arg == "--settings"), "{args:?}");
+    assert!(args.windows(2).any(|pair| pair == ["--effort", "high"]));
+    let said = format!("{said:?}");
+    assert!(
+        said.contains(
+            "Claude Code's settings fix the reasoning level at medium, and Ubume cannot change that for claude.cmd. The High you picked does not apply."
+        ),
+        "{said}"
+    );
+    // The same level, or nothing picked: nothing to say.
+    for (effort, forced) in [("high", "high"), ("", "medium")] {
+        let (_, said) = started(effort, forced, "claude.cmd", Platform::Win32);
+        assert!(said.is_empty(), "{said:?}");
+    }
+    let (args, said) = started("high", "medium", "claude.exe", Platform::Win32);
+    assert!(args.iter().any(|arg| arg == "--settings"), "{args:?}");
+    assert!(said.is_empty(), "{said:?}");
+}
