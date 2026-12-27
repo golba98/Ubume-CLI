@@ -155,12 +155,26 @@ pub fn model_picker(app: &App) -> ModelPicker {
 
     let provider_capabilities: Option<CodexModelCapabilities> = discovery.as_ref().map(|found| {
         // Only the list of the route's own provider gains the model in use.
-        let capabilities_of = if route.provider_id == provider {
-            route_models_to_codex_capabilities
+        if route.provider_id == provider {
+            let tool = services.registry.reasoning_tool(
+                &ProviderRoute {
+                    provider_id: provider,
+                    model_id: route.model_id.clone(),
+                    backend_kind: route.backend_kind,
+                    reasoning: None,
+                    local_backend: backend,
+                },
+                saved_config,
+            );
+            route_models_to_codex_capabilities(
+                &found.models,
+                &route.model_id,
+                tool,
+                &*services.clock,
+            )
         } else {
-            provider_models_to_codex_capabilities
-        };
-        capabilities_of(&found.models, &route.model_id, &*services.clock)
+            provider_models_to_codex_capabilities(&found.models, &route.model_id, &*services.clock)
+        }
     });
     let fallback = || create_fallback_model_capabilities(None, services.clock.now_ms(), None);
 

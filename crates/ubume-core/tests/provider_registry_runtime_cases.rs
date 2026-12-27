@@ -25,7 +25,7 @@ use ubume_core::providers::types::{
     SharedRunHandlers,
 };
 use ubume_core::{Env, Host, Platform};
-use ubume_testkit::IsolatedEnv;
+use ubume_testkit::{IsolatedEnv, LoopbackResponse, LoopbackServer};
 
 /// A runtime whose answers a test sets and whose calls it can count.
 struct Fake {
@@ -1330,4 +1330,114 @@ fn a_codex_run_gets_a_level_the_model_offers_and_exec_says_so() {
     // The app says it itself.
     assert!(notices(Some(ApprovalSurface::Interactive)).is_empty());
     assert_eq!(*codex.0.lock().expect("lock"), ["high", "high"]);
+}
+
+/// What `exec` says and sends for `model` when only Claude Code's table knows it.
+#[test]
+fn exec_lowers_a_level_for_a_claude_model_that_only_the_table_knows() {
+    let (_sandbox, _host, registry) = setup();
+    let fake = Fake::new(
+        ProviderId::Anthropic,
+        ProviderBackendKind::ClaudeCodeAuth,
+        vec![plain("claude-opus-5-6")],
+    );
+    registry.catalog().invalidate(ProviderId::Anthropic);
+    registry.replace_runtime(fake.clone());
+    let provider = registry.create_routed_provider(
+        ProviderRoute {
+            reasoning: Some("xhigh".into()),
+            ..route(
+                ProviderId::Anthropic,
+                "claude-sonnet-4-6",
+                ProviderBackendKind::ClaudeCodeAuth,
+            )
+        },
+        Arc::new(Fixture),
+        ProviderWorkspaceConfig::default(),
+        None,
+        None,
+    );
+    let handlers = RecordingHandlers::new();
+    provider.run("task", run_options(), handlers.clone());
+    assert_eq!(
+        reasoning_notices(&handlers),
+        ["claude-sonnet-4-6 does not offer XHigh reasoning, so High is used."]
+    );
+    assert_eq!(fake.sent()[0].0.reasoning.as_deref(), Some("high"));
+}
+
+/// `ubume exec` with an API key: it asks for the list, then sends.
+#[test]
+fn exec_sends_the_claude_api_a_level_only_for_a_model_in_its_list() {
+    for (list, level) in [
+        (None, None),
+        (Some("claude-opus-5-6"), None),
+        (Some("claude-sonnet-4-6-20250929"), None),
+        (Some("claude-sonnet-4-6"), Some("high")),
+    ] {
+        let server = LoopbackServer::start(move |request| {
+            if request.path.starts_with("/v1/messages") {
+                let reply = json!({"content": [{"type": "text", "text": "Fine."}]});
+                return LoopbackResponse::json(200, &reply);
+            }
+            let Some(id) = list else {
+                return LoopbackResponse::text(500, "no list");
+            };
+            let effort = json!({"supported": true, "high": {"supported": true}});
+            LoopbackResponse::json(
+                200,
+                &json!({"data": [{"id": id, "capabilities": {"effort": effort}}], "has_more": false}),
+            )
+        });
+        let (_sandbox, mut host, _) = setup();
+        host.env.set("ANTHROPIC_API_KEY", "test-key");
+        host.env.set("ANTHROPIC_BASE_URL", server.url());
+        let registry = ProviderRegistry::new(host, Arc::new(SystemHttp), Arc::new(SystemClock));
+        registry.refresh_provider_models(ProviderId::Anthropic, CatalogContext::new("/tmp"));
+        let provider = registry.create_routed_provider(
+            ProviderRoute {
+                reasoning: Some("high".into()),
+                ..route(
+                    ProviderId::Anthropic,
+                    "claude-sonnet-4-6",
+                    ProviderBackendKind::ClaudeCodeAuth,
+                )
+            },
+            Arc::new(Fixture),
+            ProviderWorkspaceConfig::default(),
+            None,
+            None,
+        );
+        let handlers = RecordingHandlers::new();
+        provider.run("task", run_options(), handlers.clone());
+        let ended = |events: &[ProviderEvent]| {
+            !errors(&handlers).is_empty()
+                || events
+                    .iter()
+                    .any(|event| matches!(event, ProviderEvent::Response(_)))
+        };
+        for _ in 0..1000 {
+            if ended(&handlers.events()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(ended(&handlers.events()), "{list:?}");
+        let sent: Vec<Option<String>> = server
+            .requests()
+            .into_iter()
+            .filter(|request| request.path.starts_with("/v1/messages"))
+            .map(|request| {
+                request.json()["output_config"]["effort"]
+                    .as_str()
+                    .map(str::to_string)
+            })
+            .collect();
+        if level.is_some() {
+            assert_eq!(sent.len(), 1, "{list:?}: {:?}", errors(&handlers));
+        }
+        for effort in sent {
+            assert_eq!(effort.as_deref(), level, "{list:?}");
+        }
+    }
 }

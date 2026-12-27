@@ -5,6 +5,7 @@
 //! they are values owned by one [`ProviderRegistry`], built once and shared by clones, so
 //! every part of the app that asks sees the same lists and the same sessions.
 
+use std::borrow::Cow;
 use std::ops::Deref;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -27,6 +28,7 @@ use super::local::{LocalRuntime, LocalRuntimeOptions};
 use super::local_harness::lazy_runtime::LazyLocalHarness;
 use super::mistral_vibe::MistralVibeRuntime;
 use super::models::anthropic_fallback_models;
+use super::models::known_claude_model;
 use super::types::{
     ActiveProviderRoute, InventoryFreshness, ModelRefreshState, ProviderBackendKind,
     ProviderChatRequest, ProviderModel, ProviderModelDiscoveryResult, ProviderModelSource,
@@ -1400,7 +1402,16 @@ impl RoutedProvider {
             return finished();
         }
         let models: &[ProviderModel] = catalog.as_ref().map_or(&[], |catalog| &catalog.models);
-        let descriptor = resolve_catalog_model(models, &route.model_id);
+        let tool = registry.reasoning_tool(route, provider_config);
+        // A Claude model is looked up as it is for what the app shows.
+        let claude = (route.provider_id == ProviderId::Anthropic)
+            .then(|| known_claude_model(models, &route.model_id, tool))
+            .flatten();
+        let descriptor = match (route.provider_id, &claude) {
+            (ProviderId::Anthropic, Some(Cow::Borrowed(listed))) => Some(*listed),
+            (ProviderId::Anthropic, _) => None,
+            _ => resolve_catalog_model(models, &route.model_id),
+        };
         let freshness = catalog.as_ref().and_then(|catalog| catalog.freshness);
         if route.provider_id == ProviderId::Mistral
             && let Some(descriptor) = descriptor
@@ -1456,8 +1467,7 @@ impl RoutedProvider {
             )));
             return finished();
         }
-        let known = KnownReasoning::from(descriptor);
-        let tool = registry.reasoning_tool(route, provider_config);
+        let known = KnownReasoning::from(claude.as_deref().or(descriptor));
         let level = if requested.is_empty() {
             String::new()
         } else {

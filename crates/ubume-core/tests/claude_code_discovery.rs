@@ -15,6 +15,7 @@ use ubume_core::executables::executable_resolver::{
     default_run_command, reset_claude_executable_cache_for_tests,
 };
 use ubume_core::host::Host;
+use ubume_core::models::reasoning_control::ReasoningTool;
 use ubume_core::process::command_runner::{CommandResult, CommandSpec, CommandStatus};
 use ubume_core::provider_runtime::claude_code_control::CLAUDE_CONTROL_ARGS;
 use ubume_core::provider_runtime::claude_code_discovery::{
@@ -1308,7 +1309,12 @@ fn capability_of(
     current: &str,
 ) -> ubume_core::models::codex_model_capabilities::CodexModelCapability {
     use ubume_core::provider_runtime::models::route_models_to_codex_capabilities;
-    let list = route_models_to_codex_capabilities(models, current, &ManualClock::new(0.0));
+    let list = route_models_to_codex_capabilities(
+        models,
+        current,
+        ReasoningTool::ClaudeCode,
+        &ManualClock::new(0.0),
+    );
     let found: Vec<_> = list
         .models
         .into_iter()
@@ -1379,7 +1385,12 @@ fn another_providers_list_gains_no_entry_for_the_model_in_use() {
         "id": "claude-sonnet-4-6", "modelId": "claude-sonnet-4-6",
         "label": "Through another provider", "source": "discovered",
     }]));
-    let list = route_models_to_codex_capabilities(&models, "opus", &ManualClock::new(0.0));
+    let list = route_models_to_codex_capabilities(
+        &models,
+        "opus",
+        ReasoningTool::ClaudeCode,
+        &ManualClock::new(0.0),
+    );
     assert_eq!(list.models.len(), 1);
 }
 

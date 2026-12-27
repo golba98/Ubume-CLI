@@ -24,7 +24,7 @@ use ubume_core::config::persistence::save_runtime_mode_preference;
 use ubume_core::config::settings::{Mode, format_mode_label, next_rotating_mode};
 use ubume_core::models::codex_model_capabilities::{CodexModelCapabilities, find_model_capability};
 use ubume_core::models::model_catalog::provider_connection_key;
-use ubume_core::models::reasoning_control::KnownReasoning;
+use ubume_core::models::reasoning_control::{KnownReasoning, ReasoningTool};
 use ubume_core::models::selection_coordinator::{
     LocalSelectionChanges, LocalSelectionPhase, SelectionTransition,
 };
@@ -150,7 +150,17 @@ pub fn set_reasoning_with_notice(app: &mut App, _cx: &mut Cx<App>, level: &str) 
     let route = app.derived.active_route.clone();
     let known = KnownReasoning::from(app.derived.model_capability());
     let label = known.label(level);
-    if let Some(refusal) = known.refusal(app.derived.reasoning_tool, &route.model_id, level) {
+    let tool = app.derived.reasoning_tool;
+    // The Claude API is sent no level for a model nobody described: say that, not "is now".
+    if tool == ReasoningTool::AnthropicApi
+        && known.is_unknown()
+        && !level.is_empty()
+        && let Some(unsent) = known.no_choice(tool, &route.model_id, "")
+    {
+        app.append_event(Notice::Error, "Reasoning unavailable", &unsent);
+        return;
+    }
+    if let Some(refusal) = known.refusal(tool, &route.model_id, level) {
         app.append_event(Notice::Error, "Reasoning unavailable", &refusal);
         return;
     }
@@ -476,11 +486,8 @@ fn start(app: &mut App, cx: &mut Cx<App>, mut selection: Selection) {
     let provider = selection.provider;
     let model = selection.model.clone();
     // Step 2: what the model makes of the picked reasoning.
-    let mut backend_kind = selection.route.backend_kind;
-    let route_capabilities: Option<CodexModelCapabilities> = if provider == ProviderId::Openai {
-        app.state.model_capabilities.get().clone()
-    } else {
-        let discovery = if provider == ProviderId::Local {
+    let discovery = (provider != ProviderId::Openai).then(|| {
+        if provider == ProviderId::Local {
             selection
                 .pending
                 .as_ref()
@@ -492,15 +499,11 @@ fn start(app: &mut App, cx: &mut Cx<App>, mut selection: Selection) {
                 .registry
                 .discover_provider_models(provider, None)
                 .into_result()
-        };
-        backend_kind = discovery.backend_kind;
-        Some(route_models_to_codex_capabilities(
-            &discovery.models,
-            &model,
-            &*app.services.clock,
-        ))
-    };
-    let capability = find_model_capability(route_capabilities.as_ref(), &model);
+        }
+    });
+    let backend_kind = discovery
+        .as_ref()
+        .map_or(selection.route.backend_kind, |found| found.backend_kind);
     let tool = app.services.registry.reasoning_tool(
         &ProviderRoute {
             backend_kind,
@@ -508,6 +511,16 @@ fn start(app: &mut App, cx: &mut Cx<App>, mut selection: Selection) {
         },
         selection.provider_config.as_ref(),
     );
+    let route_capabilities: Option<CodexModelCapabilities> = match &discovery {
+        None => app.state.model_capabilities.get().clone(),
+        Some(found) => Some(route_models_to_codex_capabilities(
+            &found.models,
+            &model,
+            tool,
+            &*app.services.clock,
+        )),
+    };
+    let capability = find_model_capability(route_capabilities.as_ref(), &model);
     let level = KnownReasoning::from(capability).settle(tool, &selection.picked);
     selection.route.reasoning = Some(level);
 

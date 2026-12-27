@@ -4,7 +4,7 @@
 mod app_models;
 mod app_support;
 
-use app_models::{FakeRuntime, contents, ready, with_levels};
+use app_models::{FakeRuntime, contents, notices, ready, with_levels};
 use app_support::{app, host, run_app, saved_config, write};
 use ubume_cli::app::App;
 use ubume_cli::app::conversation::use_active_conversation::{
@@ -20,6 +20,7 @@ use ubume_cli::app::overlays::use_overlay_routing::open_reasoning_picker;
 use ubume_cli::app::providers::use_provider_route::handle_provider_action;
 use ubume_cli::app::run::prompt_run_prep::{PromptRunLifecycle, prepare_prompt_run};
 use ubume_cli::runtime::event_loop::Application;
+use ubume_cli::runtime::input::Delivery;
 use ubume_core::Host;
 use ubume_core::models::reasoning_control::KnownReasoning;
 use ubume_core::provider_launcher::types::{ProviderId, ProviderPickerAction};
@@ -28,6 +29,7 @@ use ubume_core::provider_runtime::antigravity::parse_agy_models_output;
 use ubume_core::provider_runtime::types::{ProviderBackendKind, ProviderModel};
 use ubume_core::workspace::conversation_store::{ConversationMessage, ConversationMessageRole};
 use ubume_core::workspace::workspace_root::resolve_workspace_root;
+use ubume_term::input::parse_input;
 use ubume_testkit::{IsolatedEnv, LoopbackResponse, LoopbackServer};
 
 /// A home whose saved provider settings are `providers`.
@@ -486,4 +488,105 @@ fn every_provider_keeps_its_own_level_there_and_back() {
     there_and_back(&mut app);
     drop(app);
     there_and_back(&mut every_provider(&host));
+}
+
+const DATED: &str = "claude-sonnet-4-6-20250929";
+
+/// Anthropic's API, listing `models`, or failing to when there is none to give.
+fn claude_api(models: Option<&'static [&'static str]>) -> LoopbackServer {
+    LoopbackServer::start(move |request| {
+        if request.path.starts_with("/v1/messages") {
+            let reply = ubume_json::json!({"content": [{"type": "text", "text": "Fine."}]});
+            return LoopbackResponse::json(200, &reply);
+        }
+        let Some(models) = models else {
+            return LoopbackResponse::text(500, "no list");
+        };
+        let levels = ubume_json::json!({
+            "supported": true,
+            "low": {"supported": true}, "medium": {"supported": true}, "high": {"supported": true}
+        });
+        let data: Vec<_> = models
+            .iter()
+            .map(|id| ubume_json::json!({"id": id, "capabilities": {"effort": levels}}))
+            .collect();
+        LoopbackResponse::json(200, &ubume_json::json!({"data": data, "has_more": false}))
+    })
+}
+
+/// Sends a prompt as typing it and pressing Enter does.
+fn send(app: &mut App, prompt: &'static str) {
+    for text in [prompt, "\r"] {
+        run_app(app, move |app, cx| {
+            let key = Delivery::Input {
+                text: text.to_string(),
+                key: parse_input(text),
+            };
+            app.input(cx, vec![Delivery::Chunk(text.to_string()), key]);
+        });
+    }
+}
+
+#[test]
+fn the_claude_api_is_sent_the_level_that_is_shown() {
+    for (list, sent) in [
+        (None, 0),
+        (Some(&["claude-opus-5-6"][..]), 0),
+        (Some(&[DATED][..]), 0),
+        (Some(&["claude-sonnet-4-6"][..]), 1),
+    ] {
+        let server = claude_api(list);
+        let (_sandbox, mut host) = home(
+            r#"{"activeRoute":{"providerId":"anthropic","modelId":"claude-sonnet-4-6","backendKind":"claude-code-auth"},
+                "providers":{"anthropic":{"models":{"claude-sonnet-4-6":{"reasoningPreference":"high"}}}}}"#,
+        );
+        host.env.set("ANTHROPIC_API_KEY", "test-key");
+        host.env.set("ANTHROPIC_BASE_URL", server.url());
+        let mut app = app(&host, &[]);
+        send(&mut app, "Explain the forecast.");
+        let shown = app.derived.runtime().reasoning_level.clone();
+        let requests: Vec<_> = server
+            .requests()
+            .into_iter()
+            .filter(|request| request.path.starts_with("/v1/messages"))
+            .collect();
+        // A list the API gave in full and without the model says that it cannot be had.
+        assert!(requests.len() >= sent, "{list:?}: {:?}", notices(&app));
+        for request in requests {
+            let level = request.json()["output_config"]["effort"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            assert_eq!(level, shown, "{list:?}");
+        }
+        assert_eq!(shown, if sent == 1 { "high" } else { "" }, "{list:?}");
+    }
+}
+
+#[test]
+fn reasoning_for_the_claude_api_without_a_list_does_not_claim_a_level() {
+    let server = claude_api(None);
+    let (_sandbox, mut host) = home(
+        r#"{"activeRoute":{"providerId":"anthropic","modelId":"claude-sonnet-4-6","backendKind":"claude-code-auth"}}"#,
+    );
+    host.env.set("ANTHROPIC_API_KEY", "test-key");
+    host.env.set("ANTHROPIC_BASE_URL", server.url());
+    let mut app = app(&host, &[]);
+    pick(&mut app, "high");
+    assert_eq!(app.derived.runtime().reasoning_level, "");
+    assert_eq!(
+        notices(&app).last().map(|notice| notice.2.as_str()),
+        Some(
+            "Anthropic's API has not said which reasoning levels claude-sonnet-4-6 offers, so its default is used."
+        )
+    );
+}
+
+#[test]
+fn a_claude_model_only_the_table_knows_shows_the_level_it_is_started_with() {
+    let (_sandbox, host) = home(
+        r#"{"activeRoute":{"providerId":"anthropic","modelId":"claude-sonnet-4-6","backendKind":"claude-code-auth","reasoning":"xhigh"}}"#,
+    );
+    let app = usual(&host, &[]);
+    assert_eq!(next_run(&app), runs("claude-sonnet-4-6", "high"));
 }

@@ -178,6 +178,10 @@ impl Derived {
         });
         // Signing in elsewhere changes the connection, so it is worked out for every frame.
         let connection = connection(services, state, &route);
+        // Signing in and out changes it too.
+        let tool = services
+            .registry
+            .reasoning_tool(&route, saved_provider_settings(state, route.provider_id));
         let known = state.model_capabilities.version();
         let configured = &self.configured_reasoning;
         codex_models.get((known, configured.clone()), || {
@@ -197,16 +201,13 @@ impl Derived {
                     capabilities: if route.provider_id == ProviderId::Openai {
                         self.codex_models.clone()
                     } else {
-                        Some(capabilities(services, state, &route))
+                        Some(capabilities(services, state, &route, tool))
                     },
                     connection,
                 };
             },
         );
-        // Signing in and out changes it too.
-        self.reasoning_tool = services
-            .registry
-            .reasoning_tool(&route, saved_provider_settings(state, route.provider_id));
+        self.reasoning_tool = tool;
         (self.active_route, self.picked_reasoning) =
             settled_route(route, self.reasoning_tool, &self.route_models, configured);
         // The configuration that prompts run with says the same.
@@ -419,6 +420,7 @@ fn capabilities(
     services: &Services,
     state: &AppState,
     route: &ActiveProviderRoute,
+    tool: ReasoningTool,
 ) -> CodexModelCapabilities {
     let discovery = services.registry.discover_provider_models(
         route.provider_id,
@@ -428,7 +430,7 @@ fn capabilities(
             ..CatalogContext::new(&services.workspace_root)
         }),
     );
-    route_models_to_codex_capabilities(&discovery.models, &route.model_id, &*services.clock)
+    route_models_to_codex_capabilities(&discovery.models, &route.model_id, tool, &*services.clock)
 }
 
 /// What the runtime labels say, or what choosing a local server is waiting for.
