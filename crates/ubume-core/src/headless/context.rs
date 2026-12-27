@@ -138,8 +138,9 @@ fn select_provider_id(
 /// Model precedence: an explicit `--model` or `-c model=…`, the saved route, the workspace
 /// route, the provider's `currentModel`, the provider default.
 ///
-/// Reasoning is what `--reasoning` or `-c model_reasoning_effort=…` says, else what the saved
-/// conversation used with this model, else what was last picked for this model. Codex then
+/// Reasoning is what `--reasoning` or `-c model_reasoning_effort=…` says, else, for a saved
+/// conversation that goes on with its model, its own level, none meaning Default; else what was
+/// last picked for this model. Codex then
 /// takes what its own configuration says. Otherwise there is none, and the provider's default
 /// applies. An explicit Google model carries its own level.
 fn build_provider_route(
@@ -185,13 +186,10 @@ fn build_provider_route(
     } else if model_explicit && selected == ProviderId::Google {
         None
     } else {
-        saved_route
-            .filter(|route| route.model_id == model_id)
-            .and_then(|route| route.reasoning.clone())
-            .filter(picked)
-            .or_else(|| {
-                saved_model_reasoning(config, selected, &model_id, local_backend).filter(picked)
-            })
+        match saved_route.filter(|route| route.model_id == model_id) {
+            Some(route) => route.reasoning.clone(),
+            None => saved_model_reasoning(config, selected, &model_id, local_backend),
+        }
     }
     .filter(picked);
     // Codex then takes what its own configuration says, which nobody picked here.

@@ -12,7 +12,7 @@ use std::thread;
 use std::time::Duration;
 
 use tempfile::TempDir;
-use ubume_core::config::launch_args::LaunchArgs;
+use ubume_core::config::launch_args::{LaunchArgs, parse_launch_args};
 use ubume_core::config::layered_config::{
     ConfigLayerReport, ConfigLayerStatus, FieldSources, LayeredConfigDiagnostics,
     LayeredConfigResult,
@@ -21,7 +21,10 @@ use ubume_core::config::runtime_config::resolve_runtime_config;
 use ubume_core::config::runtime_types::RuntimeConfig;
 use ubume_core::env::{Env, Platform};
 use ubume_core::headless::command_result::{CommandIo, OutputStream};
-use ubume_core::headless::context::{HeadlessExecutionContext, SavedProviderSessions};
+use ubume_core::headless::context::{
+    HeadlessExecutionContext, ResolveExecutionContextOptions, SavedProviderSessions,
+    resolve_execution_context,
+};
 use ubume_core::headless::saved_exec::{
     SavedExecOptions, SavedExecResult, append_crash_interrupted_answer, run_saved_exec,
     run_status_for_exit_code,
@@ -29,6 +32,7 @@ use ubume_core::headless::saved_exec::{
 use ubume_core::host::Host;
 use ubume_core::http::SystemHttp;
 use ubume_core::provider_launcher::types::{ProviderId, ProviderWorkspaceConfig};
+use ubume_core::provider_launcher::workspace_config::get_provider_workspace_config_file;
 use ubume_core::provider_runtime::registry::ProviderRegistry;
 use ubume_core::provider_runtime::types::{ProviderBackendKind, ProviderRoute};
 use ubume_core::providers::types::{
@@ -702,4 +706,52 @@ fn a_saved_run_records_the_picked_level_and_not_an_inherited_one() {
     let (result, _, _) = world.run(world.options(context));
     result.expect("the run is saved");
     assert_eq!(world.only_record().metadata.reasoning, None);
+}
+
+#[test]
+fn a_resumed_chat_without_a_level_does_not_take_the_one_saved_for_its_model() {
+    let world = World::new();
+    let context = world.context(|_, _, handlers| {
+        handlers.event(ProviderEvent::Response("done".into()));
+        idle()
+    });
+    let (result, _, _) = world.run(world.options(context));
+    result.expect("the run is saved");
+    let mut chat = world.only_record();
+    chat.metadata.provider_id = Some("anthropic".into());
+    chat.metadata.backend_kind = Some("claude-code-auth".into());
+    chat.metadata.model_id = "opus".into();
+    chat.metadata.reasoning = None;
+    let settings = get_provider_workspace_config_file(&world.host, &world.workspace, false);
+    fs::create_dir_all(Path::new(&settings).parent().expect("a folder")).expect("a folder");
+    fs::write(
+        &settings,
+        r#"{"providers":{"anthropic":{"models":{
+            "opus":{"reasoningPreference":"high"},
+            "sonnet":{"reasoningPreference":"low"}}}}}"#,
+    )
+    .expect("settings are written");
+    let level = |launch: &[&str], saved: Option<&ConversationRecord>| {
+        let launch = launch.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
+        resolve_execution_context(
+            &world.registry,
+            &world.workspace,
+            &parse_launch_args(&launch).expect("a command line"),
+            ResolveExecutionContextOptions {
+                provider_id: saved.is_none().then(|| "anthropic".to_string()),
+                saved,
+                inspect: true,
+            },
+        )
+        .expect("a context")
+        .route
+        .reasoning
+    };
+    assert_eq!(level(&[], Some(&chat)), None);
+    // A new chat, and another model, take what was saved for the model.
+    assert_eq!(level(&["--model", "opus"], None).as_deref(), Some("high"));
+    assert_eq!(
+        level(&["--model", "sonnet"], Some(&chat)).as_deref(),
+        Some("low")
+    );
 }
