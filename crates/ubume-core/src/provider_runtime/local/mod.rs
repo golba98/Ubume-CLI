@@ -650,10 +650,11 @@ fn with_reasoning_levels(
     let levels = reasoning_levels();
     ProviderModel {
         supported_reasoning_levels: Some(levels.clone()),
-        default_reasoning_level: Some("medium".to_string()),
+        // No server says which level it uses when none is sent.
+        default_reasoning_level: None,
         reasoning_control: Some(ReasoningControl::Levels {
             levels,
-            r#default: "medium".to_string(),
+            r#default: String::new(),
             transport: ReasoningTransport::Parameter,
         }),
         ..model

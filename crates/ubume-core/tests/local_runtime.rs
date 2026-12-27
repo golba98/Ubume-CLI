@@ -1089,3 +1089,34 @@ fn the_closed_port_is_refused() {
         .unwrap_err();
     assert_eq!(refused, HttpError::connection_refused());
 }
+
+#[test]
+fn a_model_that_opts_in_to_reasoning_names_no_default_level() {
+    let http = fetch(|url| {
+        if url.contains("/api/v0/") {
+            Ok(Response::new(404))
+        } else {
+            json_response(r#"{"data":[{"id":"gpt-oss"}]}"#)
+        }
+    });
+    let fixture = fixture(&[], http, 1_000.0);
+    let config: ProviderWorkspaceOverride = serde_json::from_value(serde_json::json!({
+        "baseUrl": "https://local.test/v1",
+        "models": { "gpt-oss": { "supportsReasoningEffort": true } },
+    }))
+    .unwrap();
+    let options: RefreshModelsOptions = RefreshModelsOptions {
+        local_config: Tri::Value(config),
+        ..RefreshModelsOptions::default()
+    };
+    let found = fixture
+        .runtime
+        .refresh_models(&options, &CancelToken::new())
+        .expect("a discovery")
+        .expect("not cancelled");
+    let model = &found.models[0];
+    assert_eq!(model.default_reasoning_level, None);
+    let known = ubume_core::models::reasoning_control::KnownReasoning::from(Some(model));
+    assert_eq!(known.label(""), "Default");
+    assert_eq!(known.levels().len(), 3);
+}
