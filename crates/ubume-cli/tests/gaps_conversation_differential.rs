@@ -6,6 +6,8 @@
 //! These tests need the reference checkout and its runtime, so they run only when
 //! `UBUME_TS_ORACLE` names it (see `differential.rs`).
 
+mod intended;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -112,6 +114,7 @@ fn start(
 ) -> (PtySession, IsolatedEnv) {
     let env = IsolatedEnv::new();
     seed(&env, scenario);
+    env.pick_high_level();
     let mut session = if of_reference {
         let node = env.root().join("bin").join("node");
         assert!(node.exists(), "node is needed to run the reference");
@@ -160,6 +163,16 @@ fn run(scenario: &Scenario) {
     for (want, got) in want.text().iter().zip(got.text()) {
         println!("{want:<100}|{got}");
     }
+    // The import keeps the model Claude Code used. This application names it from its list of
+    // Claude's models, with the level that model starts with; the reference shows the id. The
+    // footer's row is left out where it says just that, and every other row is compared.
+    let (mut want, mut got) = (want, got);
+    intended::footer_apart(
+        &mut want.rows,
+        &mut got.rows,
+        "Claude Code CLI / claude-opus-5-5",
+        "Claude Code CLI / Claude Opus 5.5 (Medium)",
+    );
     got.assert_looks_like(&want, scenario.name);
 }
 

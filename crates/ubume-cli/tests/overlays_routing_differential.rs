@@ -10,6 +10,7 @@
 mod app_models;
 mod app_overlays;
 mod app_support;
+mod intended;
 mod overlays_routing;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -35,6 +36,7 @@ fn start(
 ) -> PtySession {
     let mut env = IsolatedEnv::new();
     overlays_routing::prepare(&mut env, setup);
+    env.pick_high_level();
     let mut session = if of_reference {
         let node = env.root().join("bin").join("node");
         assert!(node.exists(), "node is needed to run the reference");
@@ -85,8 +87,9 @@ fn run(name: &str, setup: &Setup, keys: &[&'static str]) {
                 session.settle(Duration::from_millis(400));
             }
             reference.settle_alike(&mut port, Duration::from_secs(10));
-            let want = reference.screen().grid();
-            let got = port.screen().grid();
+            let mut want = reference.screen().grid();
+            let mut got = port.screen().grid();
+            on_purpose(&mut want, &mut got);
             let label = format!(
                 "{name} at {}x{} after key {index} ({key:?})",
                 size.0, size.1
@@ -104,18 +107,33 @@ fn run(name: &str, setup: &Setup, keys: &[&'static str]) {
         }
         reference.settle(Duration::from_millis(1500));
         port.settle(Duration::from_millis(1500));
-        let want = reference.screen().grid();
+        let mut want = reference.screen().grid();
         got_final(
             &mut port,
-            &want,
+            &mut want,
             &format!("{name} at {}x{} at rest", size.0, size.1),
         );
     }
     println!("compared so far: {}", COMPARED.load(Ordering::SeqCst));
 }
 
-fn got_final(port: &mut PtySession, want: &ubume_testkit::Grid, label: &str) {
-    port.screen().grid().assert_looks_like(want, label);
+/// The footer shows the level that is sent, also where the reference calls it unavailable, and
+/// follows a level picked for the model in use, where the reference keeps the saved route's;
+/// the pickers offer each provider's own levels.
+fn on_purpose(want: &mut ubume_testkit::Grid, got: &mut ubume_testkit::Grid) {
+    for (theirs, ours) in [
+        ("(High unavail", "(High)"),
+        ("GPT-5.1 Codex (Medium)", "GPT-5.1 Codex (High)"),
+    ] {
+        intended::footer_apart(&mut want.rows, &mut got.rows, theirs, ours);
+    }
+    intended::without_level_rows(want, got);
+}
+
+fn got_final(port: &mut PtySession, want: &mut ubume_testkit::Grid, label: &str) {
+    let mut got = port.screen().grid();
+    on_purpose(want, &mut got);
+    got.assert_looks_like(want, label);
     COMPARED.fetch_add(1, Ordering::SeqCst);
 }
 

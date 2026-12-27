@@ -37,6 +37,7 @@ fn start(
     rows: u16,
 ) -> (PtySession, IsolatedEnv) {
     let env = IsolatedEnv::new();
+    env.pick_high_level();
     overlays_sessions::seed_elsewhere(&host_of(&env));
     let vars = env.vars();
     let mut session = if of_reference {

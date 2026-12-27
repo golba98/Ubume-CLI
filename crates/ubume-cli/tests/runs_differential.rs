@@ -9,6 +9,7 @@
 #![cfg(unix)]
 
 mod e2e_runs_support;
+mod intended;
 
 use e2e_runs_support::*;
 use ubume_testkit::IsolatedEnv;
@@ -85,6 +86,17 @@ fn play(
     }
 }
 
+fn with_reference_level(tool: Tool, text: &str) -> String {
+    if matches!(tool, Tool::Codex) {
+        return text.to_string();
+    }
+    let level = ubume_testkit::reference_reasoning("");
+    text.replace(
+        r#""reasoningLevel": """#,
+        &format!(r#""reasoningLevel": "{level}""#),
+    )
+}
+
 fn run(scenario: &Scenario) {
     let Some(oracle) = ubume_testkit::oracle_dir() else {
         return;
@@ -111,6 +123,16 @@ fn run(scenario: &Scenario) {
             wanted.screens.iter().zip(&got.screens)
         {
             let label = format!("{}: {what} at {}x{}", scenario.name, size.0, size.1);
+            // The reference's footer names no level for a model whose list has none; this
+            // application shows the level it sends. That one row is left out.
+            let (mut want, mut got) = (want.clone(), got.clone());
+            intended::footer_apart(
+                &mut want.rows,
+                &mut got.rows,
+                "OpenAI Codex CLI / gpt-5.4  ·",
+                "OpenAI Codex CLI / gpt-5.4 (High)",
+            );
+            let (want, got) = (&want, &got);
             if verbose {
                 println!("== {label}");
                 for (w, g) in want.text().iter().zip(got.text()) {
@@ -131,7 +153,14 @@ fn run(scenario: &Scenario) {
             );
         }
         if scenario.compare_saved {
-            assert_same_saved(&got.saved, &wanted.saved, scenario.name);
+            // Antigravity and Vibe have no level a person could pick for these models. The
+            // reference records its built-in one in a run all the same.
+            let saved: Vec<(String, String)> = got
+                .saved
+                .iter()
+                .map(|(path, text)| (path.clone(), with_reference_level(scenario.tool, text)))
+                .collect();
+            assert_same_saved(&saved, &wanted.saved, scenario.name);
         }
     }
 }

@@ -55,6 +55,7 @@ fn the_reference_starts_in_its_sandbox_and_leaves_cleanly() {
         return;
     };
     let env = IsolatedEnv::new();
+    env.pick_high_level();
     let mut session = reference(&oracle, &env, &[], 100, 30);
     session.wait_for("the composer", Duration::from_secs(30), |screen| {
         screen
@@ -108,6 +109,7 @@ fn the_first_screen_looks_the_same() {
     for (columns, rows) in [(100, 30), (80, 24), (140, 45), (60, 20), (44, 16)] {
         let screens = [true, false].map(|of_reference| {
             let env = IsolatedEnv::new();
+            env.pick_high_level();
             let mut session = if of_reference {
                 reference(&oracle, &env, &[], columns, rows)
             } else {
@@ -181,6 +183,7 @@ fn terminal_commands_print_the_same() {
     for args in commands {
         let [want, got] = [true, false].map(|of_reference| {
             let env = IsolatedEnv::new();
+            env.pick_high_level();
             let mut command = if of_reference {
                 let mut node = std::process::Command::new(env.root().join("bin").join("node"));
                 node.arg(oracle.join("bin/ubume.js"));

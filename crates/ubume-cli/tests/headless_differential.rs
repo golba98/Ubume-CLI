@@ -191,7 +191,10 @@ fn chat_ids(sandbox: &Sandbox) -> Vec<String> {
     found.into_iter().map(|(_, id)| id).collect()
 }
 
-fn tree(sandbox: &Sandbox, names: &Names) -> BTreeMap<String, String> {
+/// The scenario whose model has no level anyone could pick.
+const NO_LEVELS: &str = "agy provider failure";
+
+fn tree(sandbox: &Sandbox, names: &Names, no_levels: bool) -> BTreeMap<String, String> {
     fn walk(dir: &Path, root: &Path, out: &mut Vec<std::path::PathBuf>) {
         let Ok(entries) = fs::read_dir(dir) else {
             return;
@@ -231,7 +234,16 @@ fn tree(sandbox: &Sandbox, names: &Names) -> BTreeMap<String, String> {
             "<harness-internal>".to_string()
         } else {
             let bytes = fs::read(&path).unwrap_or_default();
-            settle_events(names.apply(&String::from_utf8_lossy(&bytes)))
+            let mut text = names.apply(&String::from_utf8_lossy(&bytes));
+            if no_levels {
+                // The reference records its built-in level where this application has none.
+                let level = ubume_testkit::reference_reasoning("");
+                text = text.replace(
+                    r#""reasoningLevel": """#,
+                    &format!(r#""reasoningLevel": "{level}""#),
+                );
+            }
+            settle_events(text)
         };
         tree.entry(relative)
             .and_modify(|existing: &mut String| {
@@ -246,6 +258,7 @@ fn tree(sandbox: &Sandbox, names: &Names) -> BTreeMap<String, String> {
 fn execute(program: Program, scenario: &Scenario) -> Outcome {
     let mut sandbox = Sandbox::new();
     sandbox.env.set("UBUME_EXEC_TIMING", "0");
+    sandbox.env.pick_high_level();
     let server = scenario.server.then(chat_server);
     let url = server
         .as_ref()
@@ -254,8 +267,20 @@ fn execute(program: Program, scenario: &Scenario) -> Outcome {
     (scenario.setup)(&mut sandbox, &url);
     let mut raw = Vec::new();
     let finished = {
+        // Codex's `config.toml` sets Codex's level only. For another provider a person says
+        // it on the command line.
+        // The model of `agy provider failure` offers no levels, so the reference refuses a
+        // flag there; `tree` settles that scenario's record instead.
+        let by_flag = ["agy", "local"]
+            .iter()
+            .any(|kind| scenario.name.starts_with(kind))
+            && scenario.name != NO_LEVELS;
         let mut run = |args: &[&str], stdin: Option<&[u8]>| {
-            let finished = sandbox.run_program(program, args, stdin);
+            let mut args = args.to_vec();
+            if by_flag && args.first() == Some(&"exec") {
+                args.splice(1..1, ["-c", "model_reasoning_effort=high"]);
+            }
+            let finished = sandbox.run_program(program, &args, stdin);
             raw.push(finished.clone());
             finished
         };
@@ -280,7 +305,7 @@ fn execute(program: Program, scenario: &Scenario) -> Outcome {
         .collect();
     Outcome {
         runs,
-        files: tree(&sandbox, &names),
+        files: tree(&sandbox, &names, scenario.name == NO_LEVELS),
         requests,
     }
 }
@@ -985,4 +1010,24 @@ fn exec_with_a_fake_codex_behaves_the_same() {
 #[test]
 fn exec_with_a_fake_antigravity_and_a_local_model_behaves_the_same() {
     compare(other_exec_scenarios());
+}
+
+#[test]
+fn with_no_level_picked_only_the_reference_sends_one() {
+    let Some(oracle) = oracle_dir() else { return };
+    // The command lines the fake Codex was started with, when nobody picked a level.
+    let started = |program: Program| {
+        let mut sandbox = Sandbox::new();
+        fake_codex(&mut sandbox, "");
+        sandbox.run_program(program, &["exec", "--provider", "openai", "hello"], None);
+        fs::read_to_string(sandbox.root().join("codex.jsonl")).expect("Codex was started")
+    };
+    let theirs = started(Program::Reference(&oracle));
+    assert!(
+        theirs.contains(r#"model_reasoning_effort=\"high\""#),
+        "{theirs}"
+    );
+    let ours = started(Program::Port);
+    assert!(ours.contains("\"exec\""), "{ours}");
+    assert!(!ours.contains("model_reasoning_effort"), "{ours}");
 }

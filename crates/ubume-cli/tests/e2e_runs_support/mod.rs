@@ -169,6 +169,7 @@ pub fn prepare(env: &IsolatedEnv, scenario: &Scenario) {
     }
     let _ = std::fs::remove_dir_all(env.project());
     std::fs::create_dir_all(env.project()).expect("project");
+    env.pick_high_level();
     std::fs::write(
         env.home().join(".ubume-settings.json"),
         r#"{"updateCheck":{"enabled":false}}"#,

@@ -120,6 +120,7 @@ fn rows(session: &mut PtySession) -> Vec<String> {
 fn screens(side: Side) -> Vec<Vec<String>> {
     let server = model();
     let mut sandbox = Sandbox::new();
+    sandbox.env.pick_high_level();
     match side {
         Side::Native => sandbox.install_without_node(),
         Side::Reference(_) => {}

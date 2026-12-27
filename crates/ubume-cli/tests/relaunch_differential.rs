@@ -64,6 +64,7 @@ fn picture(session: &mut PtySession, env: &IsolatedEnv) -> Grid {
 /// The screens of one program, and its exit code.
 fn visit(oracle: Option<&Path>) -> (Vec<(&'static str, Grid)>, u32) {
     let env = IsolatedEnv::new();
+    env.pick_high_level();
     std::fs::create_dir(env.root().join("elsewhere")).expect("another folder");
     let mut session = start(oracle, &env, &["--no-clear"]);
     let mut screens = Vec::new();
@@ -152,6 +153,7 @@ fn a_move_that_cannot_start_comes_back_to_the_first_session() {
     };
     let visit = |oracle: Option<&Path>| {
         let env = IsolatedEnv::new();
+        env.pick_high_level();
         let elsewhere = env.root().join("elsewhere");
         std::fs::create_dir(&elsewhere).expect("another folder");
         let mode = |mode| {
@@ -182,6 +184,7 @@ fn a_move_that_cannot_start_comes_back_to_the_first_session() {
 #[test]
 fn a_program_that_is_gone_leaves_the_session_usable() {
     let env = IsolatedEnv::new();
+    env.pick_high_level();
     std::fs::create_dir(env.root().join("elsewhere")).expect("another folder");
     let program = env.root().join("program");
     std::fs::copy(env!("CARGO_BIN_EXE_ubume"), &program).expect("a copy of the program");

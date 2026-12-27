@@ -127,6 +127,20 @@ impl IsolatedEnv {
         }
     }
 
+    /// Picks the level `high` in Codex's `config.toml`, as a person does, for the tests
+    /// beside the reference: it always sends that level, and Ubume sends one only once it is
+    /// picked. A `config.toml` that is there is kept below the new line.
+    pub fn pick_high_level(&self) {
+        let folder = self.root.join("codex");
+        fs::create_dir_all(&folder).expect("Codex's folder is created");
+        let file = folder.join("config.toml");
+        let kept = fs::read_to_string(&file).unwrap_or_default();
+        if !kept.contains("model_reasoning_effort") {
+            fs::write(&file, format!("model_reasoning_effort = \"high\"\n{kept}"))
+                .expect("config.toml is written");
+        }
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }
