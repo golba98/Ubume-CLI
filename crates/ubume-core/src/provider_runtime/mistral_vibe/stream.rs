@@ -13,6 +13,7 @@ use super::sessions::extract_vibe_text;
 use crate::clock::{Clock, Millis};
 use crate::external_sessions::store_io::js_string_of;
 use crate::providers::types::{BackendProgressUpdate, ProviderEvent, SharedRunHandlers};
+use crate::session::tool_details::{ToolDetails, ToolKind, search_target, target_text};
 use crate::session::types::{RunProgressSource, RunToolActivity, ToolStatus};
 
 /// How much plain output is kept for a run that streams no JSON.
@@ -63,6 +64,60 @@ enum Line {
 struct RunningTool {
     command: String,
     started_at: Millis,
+    details: ToolDetails,
+}
+
+/// What the row of a call shows, taken from the tool's name and arguments.
+fn tool_details(name: &str, args: &Object, command: &str) -> ToolDetails {
+    // The first of `keys` that holds text.
+    let text = |keys: &[&str]| {
+        keys.iter()
+            .find_map(|key| args.get(*key)?.as_str().filter(|text| !text.is_empty()))
+    };
+    let file = || text(&["path", "file_path"]);
+    let (kind, target) = match name.strip_prefix("vibe.").unwrap_or(name) {
+        "bash" => match text(&["command"]) {
+            Some(line) => return ToolDetails::running(line, command),
+            None => (ToolKind::Command, None),
+        },
+        "read_file" | "read" => (ToolKind::Read, file()),
+        "write_file" | "write" => (ToolKind::Write, file()),
+        "search_replace" | "edit" => (ToolKind::Edit, file()),
+        "list_dir" | "ls" => (ToolKind::List, text(&["path"])),
+        "grep" | "glob" => {
+            let target = search_target(text(&["pattern", "query"]), text(&["path"]));
+            return ToolDetails::acting_on(ToolKind::Search, target.as_deref(), name);
+        }
+        "web_fetch" => (ToolKind::Fetch, text(&["url"])),
+        "web_search" => (ToolKind::WebSearch, text(&["query"])),
+        "task" => (ToolKind::Agent, text(&["task", "description"])),
+        "ask_user_question" => (
+            ToolKind::Question,
+            args.get("questions")
+                .and_then(Value::as_array)
+                .and_then(|questions| questions.first())
+                .and_then(|question| question.get("question")?.as_str()),
+        ),
+        _ => return ToolDetails::new(ToolKind::Tool, target_text(name)),
+    };
+    ToolDetails::acting_on(kind, target, name)
+}
+
+/// What the row of a history entry shows: its `detail` names the kind of effect.
+fn effect_details(detail: &Object, command: &str) -> ToolDetails {
+    let kind = detail.get("kind").and_then(Value::as_str).unwrap_or("");
+    if let Some(Value::String(line)) = detail.get("command") {
+        return ToolDetails::running(line, command);
+    }
+    let empty = Object::new();
+    let input = record_field(detail, "input").unwrap_or(&empty);
+    let details = tool_details(kind, input, command);
+    // A kind that is not a tool's name says less than the entry's title.
+    if details.kind == Some(ToolKind::Tool) {
+        ToolDetails::new(ToolKind::Tool, target_text(command))
+    } else {
+        details
+    }
 }
 
 /// What to do with the messages of a resumed session.
@@ -227,7 +282,12 @@ impl VibeStreamParser {
         self.plan_steps = steps;
     }
 
-    fn running(id: String, command: String, started_at: Millis) -> RunToolActivity {
+    fn running(
+        id: String,
+        command: String,
+        started_at: Millis,
+        details: ToolDetails,
+    ) -> RunToolActivity {
         RunToolActivity {
             authorization: None,
             id,
@@ -239,6 +299,7 @@ impl VibeStreamParser {
             output: None,
             output_truncated: None,
             stream_seq: None,
+            details: details.into(),
         }
     }
 
@@ -281,6 +342,7 @@ impl VibeStreamParser {
                     present(message, "title").map_or_else(|| "Vibe tool".to_string(), js_string_of)
                 }
             };
+            let details = effect_details(detail, &command);
             let completed_at = self.clock.now_ms();
             let duration = vibe_field(state, "durationMs", "duration_ms")
                 .and_then(Value::as_f64)
@@ -290,6 +352,7 @@ impl VibeStreamParser {
                 id.to_string(),
                 command.clone(),
                 started_at,
+                details.clone(),
             ));
             let output = vibe_field(state, "outputText", "output_text")
                 .and_then(Value::as_str)
@@ -319,6 +382,7 @@ impl VibeStreamParser {
                 output: Some(output),
                 output_truncated: None,
                 stream_seq: None,
+                details: details.into(),
             });
             return true;
         }
@@ -393,6 +457,7 @@ impl VibeStreamParser {
             output: Some(content),
             output_truncated: None,
             stream_seq: None,
+            details: running.details.into(),
         });
     }
 
@@ -448,29 +513,33 @@ impl VibeStreamParser {
                     format!("vibe-tool-{}", self.sequence)
                 }
             };
+            // Partial or non-JSON arguments carry nothing.
+            let parsed = match ubume_json::parse(&args) {
+                Ok(Value::Object(parsed)) => parsed,
+                _ => Object::new(),
+            };
             if name == "todo" || name.ends_with(".todo") {
-                // Partial or non-JSON arguments carry no steps.
-                if let Ok(Value::Object(parsed)) = ubume_json::parse(&args) {
-                    self.record_todos(parsed.get("todos"));
-                }
+                self.record_todos(parsed.get("todos"));
             }
             let command = truncate_for_activity(
                 &if args.is_empty() {
-                    name
+                    name.clone()
                 } else {
                     format!("{name}({args})")
                 },
                 120,
             );
+            let details = tool_details(&name, &parsed, &command);
             let started_at = self.clock.now_ms();
             self.running_tools.insert(
                 id.clone(),
                 RunningTool {
                     command: command.clone(),
                     started_at,
+                    details: details.clone(),
                 },
             );
-            self.tool(VibeStreamParser::running(id, command, started_at));
+            self.tool(VibeStreamParser::running(id, command, started_at, details));
         }
     }
 }

@@ -319,6 +319,7 @@ fn tool_output_is_bounded_like_the_reference() {
                 output: output.clone(),
                 output_truncated: item["outputTruncated"].as_bool(),
                 stream_seq: None,
+                details: Default::default(),
             };
             let result = budget.bound(&tool);
             let got = result.output.as_deref().unwrap_or("");
@@ -357,4 +358,20 @@ fn tool_output_is_bounded_like_the_reference() {
         }
     }
     report.finish("tool output budget");
+}
+
+#[test]
+fn a_shell_command_says_how_many_earlier_lines_are_gone() {
+    let shown = |earlier_lines: u64| {
+        let event: ubume_core::session::types::ShellEvent = serde_json::from_value(serde_json::json!({
+            "id": 1, "createdAt": 0.0, "command": "yes", "lines": ["y"], "stderrLines": [],
+            "earlierLines": earlier_lines, "status": "completed", "exitCode": 0, "durationMs": 1.0,
+        }))
+        .expect("a shell event");
+        let events = [ubume_core::session::types::TimelineEvent::Shell(event)];
+        inspection_entries(&events, Zone::UTC).remove(0).details
+    };
+    assert_eq!(shown(0), "y");
+    assert_eq!(shown(1), "[1 earlier line was not kept]\ny");
+    assert_eq!(shown(1234), "[1,234 earlier lines were not kept]\ny");
 }

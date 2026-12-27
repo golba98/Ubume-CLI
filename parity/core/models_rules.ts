@@ -1,8 +1,8 @@
 /**
- * Goldens for the small model rules: which reasoning values a control accepts, how a saved
- * preference is reconciled with it and how a budget steps (`reasoningControl.ts`), and how a
- * selected model is found in a catalog and when the catalog proves it unavailable
- * (`modelSelection.ts`).
+ * Goldens for the small model rules: which reasoning values a control accepts and how a budget
+ * steps (`reasoningControl.ts`), and how a selected model is found in a catalog and when the
+ * catalog proves it unavailable (`modelSelection.ts`). What becomes of a level that a model does
+ * not offer is Ubume's own rule since the redesign and is tested in `reasoning_control.rs`.
  *
  * Reasoning is compared exhaustively over every control in a grid crossed with every value in
  * a list that includes hostile spellings. Model selection runs over a seeded corpus of
@@ -92,7 +92,6 @@ const reasoningCases = controls.map((control) => ({
   control,
   values: values.map((value) => [
     reasoning.isSupportedReasoning(control ?? undefined, value),
-    reasoning.reconcileReasoning(control ?? undefined, value),
     (control as { kind?: string } | null)?.kind === "budget"
       ? [
           reasoning.stepReasoningBudget(control, value, -1),

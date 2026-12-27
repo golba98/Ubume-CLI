@@ -16,6 +16,7 @@ use super::json_lines::{DEFAULT_MAX_RECORD_CHARS, JsonLines};
 use crate::clock::{Clock, Millis};
 use crate::external_sessions::store_io::js_string_of;
 use crate::providers::types::{ProviderContextUsage, ProviderEvent, SharedRunHandlers};
+use crate::session::tool_details::{ToolDetails, ToolKind, search_target, target_text};
 use crate::session::types::{RunToolActivity, ToolStatus};
 
 /// How much non-JSON output is kept, in UTF-16 units.
@@ -36,6 +37,45 @@ type Framer = JsonLines<Box<dyn FnMut(Object) + Send>, Box<dyn FnMut(&str) + Sen
 struct ToolStart {
     started_at: Millis,
     command: String,
+    details: ToolDetails,
+}
+
+/// What the row of a call shows, taken from the tool's name and parameters.
+fn tool_details(name: &str, params: &Object, command: &str) -> ToolDetails {
+    // The first of `keys` that holds text.
+    let text = |keys: &[&str]| {
+        keys.iter()
+            .find_map(|key| params.get(*key)?.as_str().filter(|text| !text.is_empty()))
+    };
+    if let Some(line) = text(&["CommandLine"]) {
+        return ToolDetails::running(line, command);
+    }
+    let file = || text(&["AbsolutePath", "TargetFile", "path"]);
+    let (kind, target) = match name {
+        "view_file" | "view_file_outline" | "view_code_item" => (ToolKind::Read, file()),
+        "write_to_file" | "write" => (ToolKind::Write, file()),
+        "replace_file_content" | "multi_replace_file_content" | "edit" => (ToolKind::Edit, file()),
+        "list_dir" => (ToolKind::List, text(&["DirectoryPath", "path"])),
+        "grep_search" | "find_by_name" | "codebase_search" => {
+            let target = search_target(
+                text(&["Query", "Pattern", "query", "pattern"]),
+                text(&["SearchPath", "SearchDirectory", "path"]),
+            );
+            return ToolDetails::acting_on(ToolKind::Search, target.as_deref(), name);
+        }
+        "read_url_content" => (ToolKind::Fetch, text(&["Url", "url"])),
+        "search_web" => (ToolKind::WebSearch, text(&["query", "Query"])),
+        "browser_subagent" => (ToolKind::Agent, text(&["Task", "TaskName"])),
+        "call_mcp_tool" => {
+            let tool = text(&["ToolName"]).map(|tool| match text(&["ServerName"]) {
+                Some(server) => format!("{server}: {tool}"),
+                None => tool.to_string(),
+            });
+            return ToolDetails::acting_on(ToolKind::Tool, tool.as_deref(), name);
+        }
+        _ => return ToolDetails::new(ToolKind::Tool, target_text(name)),
+    };
+    ToolDetails::acting_on(kind, target, name)
 }
 
 /// The parser of one `agy` attempt's standard output.
@@ -274,20 +314,21 @@ impl AntigravityStreamParser {
             Some(Value::Number(seconds)) => seconds.as_f64().unwrap_or(0.0) * 1000.0,
             _ => 0.0,
         };
+        let name = text_or(step.get("tool_name"), || {
+            text_or(info.get("name"), || "AGY tool".to_string())
+        });
         if !self.tools.contains_key(&id) {
             let started_at = self.clock.now_ms() - if completed { duration } else { 0.0 };
             let command = match params.get("CommandLine") {
                 Some(Value::String(command)) => command.clone(),
                 _ => {
-                    let name = text_or(step.get("tool_name"), || {
-                        text_or(info.get("name"), || "AGY tool".to_string())
-                    });
                     format!(
                         "{name} {}",
                         ubume_json::stringify(&Value::Object(params.clone()))
                     )
                 }
             };
+            let details = tool_details(&name, params, &command);
             self.handlers
                 .event(ProviderEvent::ToolActivity(RunToolActivity {
                     authorization: None,
@@ -300,12 +341,14 @@ impl AntigravityStreamParser {
                     output: None,
                     output_truncated: None,
                     stream_seq: None,
+                    details: details.clone().into(),
                 }));
             self.tools.insert(
                 id.clone(),
                 ToolStart {
                     started_at,
                     command,
+                    details,
                 },
             );
         }
@@ -321,6 +364,12 @@ impl AntigravityStreamParser {
         };
         let first_line = output.split('\n').next().unwrap_or("");
         let summary = js::slice(first_line, 0, 200).to_string();
+        // The first report of a step may come before its parameters.
+        let details = if params.is_empty() {
+            tool.details.clone()
+        } else {
+            tool_details(&name, params, &tool.command)
+        };
         let activity = RunToolActivity {
             authorization: None,
             id,
@@ -336,6 +385,7 @@ impl AntigravityStreamParser {
             output: Some(output),
             output_truncated: None,
             stream_seq: None,
+            details: details.into(),
         };
         self.handlers.event(ProviderEvent::ToolActivity(activity));
     }

@@ -1,0 +1,35 @@
+60 columns, 20 rows
+| ✦ Ubume v0.1.18-dev local  ·  Provider: OpenAI Codex CLI…
+|╭─────────────────────────────────────────────────────────╮
+|│ Select reasoning level                                  │
+|│   Default (High)                                        │
+|│   Low                                                   │
+|│ > Medium  ✓                                             │
+|│   High                                                  │
+|│ ↑↓ move · Enter confirm · Esc close                     │
+|╰─────────────────────────────────────────────────────────╯
+|
+|
+|
+|
+|
+|
+|╭─────────────────────────────────────────────────────────╮
+|│ ❯  Ask Ubume, run !shell, or use /command               │
+|╰─────────────────────────────────────────────────────────╯
+| OpenAI Codex CLI / GPT-5.1 Codex (Medium)  · Full Access
+|
+styles
+0: 1 #112233 bold, 3-7 #f4f4f5 bold, 9-19 #f4f4f5 bold, 21-25 #f4f4f5 bold, 28 #52525b, 31-39 #f4f4f5, 41-46 #f4f4f5, 48-52 #f4f4f5, 54-57 #f4f4f5
+1: 0-58 #2dd4bf
+2: 0 #2dd4bf, 2-7 #112233 bold, 9-17 #112233 bold, 19-23 #112233 bold, 58 #2dd4bf
+3: 0 #2dd4bf, 4-10 #a1a1aa, 12-17 #a1a1aa, 58 #2dd4bf
+4: 0 #2dd4bf, 4-6 #a1a1aa, 58 #2dd4bf
+5: 0 #2dd4bf, 2 #112233 bold, 4-9 #112233 bold, 12 #112233 bold, 58 #2dd4bf
+6: 0 #2dd4bf, 4-7 #a1a1aa, 58 #2dd4bf
+7: 0 #2dd4bf, 2-3 #52525b, 5-8 #52525b, 10 #52525b, 12-16 #52525b, 18-24 #52525b, 26 #52525b, 28-30 #52525b, 32-36 #52525b, 58 #2dd4bf
+8: 0-58 #2dd4bf
+15: 0-58 #27272a
+16: 0 #27272a, 2 #f4f4f5 bold, 5-7 #a1a1aa, 9-14 #a1a1aa, 16-18 #a1a1aa, 20-26 #a1a1aa, 28-29 #a1a1aa, 31-33 #a1a1aa, 35-42 #a1a1aa, 58 #27272a
+17: 0-58 #27272a
+18: 1-6 #6ee7b7, 8-12 #6ee7b7, 14-16 #6ee7b7, 18 #a1a1aa, 20-26 #60a5fa, 28-32 #60a5fa, 34 #a1a1aa, 35-40 #059669, 41 #a1a1aa, 44 #f59e0b, 46-49 #f59e0b, 51-56 #f59e0b

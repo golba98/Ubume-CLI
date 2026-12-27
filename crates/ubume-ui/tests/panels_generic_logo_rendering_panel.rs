@@ -14,10 +14,11 @@ use ubume_core::terminal::startup_graphics::{GraphicsCapabilities, NO_GRAPHICS};
 use ubume_json::Tri;
 use ubume_layout::Element;
 use ubume_term::input::Key;
-use ubume_testkit::{Report, load_golden};
+use ubume_testkit::{KeyCase, KeyStep, Report, Snapshots, load_golden, rerun_keys};
 use ubume_ui::layout::{LayoutMode, PanelLayout};
 use ubume_ui::panels::logo_rendering_panel::{
-    LogoRenderingPanelAction, LogoRenderingPanelProps, LogoRenderingPanelState, view,
+    LogoRenderingPanelAction, LogoRenderingPanelProps, LogoRenderingPanelState,
+    logo_rendering_items, view,
 };
 use ubume_ui::timeline::measure::startup_branding_rows::{IntroDetails, IntroRenderTimelineItem};
 
@@ -224,10 +225,60 @@ impl Driven for Panel {
     }
 }
 
+const RECORDING: &str = "ui/logo_rendering_panel";
+
+/// The panel a recording opens. The header the preview draws, the terminal's image support
+/// and the width change no key, so they are fixed.
+fn opened(props: &Value) -> Panel {
+    let value = StartupLogoRendering::from_id(props["value"].as_str().expect("value"))
+        .expect("known renderer");
+    let intro: IntroJson = serde_json::from_value(json!({
+        "version": "1.0.0",
+        "layoutMode": "regular",
+        "authLabel": "",
+        "workspaceLabel": "",
+    }))
+    .expect("header");
+    Panel {
+        state: LogoRenderingPanelState::new(value),
+        value,
+        item: item(&intro),
+        animation: props["animation"].as_bool().expect("animation"),
+        animation_disabled: props["animationOffByEnv"].as_bool().expect("env"),
+        capabilities: NO_GRAPHICS,
+        color_depth: None,
+        layout: props["rows"].as_u64().map(|rows| PanelLayout {
+            mode: LayoutMode::Regular,
+            available_rows: rows as usize,
+            available_cols: 80,
+        }),
+        theme: "dark".to_string(),
+    }
+}
+
+impl Panel {
+    fn recorded_state(&self, focused: bool) -> Value {
+        // The preview-only screen has no list.
+        let list = self.state.list();
+        let items = logo_rendering_items(self.value);
+        let highlighted = list.and_then(|list| items.get(list.selected_index));
+        json!({
+            "previewed": self.state.selected().id(),
+            "highlighted": highlighted.map(|item| &item.value),
+            "scroll": list.map(|list| list.scroll_offset),
+            "previewOnly": self.state.preview_only(),
+            "replays": self.state.replays(),
+            "animating": self.state.next_deadline().is_some(),
+            "focused": focused,
+        })
+    }
+}
+
 #[test]
 fn logo_rendering_panel_frames_match_the_reference() {
     let golden: Golden = load_golden("ui", "panels_generic_logo_rendering_panel.json");
     let mut report = Report::default();
+    let mut recorded = Vec::new();
     for case in &golden.cases {
         let value = StartupLogoRendering::from_id(&case.value).expect("known renderer");
         let mut panel = Panel {
@@ -254,6 +305,18 @@ fn logo_rendering_panel_frames_match_the_reference() {
             Vec::<Value>::new(),
             case.initial.calls.clone(),
         );
+        let mut keys = KeyCase {
+            case: case.name.clone(),
+            props: json!({
+                "value": case.value,
+                "animation": case.animation,
+                "animationOffByEnv": case.no_animation_env,
+                "rows": panel.layout.map(|layout| layout.available_rows),
+            }),
+            calls: Vec::new(),
+            state: panel.recorded_state(ink.focused),
+            steps: Vec::new(),
+        };
         check_frame(
             &mut report,
             || what("initial"),
@@ -265,7 +328,7 @@ fn logo_rendering_panel_frames_match_the_reference() {
             let got = ink.step(&mut panel, step.write.as_deref(), step.wait);
             report.check(
                 || what(&format!("calls after step {index} {:?}", step.write)),
-                got,
+                got.clone(),
                 step.calls.clone(),
             );
             check_frame(
@@ -275,7 +338,27 @@ fn logo_rendering_panel_frames_match_the_reference() {
                 case.columns,
                 &step.frame,
             );
+            keys.steps.push(KeyStep {
+                keys: step.write.clone(),
+                wait: step.wait as u64,
+                calls: got,
+                state: panel.recorded_state(ink.focused),
+            });
         }
+        recorded.push(keys);
     }
     report.finish("panels_generic_logo_rendering_panel");
+
+    let mut snapshots = Snapshots::new(RECORDING);
+    snapshots.keys("keys", &recorded);
+    snapshots.finish();
+    rerun_keys(RECORDING, "keys", |case| {
+        let mut panel = opened(&case.props);
+        let mut ink = InkInput::new();
+        panel.commit(ink.now);
+        case.rerun((Vec::new(), panel.recorded_state(ink.focused)), |step| {
+            let calls = ink.step(&mut panel, step.keys.as_deref(), step.wait as f64);
+            (calls, panel.recorded_state(ink.focused))
+        })
+    });
 }

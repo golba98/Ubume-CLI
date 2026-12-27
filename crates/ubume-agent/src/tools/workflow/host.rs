@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use ubume_core::process::start;
 use ubume_core::{CancelToken, Host, Platform};
 use ubume_json::{Value, json, stringify};
 
@@ -93,7 +94,7 @@ impl Engine {
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         sys::isolate(&mut command);
-        let mut child = command.spawn().map_err(|error| error.to_string())?;
+        let mut child = start::spawn(&mut command).map_err(|error| error.to_string())?;
         let (input, lines) = mpsc::channel::<String>();
         let (next, go) = mpsc::channel::<()>();
         let (stdin, stdout) = (child.stdin.take(), child.stdout.take());

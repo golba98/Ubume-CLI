@@ -60,6 +60,7 @@ fn sandbox(scenario: &Scenario) -> IsolatedEnv {
         std::fs::write(&file, body).expect("npm");
         ubume_testkit::make_executable(&file);
     }
+    env.pick_high_level();
     env
 }
 
@@ -77,6 +78,7 @@ fn forget_saved(env: &IsolatedEnv) {
         r#"{"updateCheck":{"enabled":false}}"#,
     )
     .expect("settings");
+    env.pick_high_level();
 }
 
 fn start(

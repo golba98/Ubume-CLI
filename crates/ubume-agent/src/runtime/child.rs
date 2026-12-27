@@ -272,6 +272,7 @@ impl Runtime {
         resumed: bool,
     ) -> Result<Arc<Agent>, String> {
         blueprint.sandbox = blueprint.sandbox.narrower(parent.context().policy.mode);
+        blueprint.tools = blueprint.tools.with_details(parent.tools().logs_details());
         let id = session.with_log(|log| log.header().id.clone());
         self.connections.front.child_started(parent.id(), &id);
         let built = self.build(session, blueprint, resumed);

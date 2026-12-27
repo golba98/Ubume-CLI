@@ -744,7 +744,11 @@ impl AgyShared {
                 self.lock().discovered = Some(replaced);
             }
         }
-        let selector = get_agy_model_selector(&route.model_id, reasoning, &self.active_models().0);
+        // A level the model does not take falls away in the run, so only a model without any
+        // selector is refused.
+        let models = self.active_models().0;
+        let selector = get_agy_model_selector(&route.model_id, reasoning, &models)
+            .or_else(|| get_agy_model_selector(&route.model_id, None, &models));
         if selector.is_none_or(|selector| selector.is_empty()) {
             let suffix = reasoning.map_or_else(String::new, |reasoning| format!(" / {reasoning}"));
             return Ok(ProviderRouteValidationResult {

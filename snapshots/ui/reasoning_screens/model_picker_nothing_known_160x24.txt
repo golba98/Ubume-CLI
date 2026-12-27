@@ -1,0 +1,33 @@
+160 columns, 24 rows
+|╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+|│ Select model · Mistral Vibe   ↑↓ model · ←→ effort · R refresh · Enter · Esc                                                                           │
+|│ Choose a Mistral Vibe model to use inside Ubume.                                                                                                       │
+|│ Reasoning: Default                                                                                                                                     │
+|│ > Devstral                                                                                                                                          ✓  │
+|│ Mistral Vibe has not listed reasoning levels                                                                                                           │
+|╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+styles
+0: 0-153 #7dcfff
+1: 0 #7dcfff, 2-7 #bb9af7 bold, 9-13 #bb9af7 bold, 15 #bb9af7 bold, 17-23 #bb9af7 bold, 25-28 #bb9af7 bold, 32-33 #bb9af7 bold, 35-39 #bb9af7 bold, 41 #bb9af7 bold, 43-44 #bb9af7 bold, 46-51 #bb9af7 bold, 53 #bb9af7 bold, 55 #bb9af7 bold, 57-63 #bb9af7 bold, 65 #bb9af7 bold, 67-71 #bb9af7 bold, 73 #bb9af7 bold, 75-77 #bb9af7 bold, 153 #7dcfff
+2: 0 #7dcfff, 2-7 #9aa5ce, 9 #9aa5ce, 11-17 #9aa5ce, 19-22 #9aa5ce, 24-28 #9aa5ce, 30-31 #9aa5ce, 33-35 #9aa5ce, 37-42 #9aa5ce, 44-49 #9aa5ce, 153 #7dcfff
+3: 0 #7dcfff, 2-11 #565f89, 13-19 #565f89, 153 #7dcfff
+4: 0 #7dcfff, 2 #bb9af7, 4-11 #e2d9fa bold, 150 #565f89, 153 #7dcfff
+5: 0 #7dcfff, 2-8 #9aa5ce, 10-13 #9aa5ce, 15-17 #9aa5ce, 19-21 #9aa5ce, 23-28 #9aa5ce, 30-38 #9aa5ce, 40-45 #9aa5ce, 153 #7dcfff
+6: 0-153 #7dcfff

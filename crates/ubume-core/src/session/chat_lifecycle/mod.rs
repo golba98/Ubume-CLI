@@ -627,6 +627,7 @@ pub fn spread_tool_activity(base: &RunToolActivity, over: &RunToolActivity) -> R
         output: over.output.clone().or_else(|| base.output.clone()),
         output_truncated: over.output_truncated.or(base.output_truncated),
         stream_seq: over.stream_seq.or(base.stream_seq),
+        details: base.details.updated(&over.details).into(),
     }
 }
 

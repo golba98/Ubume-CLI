@@ -1,5 +1,6 @@
-//! Discovers Claude Code's models and reasoning metadata from its own commands, its installed
-//! package, its settings files and, when all of those fail, the fallback aliases.
+//! Discovers Claude Code's models and reasoning metadata from its answer to `initialize`,
+//! else from its own commands, its installed package, its settings files and, when all of
+//! those fail, the fallback aliases.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
@@ -9,6 +10,7 @@ use serde::Serialize;
 use ubume_json::{Object, Tri, Value};
 use ubume_text::js;
 
+use super::claude_code_control::{CLAUDE_CONTROL_ARGS, control_response, initialize_line};
 use super::failures::pattern::JsRegex;
 use super::models::{
     anthropic_fallback_models, get_claude_code_effort_levels, get_known_claude_code_effort,
@@ -25,10 +27,24 @@ use crate::executables::executable_resolver::{
 use crate::host::Host;
 use crate::path::Flavor;
 use crate::process::command_runner::{CommandResult, CommandSpec, CommandStatus};
+use crate::process::output_capture::OutputCapture;
 use crate::process::process_validation::RealFiles;
+use crate::usage::normalize::clean_provider_text;
 
 const FAMILIES: [&str; 4] = ["fable", "opus", "sonnet", "haiku"];
 const EFFORT_ORDER: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
+/// Marks, in a model's `raw`, the one behind Claude Code's `default`.
+const CLAUDE_DEFAULT_KEY: &str = "claudeDefault";
+/// How long Claude Code may take to answer `initialize`.
+const INITIALIZE_TIMEOUT_MS: f64 = 10_000.0;
+/// The answer also lists commands and agents, so it can be long.
+const INITIALIZE_MAX_CHARS: f64 = 4.0 * 1024.0 * 1024.0;
+/// The most models, and levels of one model, taken from an answer.
+const MAX_MODELS: usize = 64;
+const MAX_LEVELS: usize = 16;
+/// The longest model id taken from an answer.
+const MAX_MODEL_ID_BYTES: usize = 200;
 
 static VERSIONED_ID: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(r"(?-u:\b)claude-(?:fable|opus|sonnet|haiku)-([0-9]+)(?:-([0-9]+))?(?-u:\b)")
@@ -118,6 +134,9 @@ pub struct ClaudeCodeModel {
     pub description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reasoning_control: Option<ReasoningControl>,
+    /// Whether this is the model behind Claude Code's `default`.
+    #[serde(skip)]
+    pub is_default: bool,
 }
 
 /// The settings facts a discovery reports.
@@ -178,6 +197,8 @@ struct ClaudeSettingsInfo {
     path: String,
     model: Option<String>,
     effort_level: Option<String>,
+    /// Whether only the user's own file names `effort_level`.
+    effort_from_user_file: bool,
     available_models: Option<Vec<String>>,
     models: Option<Vec<ClaudeCodeModel>>,
     env: Option<Object>,
@@ -546,6 +567,7 @@ fn normalize_claude_code_model(
             description: (source == ClaudeCodeModelSource::Settings)
                 .then(|| "Claude settings model".to_string()),
             reasoning_control: None,
+            is_default: false,
         });
     }
     let raw = raw.as_object()?;
@@ -638,6 +660,7 @@ fn normalize_claude_code_model(
         ) && has_raw_effort_array,
         description: read_string(raw.get("description")),
         reasoning_control,
+        is_default: false,
     })
 }
 
@@ -680,6 +703,7 @@ fn fallback_claude_models() -> Vec<ClaudeCodeModel> {
             effort_verified: false,
             description: model.description.clone(),
             reasoning_control: None,
+            is_default: false,
         })
         .collect()
 }
@@ -767,6 +791,7 @@ fn read_claude_settings(path: Option<&str>) -> Option<ClaudeSettingsInfo> {
             &["model", "defaultModel", "default_model"],
         )),
         effort_level: read_string(coalesce(&parsed, &["effortLevel", "effort_level"])),
+        effort_from_user_file: false,
         available_models,
         models: Some(models),
         env: parsed.get("env").and_then(Value::as_object).cloned(),
@@ -775,6 +800,24 @@ fn read_claude_settings(path: Option<&str>) -> Option<ClaudeSettingsInfo> {
             .and_then(Value::as_object)
             .cloned(),
         max_effort_level: read_string(parsed.get("maxEffortLevel")),
+    })
+}
+
+/// The reasoning level a settings file of Claude Code's fixes with
+/// `CLAUDE_CODE_EFFORT_LEVEL`, above any that is picked. The project's files are over the
+/// user's. The managed file is not read: nothing is applied above it.
+pub(super) fn claude_settings_forced_effort(host: &Host, cwd: &str) -> Option<String> {
+    [
+        default_claude_settings_path(host),
+        Some(host.join(&[cwd, ".claude", "settings.json"])),
+        Some(host.join(&[cwd, ".claude", "settings.local.json"])),
+    ]
+    .into_iter()
+    .rev()
+    .find_map(|path| {
+        let env = read_claude_settings(path.as_deref())?.env?;
+        let level = env.get("CLAUDE_CODE_EFFORT_LEVEL")?;
+        Some(level.as_str().unwrap_or_default().to_string())
     })
 }
 
@@ -830,6 +873,12 @@ fn read_effective_claude_settings(
         ]))),
         read_claude_settings(Some(&managed)),
     ];
+    let names_effort = |source: &Option<ClaudeSettingsInfo>| {
+        source
+            .as_ref()
+            .is_some_and(|settings| settings.effort_level.is_some())
+    };
+    let effort_from_user_file = names_effort(&sources[0]) && !sources[1..].iter().any(names_effort);
     sources
         .into_iter()
         .flatten()
@@ -849,6 +898,7 @@ fn read_effective_claude_settings(
                     .effort_level
                     .clone()
                     .or(previous.effort_level.clone()),
+                effort_from_user_file,
                 available_models: source
                     .available_models
                     .clone()
@@ -871,6 +921,7 @@ fn apply_claude_effort_capabilities(
     model: ClaudeCodeModel,
     cli_levels: Option<&[String]>,
     settings: Option<&ClaudeSettingsInfo>,
+    env_effort: Option<&str>,
 ) -> ClaudeCodeModel {
     let known = get_known_claude_code_effort(&model.canonical_id);
     let explicit = model.effort_source != ClaudeCodeModelSource::Fallback;
@@ -904,31 +955,70 @@ fn apply_claude_effort_capabilities(
     }
     let per_model = settings
         .and_then(|settings| settings.model_settings.as_ref())
-        .and_then(|values| values.get(&model.canonical_id))
+        .and_then(|values| {
+            values
+                .get(&model.canonical_id)
+                .or_else(|| values.get(model.canonical_id.strip_suffix("[1m]")?))
+        })
         .and_then(Value::as_object)
         .and_then(|per_model| read_string(per_model.get("effortLevel")));
-    let preferred = per_model
-        .or_else(|| settings.and_then(|settings| settings.effort_level.clone()))
-        .or_else(|| {
-            if explicit {
-                Some(model.default_effort.clone())
-            } else {
-                known.as_ref().map(|known| known.default.clone())
-            }
-        })
-        .unwrap_or_default();
     let known_default = known
         .as_ref()
         .map(|known| known.default.clone())
         .unwrap_or_default();
+    // Claude Code takes no `max` from a settings file, and for the models whose default is
+    // medium (the newest, so also one the table does not know) no top-level `effortLevel`
+    // from the user's own file. Older ways of discovery keep reading both as before.
+    let answered = model.source == ClaudeCodeModelSource::ClaudeCode;
+    let general = settings
+        .filter(|settings| {
+            let newest = known.is_none() || known_default == "medium";
+            !(answered && settings.effort_from_user_file && newest)
+        })
+        .and_then(|settings| settings.effort_level.clone());
+    let saved = per_model
+        .or(general)
+        .filter(|level| !(answered && level == "max"));
+    let own = if explicit {
+        model.default_effort.clone()
+    } else {
+        known_default.clone()
+    };
+    // The environment variable beats every setting, and `--effort` too.
+    let forced = env_effort.filter(|level| effort_rank(level).is_some());
+    let preferred = match env_effort {
+        Some("auto" | "unset") => own,
+        _ => forced.map(str::to_string).or(saved).unwrap_or(own),
+    };
+    // A level the model does not offer runs as the highest one below it.
+    let below = effort_rank(&preferred)
+        .filter(|_| answered || forced.is_some())
+        .and_then(|rank| {
+            levels
+                .iter()
+                .rfind(|id| effort_rank(id).is_some_and(|offered| offered <= rank))
+        });
     let default_effort = if levels.contains(&preferred) {
         preferred
+    } else if let Some(level) = below {
+        level.clone()
     } else if explicit && levels.contains(&model.default_effort) {
         model.default_effort.clone()
     } else if levels.contains(&known_default) {
         known_default
+    } else if answered && known.is_none() {
+        // Nothing says what Claude Code uses, so no level is named.
+        String::new()
     } else {
         levels.first().cloned().unwrap_or_default()
+    };
+    let description = if forced.is_some() && !default_effort.is_empty() {
+        let text = model.description.as_ref().unwrap_or(&model.label);
+        Some(format!(
+            "{text} - CLAUDE_CODE_EFFORT_LEVEL sets {default_effort}"
+        ))
+    } else {
+        model.description.clone()
     };
     let effort_source = if explicit {
         model.effort_source
@@ -963,6 +1053,7 @@ fn apply_claude_effort_capabilities(
         effort_source,
         effort_verified,
         reasoning_control,
+        description,
         ..model
     }
 }
@@ -1120,6 +1211,7 @@ fn alias_resolved_model(family: &str, canonical_id: &str, version: &str) -> Clau
             "Claude Code alias resolved to {canonical_id} from installed package metadata"
         )),
         reasoning_control: None,
+        is_default: false,
     }
 }
 
@@ -1292,6 +1384,222 @@ fn discover_models_from_claude_help(
     Ok(Vec::new())
 }
 
+/// A model id from an answer, safe to hand to `--model`.
+fn read_model_id(value: Option<&Value>) -> Option<String> {
+    read_string(value).filter(|id| {
+        id.len() <= MAX_MODEL_ID_BYTES && !id.starts_with('-') && !has_whitespace_or_control(id)
+    })
+}
+
+/// A model id without the release date Claude Code may end it with, which is how the rest
+/// of Ubume and Claude's settings name a model.
+fn without_release_date(id: &str) -> String {
+    let (name, window) = match id.strip_suffix("[1m]") {
+        Some(name) => (name, "[1m]"),
+        None => (id, ""),
+    };
+    match name.rsplit_once('-') {
+        Some((head, date)) if date.len() == 8 && date.bytes().all(|byte| byte.is_ascii_digit()) => {
+            format!("{head}{window}")
+        }
+        _ => id.to_string(),
+    }
+}
+
+/// The id to list the `default` entry under when no other entry offers its model: the family
+/// alias, so that a saved alias stays the listed model. `taken` says an id is in use.
+fn default_entry_value(resolved: &str, taken: impl Fn(&str) -> bool) -> String {
+    let window = if resolved.ends_with("[1m]") {
+        "[1m]"
+    } else {
+        ""
+    };
+    FAMILIES
+        .iter()
+        .find(|family| resolved.starts_with(&format!("claude-{family}-")))
+        .map(|family| format!("{family}{window}"))
+        .filter(|alias| !taken(alias))
+        .unwrap_or_else(|| resolved.to_string())
+}
+
+/// One entry of the `models` list. `value` is the id it is listed under.
+fn initialize_model(raw: &Object, value: String, is_default: bool) -> ClaudeCodeModel {
+    let resolved = read_model_id(raw.get("resolvedModel")).map(|id| without_release_date(&id));
+    let canonical_id = resolved.unwrap_or_else(|| value.clone());
+    let version = version_from_model_text(&canonical_id);
+    let family = model_family_from_value(&canonical_id);
+    let name = clean_provider_text(raw.get("displayName"), 80).filter(|_| !is_default);
+    let base = value.strip_suffix("[1m]").unwrap_or(&value);
+    // A name such as `opusplan` or a gateway's own id says more than the model behind it.
+    let mut label = if is_vague_claude_family_label(base) || base.starts_with("claude-") {
+        normalize_claude_display_label(&canonical_id, name.as_deref())
+    } else {
+        name.unwrap_or_else(|| value.clone())
+    };
+    if canonical_id.ends_with("[1m]") || value.ends_with("[1m]") {
+        label.push_str(" (1M context)");
+    }
+
+    let supports = raw.get("supportsEffort").and_then(Value::as_bool);
+    let listed: Option<Vec<String>> = match (supports, raw.get("supportedEffortLevels")) {
+        (Some(false), _) => Some(Vec::new()),
+        (_, Some(Value::Array(levels))) => {
+            let mut seen = HashSet::new();
+            let mut levels: Vec<String> = levels
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|level| level.len() <= 32 && is_effort_id(level))
+                .filter(|level| seen.insert(*level))
+                .take(MAX_LEVELS)
+                .map(str::to_string)
+                .collect();
+            // Lowest first, as the rest reads them; ids without a rank go last.
+            levels.sort_by_key(|level| effort_rank(level).unwrap_or(usize::MAX));
+            Some(levels)
+        }
+        _ => None,
+    };
+    // Claude Code names no default level, so only the table can.
+    let default_effort = get_known_claude_code_effort(&canonical_id)
+        .map(|known| known.default)
+        .unwrap_or_default();
+    let said = listed.is_some();
+    ClaudeCodeModel {
+        label,
+        family: family.to_string(),
+        discovery_kind: Some(if value == canonical_id {
+            ModelDiscoveryKind::Models
+        } else {
+            ModelDiscoveryKind::Aliases
+        }),
+        value,
+        canonical_id,
+        source: ClaudeCodeModelSource::ClaudeCode,
+        version,
+        is_fallback: false,
+        reasoning_control: listed
+            .as_ref()
+            .is_some_and(Vec::is_empty)
+            .then_some(ReasoningControl::Unsupported),
+        effort_levels: listed.unwrap_or_default(),
+        default_effort,
+        effort_source: if said {
+            ClaudeCodeModelSource::ClaudeCode
+        } else {
+            ClaudeCodeModelSource::Fallback
+        },
+        effort_verified: said,
+        description: clean_provider_text(raw.get("description"), 200),
+        is_default: false,
+    }
+}
+
+/// The models in the output of an `initialize` exchange; empty when there are none.
+fn parse_initialize_models(stdout: &str) -> Vec<ClaudeCodeModel> {
+    let Some(response) = stdout
+        .split('\n')
+        .filter_map(control_response)
+        .find(|response| response.get("request_id").and_then(Value::as_str) == Some("ubume-init"))
+    else {
+        return Vec::new();
+    };
+    if response.get("subtype").and_then(Value::as_str) != Some("success") {
+        return Vec::new();
+    }
+    let Some(entries) = response
+        .get("response")
+        .and_then(|answer| answer.get("models"))
+        .and_then(Value::as_array)
+    else {
+        return Vec::new();
+    };
+    let entries: Vec<(&Object, String)> = entries
+        .iter()
+        .take(MAX_MODELS)
+        .filter_map(Value::as_object)
+        .filter_map(|raw| Some((raw, read_model_id(raw.get("value"))?)))
+        .collect();
+    // Before 2.1.197 nothing says what `default` is, and a guess must not be saved.
+    if entries
+        .iter()
+        .any(|(raw, value)| value == "default" && read_model_id(raw.get("resolvedModel")).is_none())
+    {
+        return Vec::new();
+    }
+    // The model behind `default`, so that a saved `default` still finds it.
+    let default_model = entries
+        .iter()
+        .find(|(_, value)| value == "default")
+        .and_then(|(raw, _)| read_model_id(raw.get("resolvedModel")))
+        .map(|id| without_release_date(&id));
+    let named = |wanted: &str| entries.iter().any(|(_, value)| value == wanted);
+    let offered = |resolved: &str| {
+        entries.iter().any(|(raw, value)| {
+            value != "default"
+                && read_model_id(raw.get("resolvedModel")).as_deref() == Some(resolved)
+        })
+    };
+    let mut models = dedupe_models(
+        entries
+            .iter()
+            .filter_map(|(raw, value)| {
+                if value != "default" {
+                    return Some(initialize_model(raw, value.clone(), false));
+                }
+                let resolved = read_model_id(raw.get("resolvedModel"))?;
+                (!offered(&resolved)).then(|| {
+                    let value = default_entry_value(&without_release_date(&resolved), named);
+                    initialize_model(raw, value, true)
+                })
+            })
+            .collect(),
+    );
+    if let Some(model) = models
+        .iter_mut()
+        .find(|model| Some(&model.canonical_id) == default_model.as_ref())
+    {
+        model.is_default = true;
+    }
+    models
+}
+
+/// Asks Claude Code for its models. Standard input closes after the one request, so this
+/// runs like any other command, under the runner's cancel token. Any failure is an empty
+/// list, and the older ways are tried.
+fn discover_models_from_initialize(
+    executable: &str,
+    cwd: &str,
+    run: RunCommandFn<'_>,
+    timeout_ms: f64,
+    host: &Host,
+) -> Vec<ClaudeCodeModel> {
+    // Nobody asked for this run, and `-p` applies a repository's own settings (its `env`
+    // and `apiKeyHelper` too) without asking, so only the user's are read.
+    let args: Vec<String> = CLAUDE_CONTROL_ARGS
+        .iter()
+        .chain(&["--setting-sources", "user"])
+        .map(|arg| (*arg).to_string())
+        .collect();
+    let Ok(spawn) = build_claude_spawn_spec(executable, &args, host) else {
+        return Vec::new();
+    };
+    run(CommandSpec {
+        executable: spawn.executable,
+        args: spawn.args,
+        cwd: cwd.to_string(),
+        timeout_ms: Some(timeout_ms.min(INITIALIZE_TIMEOUT_MS)),
+        stdin_data: Some(initialize_line()),
+        capture: OutputCapture::Bounded {
+            max_chars: INITIALIZE_MAX_CHARS,
+        },
+        ..CommandSpec::default()
+    })
+    .map_or_else(
+        |_| Vec::new(),
+        |result| parse_initialize_models(&result.stdout),
+    )
+}
+
 /// Turns discovered Claude Code models into shared models, keeping where their reasoning
 /// levels came from.
 pub fn claude_code_models_to_provider_models(models: &[ClaudeCodeModel]) -> Vec<ProviderModel> {
@@ -1353,7 +1661,8 @@ pub fn claude_code_models_to_provider_models(models: &[ClaudeCodeModel]) -> Vec<
                 label: model.label.clone(),
                 description: Some(description),
                 default_reasoning_level: (!model.effort_levels.is_empty())
-                    .then(|| model.default_effort.clone()),
+                    .then(|| model.default_effort.clone())
+                    .filter(|level| !level.is_empty()),
                 supported_reasoning_levels: Some(levels),
                 source: Some(model.source.model_source()),
                 canonical_id: Some(model.canonical_id.clone()),
@@ -1363,7 +1672,11 @@ pub fn claude_code_models_to_provider_models(models: &[ClaudeCodeModel]) -> Vec<
                 discovery_kind: model.discovery_kind,
                 effort_source: Some(model.effort_source.effort_source()),
                 effort_verified: Some(model.effort_verified),
-                raw: Tri::Absent,
+                raw: if model.is_default {
+                    Tri::Value(ubume_json::json!({ (CLAUDE_DEFAULT_KEY): true }))
+                } else {
+                    Tri::Absent
+                },
             }
         })
         .collect()
@@ -1438,14 +1751,18 @@ pub fn discover_claude_code_capabilities(
         String::new()
     };
     let cli_effort_levels = parse_claude_effort_levels_from_help(&help_text);
-    let discovered = discover_models_from_claude_help(
-        &resolved_command,
-        cwd,
-        run,
-        timeout_ms,
-        &help_text,
-        host,
-    )?;
+    // A signed-out Claude Code, or one too old for stream-json input, is not asked.
+    let asked = if auth.logged_in && mentions_option(&help_text, "--input-format") {
+        discover_models_from_initialize(&resolved_command, cwd, run, timeout_ms, host)
+    } else {
+        Vec::new()
+    };
+    let answered = !asked.is_empty();
+    let discovered = if answered {
+        asked
+    } else {
+        discover_models_from_claude_help(&resolved_command, cwd, run, timeout_ms, &help_text, host)?
+    };
     let package = discover_models_from_claude_package_metadata(
         &resolved_command,
         options.metadata_paths.as_deref(),
@@ -1456,7 +1773,9 @@ pub fn discover_claude_code_capabilities(
     let mut models = fallback_claude_models();
     if !discovered.is_empty() {
         let resolved = resolve_alias_models_with_package_metadata(discovered, package.as_ref());
-        model_source = if !resolved.is_empty()
+        model_source = if answered {
+            ClaudeCodeModelSource::ClaudeCode
+        } else if !resolved.is_empty()
             && resolved.iter().all(|model| model.version.is_some())
             && resolved
                 .iter()
@@ -1547,8 +1866,11 @@ pub fn discover_claude_code_capabilities(
                         || settings_env.and_then(|env| env.get(*key))
                             == Some(&Value::String("1".into()))
                 });
+            // A real model Claude Code named itself beats guessing from the provider.
+            let named_by_claude = model.source == ClaudeCodeModelSource::ClaudeCode
+                && model.canonical_id != model.value;
             let model = if is_vague_claude_family_label(&model.value)
-                && (pinned.is_some() || third_party)
+                && (pinned.is_some() || (third_party && !named_by_claude))
             {
                 let canonical_id = pinned.unwrap_or_else(|| model.value.clone());
                 ClaudeCodeModel {
@@ -1560,7 +1882,16 @@ pub fn discover_claude_code_capabilities(
             } else {
                 model
             };
-            apply_claude_effort_capabilities(model, cli_effort_levels.as_deref(), settings.as_ref())
+            let env_effort =
+                read_string(settings_env.and_then(|env| env.get("CLAUDE_CODE_EFFORT_LEVEL")))
+                    .or_else(|| host.env.get("CLAUDE_CODE_EFFORT_LEVEL").map(str::to_string))
+                    .map(|level| js::trim(&level).to_lowercase());
+            apply_claude_effort_capabilities(
+                model,
+                cli_effort_levels.as_deref(),
+                settings.as_ref(),
+                env_effort.as_deref(),
+            )
         })
         .collect();
 
@@ -1709,6 +2040,12 @@ pub fn find_claude_model_index(model_id: &str, models: &[ProviderModel]) -> Opti
                 item.canonical_id
                     .as_ref()
                     .is_some_and(|id| id.to_lowercase() == normalized)
+            })
+        })
+        .or_else(|| {
+            models.iter().position(|item| {
+                normalized == "default"
+                    && matches!(&item.raw, Tri::Value(raw) if raw[CLAUDE_DEFAULT_KEY] == true)
             })
         })
         .or_else(|| {

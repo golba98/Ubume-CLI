@@ -1,21 +1,20 @@
 //! Replays the model picker goldens dumped by `parity/ui/panels_routing_model_picker_model.ts`:
 //! every exported function of the pure model over a seeded pool of models, the draft reducer
 //! as long state traces, and the responsive window swept over list lengths, selections and
-//! row budgets.
+//! row budgets. Which reasoning a model takes is Ubume's own rule and not recorded: of the
+//! reducer's draft the highlighted row and its model are compared.
 
 use serde::Deserialize;
 use serde_json::Value;
-use ubume_core::models::codex_model_capabilities::{
-    CodexModelCapability, ReasoningEffortCapability,
-};
+use ubume_core::models::codex_model_capabilities::CodexModelCapability;
 use ubume_testkit::{Report, load_golden};
 use ubume_ui::panels::model_picker_model::{
     ModelPickerSelection, ModelPickerSelectionAction, ModelPickerWindow, ModelPickerWindowMode,
     ModelPickerWindowParams, PickerStep, calculate_model_picker_window,
     collapse_gemini_effort_variants, get_compact_model_name, get_initial_cursor, get_model_name,
-    get_model_source_marker, get_reasoning_levels, get_variant_model_ids, get_variant_reasoning,
+    get_model_source_marker, get_variant_model_ids, get_variant_reasoning,
     init_model_picker_selection, is_model_identified_by, model_picker_selection_reducer,
-    normalize_draft_reasoning, resolve_variant_model_id,
+    resolve_variant_model_id,
 };
 
 #[derive(Deserialize)]
@@ -25,19 +24,15 @@ struct PerModel {
     identified_by: Vec<(String, bool)>,
     name: String,
     compact_name: String,
-    reasoning_levels: Vec<ReasoningEffortCapability>,
     variant_reasoning: Vec<(String, Option<String>)>,
     resolved: Vec<(String, String, String)>,
-    normalized: Vec<(String, String)>,
 }
 
-#[derive(Deserialize, Debug, PartialEq)]
+#[derive(Deserialize, Debug, PartialEq, Clone)]
 #[serde(rename_all = "camelCase")]
 struct Selection {
     cursor: usize,
     identity: Option<String>,
-    reasoning: String,
-    requested_reasoning: Option<String>,
 }
 
 impl From<&ModelPickerSelection> for Selection {
@@ -45,19 +40,6 @@ impl From<&ModelPickerSelection> for Selection {
         Selection {
             cursor: state.cursor,
             identity: state.identity.clone(),
-            reasoning: state.reasoning.clone(),
-            requested_reasoning: state.requested_reasoning.clone(),
-        }
-    }
-}
-
-impl From<&Selection> for ModelPickerSelection {
-    fn from(state: &Selection) -> ModelPickerSelection {
-        ModelPickerSelection {
-            cursor: state.cursor,
-            identity: state.identity.clone(),
-            reasoning: state.reasoning.clone(),
-            requested_reasoning: state.requested_reasoning.clone(),
         }
     }
 }
@@ -174,11 +156,6 @@ fn model_picker_model_matches_the_reference() {
             get_compact_model_name(model),
             want.compact_name.clone(),
         );
-        report.check(
-            || what("reasoning levels"),
-            get_reasoning_levels(Some(model)).to_vec(),
-            want.reasoning_levels.clone(),
-        );
         for (id, reasoning) in &want.variant_reasoning {
             report.check(
                 || what(&format!("variant reasoning {id:?}")),
@@ -191,13 +168,6 @@ fn model_picker_model_matches_the_reference() {
                 || what(&format!("resolve {reasoning:?} {current:?}")),
                 resolve_variant_model_id(model, reasoning, current),
                 resolved.clone(),
-            );
-        }
-        for (reasoning, normalized) in &want.normalized {
-            report.check(
-                || what(&format!("normalize {reasoning:?}")),
-                normalize_draft_reasoning(Some(model), reasoning),
-                normalized.clone(),
             );
         }
     }
@@ -221,6 +191,16 @@ fn model_picker_model_matches_the_reference() {
         let collapsed: Vec<(Value, String)> = collapse_gemini_effort_variants(&models)
             .iter()
             .map(|model| model_value(&serde_json::to_value(model).unwrap_or(Value::Null)))
+            // Not recorded for a grouped row: it starts with the level of any of its names.
+            .map(|(mut value, raw)| {
+                if let Some(row) = value.as_object_mut()
+                    && serde_json::from_str::<Value>(&raw)
+                        .is_ok_and(|raw| raw["variantIds"].is_array())
+                {
+                    row.remove("reasoningPreference");
+                }
+                (value, raw)
+            })
             .collect();
         let want: Vec<(Value, String)> = case.collapsed.iter().map(model_value).collect();
         report.check(|| what("collapsed"), collapsed, want);
@@ -231,7 +211,7 @@ fn model_picker_model_matches_the_reference() {
                 &case.current,
                 &case.current_reasoning,
             )),
-            Selection::from(&ModelPickerSelection::from(&case.init)),
+            case.init.clone(),
         );
     }
 
@@ -243,7 +223,7 @@ fn model_picker_model_matches_the_reference() {
         report.check(
             || format!("trace {index} init"),
             Selection::from(&state),
-            Selection::from(&ModelPickerSelection::from(&init.state)),
+            init.state.clone(),
         );
         for (number, step_case) in trace.steps.iter().enumerate() {
             let next = match &step_case.action {
@@ -302,10 +282,14 @@ fn model_picker_model_matches_the_reference() {
             report.check(
                 || format!("trace {index} step {number}"),
                 Selection::from(&next),
-                Selection::from(&ModelPickerSelection::from(&step_case.state)),
+                step_case.state.clone(),
             );
-            // Continue from the reference's state so one difference is reported once.
-            state = ModelPickerSelection::from(&step_case.state);
+            // Continue from the reference's row so one difference is reported once.
+            state = ModelPickerSelection {
+                cursor: step_case.state.cursor,
+                identity: step_case.state.identity.clone(),
+                ..next
+            };
         }
     }
     report.finish("panels_routing_model_picker_model");

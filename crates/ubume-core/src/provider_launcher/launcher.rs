@@ -18,6 +18,7 @@ use crate::process::command_runner::{exit_code_of, launch_failure};
 use crate::process::process_validation::{
     ExecutableValidationOptions, FileProbe, RealFiles, normalize_executable_value,
 };
+use crate::process::start;
 use crate::provider_launcher::types::{ProviderConfig, ProviderId};
 
 /// A checked launch: the executable, its arguments and the folder it runs in. Platform
@@ -134,16 +135,16 @@ impl CliSpawner for TerminalSpawner<'_> {
                 message: failure.message,
             }
         };
-        let mut child = Command::new(executable)
+        let mut command = Command::new(executable);
+        command
             .args(args)
             .current_dir(cwd)
             .env_clear()
             .envs(self.env.iter())
             .stdin(Stdio::inherit())
             .stdout(Stdio::inherit())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .map_err(|error| failure(&error))?;
+            .stderr(Stdio::inherit());
+        let mut child = start::spawn(&mut command).map_err(|error| failure(&error))?;
         let status = child.wait().map_err(|error| failure(&error))?;
         Ok(CliExit {
             exit_code: exit_code_of(&status),

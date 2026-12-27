@@ -11,6 +11,7 @@
 use serde::{Deserialize, Serialize};
 use ubume_json::Tri;
 
+use super::tool_details::{self, ToolDetails};
 use crate::clock::Millis;
 use crate::config::runtime_types::ResolvedRuntimeConfig;
 use crate::workspace::types::{RunActivitySummary, RunFileActivity};
@@ -176,6 +177,13 @@ pub struct RunToolActivity {
     /// Order within the turn, against thinking blocks and response segments.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stream_seq: Option<u64>,
+    /// What the row shows besides the command, where the provider says it.
+    #[serde(
+        default,
+        deserialize_with = "tool_details::read_leniently",
+        skip_serializing_if = "ToolDetails::is_empty"
+    )]
+    pub details: Box<ToolDetails>,
 }
 
 crate::string_enum! {
@@ -366,6 +374,10 @@ pub struct RunEvent {
     pub response_presentation: Option<ResponsePresentation>,
 }
 
+fn is_zero(count: &u64) -> bool {
+    *count == 0
+}
+
 /// A shell command the user ran with `!`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -373,8 +385,13 @@ pub struct ShellEvent {
     pub id: i64,
     pub created_at: Millis,
     pub command: String,
+    /// The last lines of standard output, and of standard error (see [`super::shell_output`]).
     pub lines: Vec<String>,
     pub stderr_lines: Vec<String>,
+    /// How many lines of both came before these and were not kept. A line that arrived in two
+    /// pieces while the command ran counts twice.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub earlier_lines: u64,
     #[serde(default, skip_serializing_if = "Tri::is_absent")]
     pub summary: Tri<String>,
     pub status: ToolStatus,

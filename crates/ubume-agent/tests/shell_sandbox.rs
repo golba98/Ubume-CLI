@@ -132,10 +132,7 @@ impl Site {
     }
 
     fn policy(&self, mode: SandboxMode) -> SandboxPolicy {
-        SandboxPolicy {
-            mode,
-            workspace_root: self.path("work").to_string_lossy().into_owned(),
-        }
+        SandboxPolicy::new(mode, self.path("work").to_string_lossy().into_owned())
     }
 
     /// Runs `argv` in the workspace.

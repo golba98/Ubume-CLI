@@ -27,7 +27,7 @@ use ubume_core::models::codex_model_capabilities::{
     CodexModelCapabilities, CodexModelCapabilityCache, DiscoverCodexModelCapabilitiesOptions,
     GetCodexModelCapabilitiesOptions, ModelListResponse, create_fallback_model_capabilities,
     find_model_capability, format_model_capabilities_list, get_preferred_model_from_capabilities,
-    normalize_codex_model_list_responses, normalize_reasoning_for_model_capabilities,
+    normalize_codex_model_list_responses,
 };
 use ubume_core::provider_runtime::types::ProviderImageAttachment;
 use ubume_testkit::{Report, load_golden};
@@ -45,6 +45,43 @@ fn host(platform: Platform, env: &[(String, String)]) -> Host {
         "/home/test",
         "/",
     )
+}
+
+#[test]
+fn a_configured_level_changes_only_what_default_means() {
+    let page = ModelListResponse {
+        data: Some(json!([
+            { "model": "all", "defaultReasoningEffort": "low",
+              "supportedReasoningEfforts": ["low", "medium", "high"] },
+            { "model": "two", "supportedReasoningEfforts": ["low", "medium"] },
+            { "model": "says nothing" },
+        ])),
+        next_cursor: None,
+    };
+    let listed = normalize_codex_model_list_responses(&[page], 0.0, None).expect("three models");
+    let defaults = |models: &CodexModelCapabilities| -> Vec<Option<String>> {
+        let levels = models.models.iter();
+        levels
+            .map(|model| model.default_reasoning_level.clone())
+            .collect()
+    };
+    let level = |name: &str| Some(name.to_string());
+    assert_eq!(defaults(&listed), [level("low"), None, None]);
+
+    let configured = listed.clone().with_configured_default("high");
+    // A model that lacks the level runs with the nearest one, and an unknown one gets it as it is.
+    assert_eq!(
+        defaults(&configured),
+        [level("high"), level("medium"), level("high")]
+    );
+    let mut restored = configured;
+    for (model, before) in restored.models.iter_mut().zip(&listed.models) {
+        model
+            .default_reasoning_level
+            .clone_from(&before.default_reasoning_level);
+    }
+    assert_eq!(restored, listed, "nothing else changed");
+    assert_eq!(listed.clone().with_configured_default(""), listed);
 }
 
 // ─── Capabilities ────────────────────────────────────────────────────────────────────────
@@ -201,7 +238,6 @@ struct Lookup {
     name: String,
     found: Option<String>,
     preferred: String,
-    reasoning: Vec<String>,
     list: String,
 }
 
@@ -225,7 +261,6 @@ struct FallbackList {
     model: String,
     list: String,
     preferred: String,
-    reasoning: String,
 }
 
 #[derive(Deserialize)]
@@ -317,21 +352,6 @@ fn model_lists_match_the_reference() {
                 get_preferred_model_from_capabilities(&capabilities, &lookup.name),
                 lookup.preferred.clone(),
             );
-            let reasoning: Vec<String> = ["low", "medium", "high", "xhigh", "", "none"]
-                .iter()
-                .map(|level| {
-                    normalize_reasoning_for_model_capabilities(
-                        &lookup.name,
-                        level,
-                        Some(&capabilities),
-                    )
-                })
-                .collect();
-            report.check(
-                || format!("reasoning for {:?} in {:?}", lookup.name, case.responses),
-                reasoning,
-                lookup.reasoning.clone(),
-            );
             report.check(
                 || format!("list for {:?}", lookup.name),
                 format_model_capabilities_list(&capabilities, &lookup.name),
@@ -362,11 +382,6 @@ fn model_lists_match_the_reference() {
             || format!("fallback preferred {}", case.model),
             get_preferred_model_from_capabilities(&fallback, &case.model),
             case.preferred.clone(),
-        );
-        report.check(
-            || format!("fallback reasoning {}", case.model),
-            normalize_reasoning_for_model_capabilities(&case.model, "high", Some(&fallback)),
-            case.reasoning.clone(),
         );
     }
     report.check(

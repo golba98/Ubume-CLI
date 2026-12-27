@@ -18,6 +18,7 @@ use std::time::Duration;
 use crate::env::Env;
 use crate::latch::Latch;
 use crate::process::command_runner::sys::{Signal, exit_signal, send_signal};
+use crate::process::start;
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -202,7 +203,7 @@ pub(crate) fn spawn(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = command.spawn()?;
+    let mut child = start::spawn(&mut command)?;
     let pipes = WorkerPipes {
         stdout: child.stdout.take(),
         stderr: child.stderr.take(),

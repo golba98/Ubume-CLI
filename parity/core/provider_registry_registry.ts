@@ -60,6 +60,14 @@ function build(channel: string) {
   });
 }
 
+/** The reference lends the level of Codex's configuration to every provider. Ubume does not since
+ *  the redesign, so it is recorded only where it belongs. */
+function ownLevel(id: string, reasoning: string | undefined, effective: Record<string, unknown>) {
+  if (id === "openai" || reasoning !== undefined) return effective;
+  const { reasoningLevel: _, ...rest } = effective;
+  return rest;
+}
+
 const IDS = ["openai", "anthropic", "google", "mistral", "local", "codexa-native", "codexa-cupy", "antigravity", "", "x"];
 const pure = {
   known: IDS.map((id) => [id, launcher.isKnownProviderId(id)]),
@@ -80,11 +88,11 @@ const pure = {
         id,
         config,
         reasoning ?? null,
-        runtime.effectiveProviderRuntime(
+        ownLevel(id, reasoning, runtime.effectiveProviderRuntime(
           { provider: "openai", model: "gpt-5.4", mode: "agent", planMode: false, reasoningLevel: "medium", policy: {} },
           config,
           { providerId: id, modelId: "m", backendKind: "x", reasoning },
-        ),
+        )),
       ]),
     ),
   ),

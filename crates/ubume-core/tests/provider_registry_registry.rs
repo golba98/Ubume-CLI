@@ -272,6 +272,7 @@ fn pure_helpers_match_the_reference() {
             got.model.clone(),
             pick("model").unwrap_or_default(),
         );
+        // Where nothing is recorded, no level is right.
         report.check(
             || format!("effective {name} reasoning {config}"),
             got.reasoning_level.clone(),

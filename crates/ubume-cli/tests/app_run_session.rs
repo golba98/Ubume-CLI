@@ -247,7 +247,8 @@ fn step(
     );
 }
 
-fn replay(scenario: &Scenario, report: &mut Report) {
+/// Runs `scenario` and returns the tools the run captured for its saved message.
+fn replay(scenario: &Scenario, report: &mut Report) -> Vec<String> {
     let sandbox = ubume_testkit::IsolatedEnv::new();
     let host = host(&sandbox);
     write(&format!("{}/project/.keep", sandbox.root().display()), "");
@@ -407,6 +408,28 @@ fn replay(scenario: &Scenario, report: &mut Report) {
         );
     }
     let _ = to_value(&0).ok();
+    app.state
+        .active_run_capture
+        .iter()
+        .flat_map(|capture| capture.tools.iter().map(|(_, command)| command.clone()))
+        .collect()
+}
+
+#[test]
+fn a_file_change_row_is_not_among_the_commands_run() {
+    let tool = |id: &str, command: &str, kind: &str| {
+        format!(
+            r#"{{"t":1.0,"kind":"tool","activity":{{"id":"{id}","command":"{command}","status":"completed","startedAt":0.0,"details":{{"kind":"{kind}"}}}}}}"#
+        )
+    };
+    let scenario: Scenario = ubume_json::from_str(&format!(
+        r#"{{"name":"rows","providerId":"openai","events":[{},{}],"actions":[]}}"#,
+        tool("c", "ls", "command"),
+        tool("f", "Updated x", "edit"),
+    ))
+    .expect("a scenario");
+    // Only the capture matters here, so the actions are not compared.
+    assert_eq!(replay(&scenario, &mut Report::default()), ["ls"]);
 }
 
 #[test]

@@ -1,0 +1,13 @@
+{"case":"surrogates","props":{"initialValue":""},"state":{"value":"","cursor":0,"focused":true}}
+{"keys":"😀","state":{"value":"😀","cursor":2,"focused":true}}
+{"keys":"\u001b[D","state":{"value":"😀","cursor":1,"focused":true}}
+{"keys":"\r","calls":[{"submit":"😀"}]}
+{"keys":"\u001b[D","state":{"value":"😀","cursor":0,"focused":true}}
+{"keys":"\u001b[C","state":{"value":"😀","cursor":1,"focused":true}}
+{"keys":"","state":{"value":[56832],"cursor":0,"focused":true}}
+{"keys":"\r","calls":[{"submit":[56832]}]}
+{"keys":"👩🏽‍💻x","state":{"value":[55357,56425,55356,57341,8205,55357,56507,120,56832],"cursor":8,"focused":true}}
+{"keys":"\u001b[D\u001b[D","state":{"value":[55357,56425,55356,57341,8205,55357,56507,120,56832],"cursor":6,"focused":true}}
+{"keys":"","state":{"value":[55357,56425,55356,57341,8205,56507,120,56832],"cursor":5,"focused":true}}
+{"keys":"\u001b[D","state":{"value":[55357,56425,55356,57341,8205,56507,120,56832],"cursor":4,"focused":true}}
+{"keys":"\r","calls":[{"submit":[55357,56425,55356,57341,8205,56507,120,56832]}]}

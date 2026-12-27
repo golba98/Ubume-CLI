@@ -2,6 +2,7 @@
 //! asked. Reference: `ubume-local-harness-bridge.js` (`wireHarnessEvents`).
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 
 use ubume_core::CancelToken;
@@ -11,9 +12,9 @@ use ubume_core::provider_runtime::local_harness::runtime::transport::{
 };
 use ubume_json::{Object, Value, json};
 
-use super::projection::{policy_arguments, project};
+use super::projection::{call_failed, policy_arguments, project};
 use crate::agent::{Decision, Front};
-use crate::event::Event;
+use crate::event::{Event, SurfaceOp};
 use crate::runtime::child::StopReason;
 use crate::sandbox::{ApprovalOutcome, Approver};
 use crate::tools::browser::AskBrowser;
@@ -24,6 +25,8 @@ pub struct Link {
     transport: Arc<dyn HarnessTransport>,
     /// The session of Ubume's that each session belongs to.
     owners: Mutex<HashMap<String, String>>,
+    /// Whether Ubume asked for what tool rows show, and so draws every result it is told.
+    tool_details: AtomicBool,
 }
 
 impl Link {
@@ -31,7 +34,12 @@ impl Link {
         Link {
             transport,
             owners: Mutex::default(),
+            tool_details: AtomicBool::new(false),
         }
+    }
+
+    pub fn set_tool_details(&self, wanted: bool) {
+        self.tool_details.store(wanted, Ordering::Relaxed);
     }
 
     fn owners(&self) -> MutexGuard<'_, HashMap<String, String>> {
@@ -51,6 +59,13 @@ impl Link {
     /// The session of Ubume's that `id` belongs to.
     pub fn owner(&self, id: &str) -> Option<String> {
         self.owners().get(id).cloned()
+    }
+
+    /// The subagent's session to name beside `owner`'s, under which its calls are sent: call
+    /// ids are only unique within one session. Only an Ubume that asks for details is told.
+    fn subagent<'a>(&self, session: &'a str, owner: &str) -> Option<&'a str> {
+        let wanted = self.tool_details.load(Ordering::Relaxed) && session != owner;
+        wanted.then_some(session)
     }
 
     pub fn tell(&self, method: &str, params: Value) {
@@ -78,11 +93,26 @@ impl Link {
 
 impl Front for Link {
     fn event(&self, session: &str, event: &Event) {
-        let Some(projected) = project(&event.kind, event.seq, &event.data) else {
+        // What only an Ubume that asks for details gets differs from the reference's stream.
+        let result = event.kind == "tool/result" && self.tool_details.load(Ordering::Relaxed);
+        // A result shortened for the model is not a new one, and its row has the whole. The
+        // reference sends it all the same.
+        if result && matches!(event.surface_op, Some(SurfaceOp::Replace { .. })) {
+            return;
+        }
+        let Some(mut projected) = project(&event.kind, event.seq, &event.data) else {
             return;
         };
+        // The reference tells of a failure only where it has a code. A refused call and most
+        // wrong arguments have none, and their rows looked as if the call had worked.
+        if result && call_failed(&event.data) {
+            projected["data"]["error"] = json!({ "message": "Tool failed" });
+        }
         if let Some(owner) = self.owner(session) {
-            let params = json!({ "sessionId": owner, "event": projected });
+            let mut params = json!({ "sessionId": owner, "event": projected });
+            if let Some(child) = self.subagent(session, &owner) {
+                params["childSessionId"] = child.into();
+            }
             self.tell("session.event", params);
         }
     }
@@ -131,12 +161,14 @@ impl Front for Link {
         let Some(owner) = self.owner(session) else {
             return deny("Unrecognized Local Harness agent session.");
         };
-        let question = vec![
+        let child = self.subagent(session, &owner);
+        let mut question = vec![
             ("sessionId", owner.into()),
             ("callId", call.into()),
             ("tool", tool.into()),
             ("arguments", policy_arguments(arguments, tool)),
         ];
+        question.extend(child.map(|child| ("childSessionId", child.into())));
         let answer = self.ask("tool/policy", question, cancel)?;
         if !answer.is_object() && !answer.is_array() {
             return deny("Ubume returned an invalid tool-policy decision.");
@@ -162,11 +194,13 @@ impl Approver for Link {
         let Some(owner) = self.owner(session_id) else {
             return ApprovalOutcome::Rejected;
         };
+        let child = self.subagent(session_id, &owner);
         let mut question = vec![
             ("sessionId", owner.into()),
             ("tool", tool.into()),
             ("callId", call_id.into()),
         ];
+        question.extend(child.map(|child| ("childSessionId", child.into())));
         question.extend(reason.map(|reason| ("reason", reason.into())));
         match self.ask("approval/request", question, cancel) {
             Err(_) if cancel.is_cancelled() => ApprovalOutcome::Cancelled,

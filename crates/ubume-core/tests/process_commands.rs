@@ -3,6 +3,7 @@
 //! may launch.
 #![cfg_attr(windows, allow(dead_code, unused_imports, unused_variables))]
 
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -285,6 +286,38 @@ mod spawning {
         }
     }
 
+    /// The system takes a moment to clear killed programs away. Whoever waits for the end of
+    /// the run must not wait for ever when it is looked at in that moment.
+    #[test]
+    fn a_killed_tree_counts_as_stopped_although_it_still_shows() {
+        let (_dir, cwd) = temp();
+        let script = "trap '' TERM; for _ in 1 2 3 4 5 6 7 8; do sleep 30 & done; echo ready; wait";
+        // Several at once, so that one of them is looked at in that moment.
+        let runs: Vec<_> = (0..8)
+            .map(|_| {
+                let (seen, on_stdout) = collector();
+                let handlers = CommandStreamHandlers {
+                    on_stdout: Some(on_stdout),
+                    ..CommandStreamHandlers::default()
+                };
+                let running = run_command(shell_spec(script, &cwd), handlers, &host(&cwd));
+                (running.unwrap(), seen)
+            })
+            .collect();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        for (running, seen) in &runs {
+            while !seen.lock().unwrap().contains("ready") {
+                assert!(Instant::now() < deadline, "the script did not start");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            running.cancel();
+        }
+        for (running, _) in &runs {
+            assert!(running.stopped().wait_timeout(Duration::from_secs(20)));
+            assert_eq!(running.wait().status, CommandStatus::Canceled);
+        }
+    }
+
     const UTF8_SAMPLE: &str = "é漢字👩🏽\u{200d}💻ñ€";
 
     /// A script writing `bytes` in 7-byte pieces to both streams, so code points span reads.
@@ -336,6 +369,107 @@ mod spawning {
             count,
             Box::new(move |chunk: &str| *sink.lock().unwrap() += chunk.len()),
         )
+    }
+
+    /// Prints lines of 64 KiB without end and keeps their number in the file `count`. Asked to
+    /// end, it leaves the file `asked`.
+    const ENDLESS: &str = "trap 'printf x > asked; exit 0' TERM; i=0; while :; do \
+        printf '%065535d\\n' 0; i=$((i+1)); printf '%s' \"$i\" > count; done";
+
+    /// Waits until the program of [`ENDLESS`] in `cwd` is held back, and returns how many lines
+    /// it has written by then. Gives up at `limit` lines.
+    fn lines_until_held_back(cwd: &str, limit: usize) -> usize {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let written = || {
+            std::fs::read_to_string(format!("{cwd}/count"))
+                .ok()
+                .and_then(|count| count.parse::<usize>().ok())
+        };
+        let mut before = 0;
+        loop {
+            assert!(Instant::now() < deadline, "the program did not start");
+            std::thread::sleep(Duration::from_millis(200));
+            let now = written().unwrap_or(before);
+            if now >= limit || (now > 0 && now - before < 20) {
+                return now;
+            }
+            before = now;
+        }
+    }
+
+    #[test]
+    fn a_program_that_prints_without_end_waits_for_its_reader() {
+        let (_dir, cwd) = temp();
+        let (gate, held) = std::sync::mpsc::channel::<()>();
+        let handlers = CommandStreamHandlers {
+            // Held up until the gate is dropped.
+            on_stdout: Some(Box::new(move |_: &str| {
+                let _ = held.recv();
+            })),
+            ..CommandStreamHandlers::default()
+        };
+        let spec = CommandSpec {
+            capture: OutputCapture::Bounded { max_chars: 1000.0 },
+            ..shell_spec(ENDLESS, &cwd)
+        };
+        let running = run_command(spec, handlers, &host(&cwd)).unwrap();
+        let lines = lines_until_held_back(&cwd, 1000);
+        running.cancel();
+        drop(gate);
+        let result = running.wait_timeout(Duration::from_secs(20));
+        assert_eq!(
+            result.expect("the run has ended").status,
+            CommandStatus::Canceled
+        );
+        assert!(running.stopped().wait_timeout(Duration::from_secs(20)));
+        // 256 pieces of at most 64 KiB, and the few in the pipe and in the hands of the threads.
+        assert!(lines <= 270, "{lines} lines of 64 KiB were taken");
+    }
+
+    #[test]
+    fn a_request_to_stop_does_not_wait_behind_the_output() {
+        let (_dir, cwd) = temp();
+        let handled = Arc::new(AtomicUsize::new(0));
+        let hurry = Arc::new(AtomicBool::new(false));
+        let handlers = CommandStreamHandlers {
+            on_stdout: Some({
+                let (handled, hurry) = (Arc::clone(&handled), Arc::clone(&hurry));
+                Box::new(move |_: &str| {
+                    if !hurry.load(Ordering::Relaxed) {
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    handled.fetch_add(1, Ordering::Relaxed);
+                })
+            }),
+            ..CommandStreamHandlers::default()
+        };
+        let spec = CommandSpec {
+            capture: OutputCapture::Bounded { max_chars: 1000.0 },
+            ..shell_spec(ENDLESS, &cwd)
+        };
+        let running = run_command(spec, handlers, &host(&cwd)).unwrap();
+        lines_until_held_back(&cwd, 1000);
+        let before = handled.load(Ordering::Relaxed);
+        running.cancel();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while std::fs::metadata(format!("{cwd}/asked")).is_err() {
+            assert!(
+                Instant::now() < deadline,
+                "the program was never asked to end"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let meanwhile = handled.load(Ordering::Relaxed) - before;
+        hurry.store(true, Ordering::Relaxed);
+        let result = running.wait_timeout(Duration::from_secs(20));
+        assert_eq!(
+            result.expect("the run has ended").status,
+            CommandStatus::Canceled
+        );
+        assert!(
+            meanwhile < 100,
+            "{meanwhile} pieces of output were handled before the program was asked to end"
+        );
     }
 
     #[test]

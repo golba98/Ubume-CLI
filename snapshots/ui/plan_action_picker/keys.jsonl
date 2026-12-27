@@ -1,0 +1,238 @@
+{"case":"static dark 100x22 ","props":{"cols":100},"state":{"selected":"implement","focused":true}}
+{"case":"static purple 80x24 ","props":{"cols":80},"state":{"selected":"implement","focused":true}}
+{"case":"static mono 120x40 ","props":{"cols":120},"state":{"selected":"implement","focused":true}}
+{"case":"static black 60x20 ","props":{"cols":60},"state":{"selected":"implement","focused":true}}
+{"case":"static nordic 40x12 ","props":{"cols":40},"state":{"selected":"implement","focused":true}}
+{"case":"static dracula 200x60 ","props":{"cols":200},"state":{"selected":"implement","focused":true}}
+{"case":"static gruvbox 20x8 ","props":{"cols":20},"state":{"selected":"implement","focused":true}}
+{"case":"static dark 101x30 ","props":{"cols":101},"state":{"selected":"implement","focused":true}}
+{"case":"static purple 139x30 ","props":{"cols":139},"state":{"selected":"implement","focused":true}}
+{"case":"static mono 140x30 ","props":{"cols":140},"state":{"selected":"implement","focused":true}}
+{"case":"static mono 55x20 ","props":{"cols":55},"state":{"selected":"implement","focused":true}}
+{"case":"static black 56x20 ","props":{"cols":56},"state":{"selected":"implement","focused":true}}
+{"case":"navigate nordic 100x22 ","props":{"cols":100},"state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[C","state":{"selected":"revise","focused":true}}
+{"keys":"\u001b[C","state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[D","state":{"selected":"revise","focused":true}}
+{"keys":"\t","state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[Z","state":{"selected":"revise","focused":true}}
+{"keys":"\u001b[A","state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[B","state":{"selected":"revise","focused":true}}
+{"keys":"\u001bOD","state":{"selected":"implement","focused":true}}
+{"keys":"\r","calls":["select:implement"]}
+{"keys":"\u001b[B\u001b[B\u001b[B","state":{"selected":"revise","focused":true}}
+{"keys":"\r","calls":["select:revise"]}
+{"case":"navigate dracula 80x24 ","props":{"cols":80},"state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[C","state":{"selected":"revise","focused":true}}
+{"keys":"\u001b[C","state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[D","state":{"selected":"revise","focused":true}}
+{"keys":"\t","state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[Z","state":{"selected":"revise","focused":true}}
+{"keys":"\u001b[A","state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[B","state":{"selected":"revise","focused":true}}
+{"keys":"\u001bOD","state":{"selected":"implement","focused":true}}
+{"keys":"\r","calls":["select:implement"]}
+{"keys":"\u001b[B\u001b[B\u001b[B","state":{"selected":"revise","focused":true}}
+{"keys":"\r","calls":["select:revise"]}
+{"case":"navigate gruvbox 120x40 ","props":{"cols":120},"state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[C","state":{"selected":"revise","focused":true}}
+{"keys":"\u001b[C","state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[D","state":{"selected":"revise","focused":true}}
+{"keys":"\t","state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[Z","state":{"selected":"revise","focused":true}}
+{"keys":"\u001b[A","state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[B","state":{"selected":"revise","focused":true}}
+{"keys":"\u001bOD","state":{"selected":"implement","focused":true}}
+{"keys":"\r","calls":["select:implement"]}
+{"keys":"\u001b[B\u001b[B\u001b[B","state":{"selected":"revise","focused":true}}
+{"keys":"\r","calls":["select:revise"]}
+{"case":"navigate ocean 60x20 ","props":{"cols":60},"state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[C","state":{"selected":"revise","focused":true}}
+{"keys":"\u001b[C","state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[D","state":{"selected":"revise","focused":true}}
+{"keys":"\t","state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[Z","state":{"selected":"revise","focused":true}}
+{"keys":"\u001b[A","state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[B","state":{"selected":"revise","focused":true}}
+{"keys":"\u001bOD","state":{"selected":"implement","focused":true}}
+{"keys":"\r","calls":["select:implement"]}
+{"keys":"\u001b[B\u001b[B\u001b[B","state":{"selected":"revise","focused":true}}
+{"keys":"\r","calls":["select:revise"]}
+{"case":"navigate dark 40x12 ","props":{"cols":40},"state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[C","state":{"selected":"revise","focused":true}}
+{"keys":"\u001b[C","state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[D","state":{"selected":"revise","focused":true}}
+{"keys":"\t","state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[Z","state":{"selected":"revise","focused":true}}
+{"keys":"\u001b[A","state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[B","state":{"selected":"revise","focused":true}}
+{"keys":"\u001bOD","state":{"selected":"implement","focused":true}}
+{"keys":"\r","calls":["select:implement"]}
+{"keys":"\u001b[B\u001b[B\u001b[B","state":{"selected":"revise","focused":true}}
+{"keys":"\r","calls":["select:revise"]}
+{"case":"navigate purple 200x60 ","props":{"cols":200},"state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[C","state":{"selected":"revise","focused":true}}
+{"keys":"\u001b[C","state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[D","state":{"selected":"revise","focused":true}}
+{"keys":"\t","state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[Z","state":{"selected":"revise","focused":true}}
+{"keys":"\u001b[A","state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[B","state":{"selected":"revise","focused":true}}
+{"keys":"\u001bOD","state":{"selected":"implement","focused":true}}
+{"keys":"\r","calls":["select:implement"]}
+{"keys":"\u001b[B\u001b[B\u001b[B","state":{"selected":"revise","focused":true}}
+{"keys":"\r","calls":["select:revise"]}
+{"case":"navigate mono 20x8 ","props":{"cols":20},"state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[C","state":{"selected":"revise","focused":true}}
+{"keys":"\u001b[C","state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[D","state":{"selected":"revise","focused":true}}
+{"keys":"\t","state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[Z","state":{"selected":"revise","focused":true}}
+{"keys":"\u001b[A","state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[B","state":{"selected":"revise","focused":true}}
+{"keys":"\u001bOD","state":{"selected":"implement","focused":true}}
+{"keys":"\r","calls":["select:implement"]}
+{"keys":"\u001b[B\u001b[B\u001b[B","state":{"selected":"revise","focused":true}}
+{"keys":"\r","calls":["select:revise"]}
+{"case":"navigate nordic 101x30 ","props":{"cols":101},"state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[C","state":{"selected":"revise","focused":true}}
+{"keys":"\u001b[C","state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[D","state":{"selected":"revise","focused":true}}
+{"keys":"\t","state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[Z","state":{"selected":"revise","focused":true}}
+{"keys":"\u001b[A","state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[B","state":{"selected":"revise","focused":true}}
+{"keys":"\u001bOD","state":{"selected":"implement","focused":true}}
+{"keys":"\r","calls":["select:implement"]}
+{"keys":"\u001b[B\u001b[B\u001b[B","state":{"selected":"revise","focused":true}}
+{"keys":"\r","calls":["select:revise"]}
+{"case":"navigate dracula 139x30 ","props":{"cols":139},"state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[C","state":{"selected":"revise","focused":true}}
+{"keys":"\u001b[C","state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[D","state":{"selected":"revise","focused":true}}
+{"keys":"\t","state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[Z","state":{"selected":"revise","focused":true}}
+{"keys":"\u001b[A","state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[B","state":{"selected":"revise","focused":true}}
+{"keys":"\u001bOD","state":{"selected":"implement","focused":true}}
+{"keys":"\r","calls":["select:implement"]}
+{"keys":"\u001b[B\u001b[B\u001b[B","state":{"selected":"revise","focused":true}}
+{"keys":"\r","calls":["select:revise"]}
+{"case":"navigate gruvbox 140x30 ","props":{"cols":140},"state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[C","state":{"selected":"revise","focused":true}}
+{"keys":"\u001b[C","state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[D","state":{"selected":"revise","focused":true}}
+{"keys":"\t","state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[Z","state":{"selected":"revise","focused":true}}
+{"keys":"\u001b[A","state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[B","state":{"selected":"revise","focused":true}}
+{"keys":"\u001bOD","state":{"selected":"implement","focused":true}}
+{"keys":"\r","calls":["select:implement"]}
+{"keys":"\u001b[B\u001b[B\u001b[B","state":{"selected":"revise","focused":true}}
+{"keys":"\r","calls":["select:revise"]}
+{"case":"navigate gruvbox 55x20 ","props":{"cols":55},"state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[C","state":{"selected":"revise","focused":true}}
+{"keys":"\u001b[C","state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[D","state":{"selected":"revise","focused":true}}
+{"keys":"\t","state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[Z","state":{"selected":"revise","focused":true}}
+{"keys":"\u001b[A","state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[B","state":{"selected":"revise","focused":true}}
+{"keys":"\u001bOD","state":{"selected":"implement","focused":true}}
+{"keys":"\r","calls":["select:implement"]}
+{"keys":"\u001b[B\u001b[B\u001b[B","state":{"selected":"revise","focused":true}}
+{"keys":"\r","calls":["select:revise"]}
+{"case":"navigate ocean 56x20 ","props":{"cols":56},"state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[C","state":{"selected":"revise","focused":true}}
+{"keys":"\u001b[C","state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[D","state":{"selected":"revise","focused":true}}
+{"keys":"\t","state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[Z","state":{"selected":"revise","focused":true}}
+{"keys":"\u001b[A","state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[B","state":{"selected":"revise","focused":true}}
+{"keys":"\u001bOD","state":{"selected":"implement","focused":true}}
+{"keys":"\r","calls":["select:implement"]}
+{"keys":"\u001b[B\u001b[B\u001b[B","state":{"selected":"revise","focused":true}}
+{"keys":"\r","calls":["select:revise"]}
+{"case":"hotkeys dark 100x22 ","props":{"cols":100},"state":{"selected":"implement","focused":true}}
+{"keys":"x"}
+{"keys":"i","calls":["select:implement"]}
+{"keys":"I","calls":["select:implement"]}
+{"keys":"r","calls":["select:revise"]}
+{"keys":"R","calls":["select:revise"]}
+{"keys":"u","calls":["select:revise"]}
+{"keys":"U","calls":["select:revise"]}
+{"keys":"ii"}
+{"keys":"\u001bi"}
+{"keys":"\t","state":{"selected":"revise","focused":true}}
+{"keys":"\u0015"}
+{"case":"hotkeys purple 40x12 ","props":{"cols":40},"state":{"selected":"implement","focused":true}}
+{"keys":"x"}
+{"keys":"i","calls":["select:implement"]}
+{"keys":"I","calls":["select:implement"]}
+{"keys":"r","calls":["select:revise"]}
+{"keys":"R","calls":["select:revise"]}
+{"keys":"u","calls":["select:revise"]}
+{"keys":"U","calls":["select:revise"]}
+{"keys":"ii"}
+{"keys":"\u001bi"}
+{"keys":"\t","state":{"selected":"revise","focused":true}}
+{"keys":"\u0015"}
+{"case":"escape mono 100x22 ","props":{"cols":100},"state":{"selected":"implement","focused":true}}
+{"keys":"\u001b","wait":150,"calls":["cancel"]}
+{"keys":"\u001b[C","state":{"selected":"revise","focused":true}}
+{"keys":"\u001b","wait":30}
+{"keys":"x","wait":150}
+{"keys":"r","calls":["select:revise"]}
+{"case":"escape black 40x12 ","props":{"cols":40},"state":{"selected":"implement","focused":true}}
+{"keys":"\u001b","wait":150,"calls":["cancel"]}
+{"keys":"\u001b[C","state":{"selected":"revise","focused":true}}
+{"keys":"\u001b","wait":30}
+{"keys":"x","wait":150}
+{"keys":"r","calls":["select:revise"]}
+{"case":"split-arrow nordic 100x22 ","props":{"cols":100},"state":{"selected":"implement","focused":true}}
+{"keys":"\u001b","wait":30}
+{"keys":"[B","wait":150,"state":{"selected":"revise","focused":true}}
+{"keys":"\u001b","wait":30}
+{"keys":"OA","wait":150,"state":{"selected":"implement","focused":true}}
+{"keys":"\r","calls":["select:implement"]}
+{"case":"split-arrow dracula 40x12 ","props":{"cols":40},"state":{"selected":"implement","focused":true}}
+{"keys":"\u001b","wait":30}
+{"keys":"[B","wait":150,"state":{"selected":"revise","focused":true}}
+{"keys":"\u001b","wait":30}
+{"keys":"OA","wait":150,"state":{"selected":"implement","focused":true}}
+{"keys":"\r","calls":["select:implement"]}
+{"case":"stray-tail gruvbox 100x22 ","props":{"cols":100},"state":{"selected":"implement","focused":true}}
+{"keys":"[A"}
+{"keys":"O"}
+{"keys":"[B"}
+{"keys":"\r","calls":["select:implement"]}
+{"case":"stray-tail ocean 40x12 ","props":{"cols":40},"state":{"selected":"implement","focused":true}}
+{"keys":"[A"}
+{"keys":"O"}
+{"keys":"[B"}
+{"keys":"\r","calls":["select:implement"]}
+{"case":"burst dark 100x22 ","props":{"cols":100},"state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[C\r","calls":["select:implement"],"state":{"selected":"revise","focused":true}}
+{"keys":"\u001b[C","state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[D\r","calls":["select:implement"],"state":{"selected":"revise","focused":true}}
+{"case":"burst purple 40x12 ","props":{"cols":40},"state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[C\r","calls":["select:implement"],"state":{"selected":"revise","focused":true}}
+{"keys":"\u001b[C","state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[D\r","calls":["select:implement"],"state":{"selected":"revise","focused":true}}
+{"case":"mouse mono 100x22 ","props":{"cols":100},"state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[<0;26;24M"}
+{"keys":"r"}
+{"keys":"x","wait":80}
+{"keys":"\u001b[<64;3;4m\u001b[<0;3;4M"}
+{"keys":"[<0;3;4M"}
+{"keys":"i","wait":80}
+{"keys":"r","calls":["select:revise"]}
+{"case":"mouse black 40x12 ","props":{"cols":40},"state":{"selected":"implement","focused":true}}
+{"keys":"\u001b[<0;26;24M"}
+{"keys":"r"}
+{"keys":"x","wait":80}
+{"keys":"\u001b[<64;3;4m\u001b[<0;3;4M"}
+{"keys":"[<0;3;4M"}
+{"keys":"i","wait":80}
+{"keys":"r","calls":["select:revise"]}

@@ -2,8 +2,29 @@
 
 ## Unreleased
 
+### Added
+
+- Reasoning levels come from the provider itself: from your installed Claude Code, the Anthropic API, Codex, Mistral Vibe and Antigravity. New models show their levels without a new version of Ubume.
+- "Default" as a reasoning choice, in the model picker, `/reasoning`, `/status` and `/config`. It sends no level, so the provider's own default or your setting in that tool applies.
+- `/reasoning` takes `default`, and for models with a thinking budget a number of tokens, such as `8k`.
+- Codex's file edits appear as rows of their own.
+
+### Changed
+
+- Each model keeps the reasoning level you picked for it. A level a model lacks becomes the nearest one, with a notice. It no longer stops a switch or a run.
+- `ubume exec` goes on with a chat's own reasoning level, as the app does. The level saved for a model counts for a new chat.
+- The agent mode of the Anthropic API uses the model's own window, up to 200,000 tokens (before: 32,768), and allows up to 32,768 tokens per answer (before: 8,192), thinking included. This can cost more. To use a smaller window, set `contextLength` for the model under `providers.anthropic.models` in `providers.json`.
+
 ### Fixed
 
+- The level picked with `/reasoning` reaches Codex, and the level Ubume shows is the one it sends.
+- A reasoning level you pick beats the one that Claude Code's own settings force with `CLAUDE_CODE_EFFORT_LEVEL`.
+- The model picker opens on the model in use. With Codex it highlighted the first one and marked none.
+- Messages about reasoning name the right provider.
+- The Anthropic API gets the level you pick. Thinking the API would no longer accept is left out, and answers in chat are no longer cut off at 1,024 tokens.
+- Approved tools of local models and of the Anthropic API no longer appear twice or show 0ms, and one that was refused or failed no longer gets a tick. A model that uses a call id twice, or a subagent, no longer overwrites another call's row or approval.
+- A command that prints without end no longer fills the memory, whether an agent runs it or you do with `!`. Esc stops it at once.
+- A build for Windows shows its colors. The terminals there set none of the variables the colors went by.
 - `/help` says how to build and run Ubume from its repository with Cargo. It still named an npm script and an `ubume-dev` command that went away with the TypeScript sources.
 - The npm package's links use the repository's exact name.
 

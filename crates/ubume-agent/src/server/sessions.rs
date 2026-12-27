@@ -31,6 +31,8 @@ struct Launch {
     vision: bool,
     /// Whether Ubume has a browser for its sessions.
     browser: bool,
+    /// Whether Ubume wants what a tool's row shows with its calls and results.
+    tool_details: bool,
 }
 
 #[derive(Clone)]
@@ -84,6 +86,7 @@ impl Sessions {
                     max_tokens: None,
                     vision: false,
                     browser: false,
+                    tool_details: false,
                 },
                 sessions: HashMap::new(),
                 closing: false,
@@ -139,6 +142,11 @@ impl Sessions {
         launch.vision = flag(params, "supportsVision");
         let browser = params.get("browserCapability");
         launch.browser = browser.is_some_and(|browser| browser["status"] == "available");
+        // What Ubume can make use of; more names may come.
+        let capabilities = params.get("capabilities").and_then(Value::as_array);
+        launch.tool_details =
+            capabilities.is_some_and(|names| names.iter().any(|name| name == "tool-details"));
+        self.link.set_tool_details(launch.tool_details);
         json!({ "serverInfo": { "name": "ubume-local-harness-runtime", "version": "1" } })
     }
 
@@ -293,7 +301,7 @@ impl Sessions {
             provider: launch.provider,
             model: launch.model,
             max_tokens: launch.max_tokens,
-            reasoning_effort: model.reasoning_effort.map(|effort| effort.id().to_string()),
+            reasoning_effort: model.reasoning_effort.clone(),
             context_window: model.context_window,
         });
         if !model.tools {
@@ -313,6 +321,7 @@ impl Sessions {
                 blueprint.tools = blueprint.tools.with(tool);
             }
         }
+        blueprint.tools = blueprint.tools.with_details(launch.tool_details);
         let agent = self.runtime.build(Arc::new(session), blueprint, resume)?;
         Ok(Record {
             agent,

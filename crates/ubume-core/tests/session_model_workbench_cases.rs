@@ -187,6 +187,7 @@ fn tool(id: &str, output: Option<String>) -> RunToolActivity {
         output,
         output_truncated: None,
         stream_seq: None,
+        details: Default::default(),
     }
 }
 

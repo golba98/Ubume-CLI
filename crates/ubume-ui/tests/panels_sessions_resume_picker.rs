@@ -2,6 +2,11 @@
 //! every frame the reference's Ink drew, cell for cell, and the callbacks after every key,
 //! catalog answer and effect; plus the cases of the colocated reference tests
 //! (`ResumePicker.test.tsx`).
+//!
+//! Every replayed case is also recorded without its frames, in `snapshots/ui/resume_picker/`:
+//! what each key asks for, and the tab, filters, search, selection and scrolling that follow.
+//! The recording is then typed again from what it holds alone, with the conversations and
+//! catalogs of `panels_sessions_support/resume_picker.json`.
 
 mod panel_support;
 mod panels_sessions_support;
@@ -11,21 +16,21 @@ use std::rc::Rc;
 
 use panel_support::{Driven, InkInput, Recorded, check_frame, theme};
 use panels_sessions_support::{PanelLayoutJson, catalog, host, panel_layout, zone};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use ubume_core::Host;
 use ubume_core::workspace::conversation_store::ConversationListEntry;
 use ubume_term::input::Key;
-use ubume_testkit::{Report, load_golden};
+use ubume_testkit::{KeyCase, KeyStep, Report, Snapshots, load_golden, rerun_keys};
 use ubume_ui::layout::PanelLayout;
 use ubume_ui::panels::resume_picker::{
-    ResumePickerAction, ResumePickerProps, ResumePickerState, view,
+    ListState, ResumePickerAction, ResumePickerProps, ResumePickerState, view,
 };
 use ubume_ui::panels::resume_picker_rows::{
     BackendFilter, ExternalListScope, ResumePickerPosition, ResumePickerTab, RowEnv,
 };
 
-#[derive(Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct PositionJson {
     tab: String,
@@ -49,7 +54,7 @@ impl PositionJson {
     }
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct PropsJson {
     loading: bool,
@@ -64,7 +69,7 @@ struct PropsJson {
     position: Option<PositionJson>,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone)]
 struct Act {
     kind: String,
     scope: String,
@@ -250,10 +255,88 @@ impl Driven for Panel {
     }
 }
 
-fn replay(file: &str, name: &str) {
+/// What a recording opens the picker with, and the catalog answers it then gets.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Opening {
+    #[serde(flatten)]
+    props: PropsJson,
+    layout: Option<PanelLayoutJson>,
+    answers: Vec<Answer>,
+}
+
+/// A catalog load that ends ahead of the keys of one step.
+#[derive(Serialize, Deserialize)]
+struct Answer {
+    step: usize,
+    act: Act,
+}
+
+/// Everything a person could see change.
+fn state(panel: &Panel) -> Value {
+    let picker = &panel.state;
+    let (props, layout) = (panel.props(true), panel.layout.as_ref());
+    let (index, first, listed) = picker.list_position(&props, layout);
+    let list = match picker.list(picker.scope()) {
+        None => Value::Null,
+        Some(ListState::Loading) => json!("loading"),
+        Some(ListState::Ready(result)) => json!({ "errors": result.errors }),
+        Some(ListState::Error(message)) => json!({ "error": message }),
+    };
+    json!({
+        "tab": picker.tab().id(),
+        "scope": picker.scope().id(),
+        "backend": picker.backend().id(),
+        "model": picker.model(),
+        "query": picker.query(),
+        "searching": picker.searching(),
+        "selected": picker.selected_key(&props, layout),
+        "index": index,
+        "first": first,
+        "listed": listed,
+        "keys": picker.listed_keys(&props, layout),
+        "list": list,
+    })
+}
+
+#[derive(Deserialize)]
+struct Fixtures {
+    now: f64,
+    convs: Vec<ConversationListEntry>,
+    catalogs: HashMap<String, Value>,
+}
+
+fn rerun(case: &KeyCase) -> KeyCase {
+    let opening: Opening = serde_json::from_value(case.props.clone()).expect("props");
+    let fixtures: Fixtures =
+        serde_json::from_str(include_str!("panels_sessions_support/resume_picker.json"))
+            .expect("fixtures");
+    let (mut panel, calls) = Panel::mount(
+        fixtures.now,
+        &opening.props,
+        0,
+        fixtures.convs[..opening.props.convs].to_vec(),
+        opening.layout.as_ref().map(panel_layout),
+        Rc::new(fixtures.catalogs),
+    );
+    let mut ink = InkInput::new();
+    let mut index = 0;
+    case.rerun((calls, state(&panel)), |step| {
+        let mut calls = Vec::new();
+        if let Some(answer) = opening.answers.iter().find(|answer| answer.step == index) {
+            calls.extend(panel.act(&answer.act));
+        }
+        calls.extend(ink.step(&mut panel, step.keys.as_deref(), step.wait as f64));
+        index += 1;
+        (calls, state(&panel))
+    })
+}
+
+fn replay(file: &str, name: &str, part: &str) {
     let golden: Golden = load_golden("ui", file);
     let catalogs = Rc::new(golden.catalogs);
     let mut report = Report::default();
+    let mut recorded = Vec::new();
     for case in &golden.cases {
         let what = |step: &str| {
             format!(
@@ -270,6 +353,18 @@ fn replay(file: &str, name: &str) {
             Rc::clone(&catalogs),
         );
         let mut ink = InkInput::new();
+        let mut opening = Opening {
+            props: case.props.clone(),
+            layout: case.panel_layout.clone(),
+            answers: Vec::new(),
+        };
+        let mut keys = KeyCase {
+            case: what(""),
+            props: Value::Null,
+            calls: initial_calls.clone(),
+            state: state(&panel),
+            steps: Vec::new(),
+        };
         report.check(
             || what("initial calls"),
             initial_calls,
@@ -285,9 +380,17 @@ fn replay(file: &str, name: &str) {
         for (index, step) in case.frames.iter().enumerate() {
             let mut got = Vec::new();
             if let Some(act) = &step.act {
-                got.extend(panel.act(act));
+                let (step, act) = (index, act.clone());
+                got.extend(panel.act(&act));
+                opening.answers.push(Answer { step, act });
             }
             got.extend(ink.step(&mut panel, step.write.as_deref(), step.wait));
+            keys.steps.push(KeyStep {
+                keys: step.write.clone(),
+                wait: step.wait as u64,
+                calls: got.clone(),
+                state: state(&panel),
+            });
             report.check(
                 || what(&format!("calls after step {index} {:?}", step.write)),
                 got,
@@ -301,8 +404,15 @@ fn replay(file: &str, name: &str) {
                 &step.frame,
             );
         }
+        keys.props = serde_json::to_value(&opening).expect("props");
+        recorded.push(keys);
     }
     report.finish(name);
+    let folder = format!("ui/resume_picker/{part}");
+    let mut snapshots = Snapshots::new(&folder);
+    snapshots.keys("keys", &recorded);
+    snapshots.finish();
+    rerun_keys(&folder, "keys", rerun);
 }
 
 #[test]
@@ -310,6 +420,7 @@ fn resume_picker_states_match_the_reference_a() {
     replay(
         "panels_sessions_resume_picker_frames_a.json",
         "panels_sessions_resume_picker_frames_a",
+        "frames_a",
     );
 }
 
@@ -318,6 +429,7 @@ fn resume_picker_states_match_the_reference_b() {
     replay(
         "panels_sessions_resume_picker_frames_b.json",
         "panels_sessions_resume_picker_frames_b",
+        "frames_b",
     );
 }
 
@@ -326,6 +438,7 @@ fn resume_picker_key_sequences_match_the_reference_a() {
     replay(
         "panels_sessions_resume_picker_keys_a.json",
         "panels_sessions_resume_picker_keys_a",
+        "keys_a",
     );
 }
 
@@ -334,6 +447,7 @@ fn resume_picker_key_sequences_match_the_reference_b() {
     replay(
         "panels_sessions_resume_picker_keys_b.json",
         "panels_sessions_resume_picker_keys_b",
+        "keys_b",
     );
 }
 
@@ -516,4 +630,71 @@ fn an_answer_after_unmount_is_dropped() {
     );
     panel.settle();
     assert!(!plain(&panel, 100).join("\n").contains("late"));
+}
+
+// Ubume's own: in none of the reference's cases does the last character of a search matter.
+
+/// Opens a picker over the conversations a case's props title, and types its steps.
+fn run_search(case: &KeyCase) -> KeyCase {
+    let titles: Vec<String> = serde_json::from_value(case.props["titles"].clone()).expect("titles");
+    let conversations = titles
+        .iter()
+        .enumerate()
+        .map(|(index, title)| conversation(&format!("chat_{index}"), title, "not a date"))
+        .collect();
+    let (mut panel, calls) = Panel::mount(
+        0.0,
+        &quick_props(false),
+        0,
+        conversations,
+        None,
+        Rc::new(HashMap::new()),
+    );
+    let mut ink = InkInput::new();
+    case.rerun((calls, state(&panel)), |step| {
+        let calls = ink.step(&mut panel, step.keys.as_deref(), step.wait as f64);
+        (calls, state(&panel))
+    })
+}
+
+#[test]
+fn every_character_of_a_search_counts() {
+    let typed = |keys: &str| KeyStep {
+        keys: Some(keys.to_string()),
+        wait: 0,
+        calls: Vec::new(),
+        state: Value::Null,
+    };
+    // Typing "parser" narrows four hits to one only with its last letter; then it is deleted.
+    let word = ["/", "p", "a", "r", "s", "e", "r"];
+    let erase = ["\u{7f}"; 5];
+    let case = run_search(&KeyCase {
+        case: "typed-and-deleted".into(),
+        props: json!({ "titles": [
+            "Paint the header",
+            "Parse the config",
+            "Write release notes",
+            "Parser tests",
+            "Port the diff view",
+        ] }),
+        calls: Vec::new(),
+        state: Value::Null,
+        steps: word
+            .into_iter()
+            .chain(erase)
+            .chain(["\u{1b}[3~", "\r"])
+            .map(typed)
+            .collect(),
+    });
+    let listed = |step: usize| case.steps[step].state["listed"].as_u64();
+    assert_eq!(
+        (listed(5), listed(6), listed(7)),
+        (Some(2), Some(1), Some(2))
+    );
+
+    let folder = "ui/resume_picker/search";
+    let mut snapshots = Snapshots::new(folder);
+    snapshots.keys("keys", &[case]);
+    snapshots.finish();
+    rerun_keys(folder, "keys", run_search);
 }

@@ -21,8 +21,8 @@ use crate::app::state::app_state::RunCapture;
 /// How many submitted prompts a resumed chat restores into composer history.
 const RESTORED_HISTORY_LIMIT: usize = 50;
 
-/// Records the route a conversation is running on in its metadata. The local server and the
-/// reasoning level are recorded only when the route has them.
+/// Records the route a conversation is running on in its metadata. The local server is recorded
+/// only when the route has one; a route without a reasoning level takes the level out.
 pub fn with_route_metadata(
     metadata: &ConversationMetadata,
     route: &ProviderRoute,
@@ -34,9 +34,7 @@ pub fn with_route_metadata(
     if route.local_backend.is_some() {
         next.local_backend = route.local_backend;
     }
-    if let Some(reasoning) = route.reasoning.as_ref().filter(|level| !level.is_empty()) {
-        next.reasoning = Some(reasoning.clone());
-    }
+    next.reasoning = route.reasoning.clone().filter(|level| !level.is_empty());
     next
 }
 
@@ -299,7 +297,7 @@ mod tests {
         );
         assert_eq!(local.local_backend, Some(LocalBackendId::Unsloth));
         assert_eq!(local.reasoning.as_deref(), Some("high"));
-        // A route without them leaves what the conversation had.
+        // Default takes the level out; a route without a server leaves the recorded one.
         let kept = with_route_metadata(
             &local,
             &ProviderRoute {
@@ -315,7 +313,7 @@ mod tests {
             },
         );
         assert_eq!(kept.local_backend, Some(LocalBackendId::Unsloth));
-        assert_eq!(kept.reasoning.as_deref(), Some("high"));
+        assert_eq!(kept.reasoning, None);
     }
 
     #[test]

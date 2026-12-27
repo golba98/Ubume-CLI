@@ -2,6 +2,11 @@
 //! every frame the reference's Ink drew, cell for cell, and the callbacks after every key
 //! (including what the store and the rewind were asked); plus the cases of the colocated
 //! reference test (`WorkbenchPanel.test.tsx`).
+//!
+//! Every replayed case is also recorded without its frames, in `snapshots/ui/workbench_panel/`:
+//! what each key asks for, and the selection, scrolling, search, turn and open views that
+//! follow. The recording is then typed again from what it holds alone, with the session of
+//! `panels_sessions_support/workbench_panel.json`.
 
 mod panel_support;
 mod panels_sessions_support;
@@ -10,19 +15,19 @@ use std::collections::HashMap;
 
 use panel_support::{Driven, InkInput, Recorded, check_frame, theme};
 use panels_sessions_support::{PanelLayoutJson, panel_layout, zone};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use ubume_core::session::types::TimelineEvent;
 use ubume_core::session::workbench::QueuedPrompt;
 use ubume_core::workspace::checkpoints::{FileBoundary, FileCheckpoint, RestoreOperation};
 use ubume_term::input::Key;
-use ubume_testkit::{Report, load_golden};
+use ubume_testkit::{KeyCase, KeyStep, Report, Snapshots, load_golden, rerun_keys};
 use ubume_ui::layout::PanelLayout;
 use ubume_ui::panels::workbench_panel::{
     ChangedFiles, WorkbenchAction, WorkbenchProps, WorkbenchState, WorkbenchView, view,
 };
 
-#[derive(Deserialize, Clone, Default)]
+#[derive(Serialize, Deserialize, Clone, Default)]
 #[serde(rename_all = "camelCase")]
 struct Behavior {
     preview_error: Option<String>,
@@ -31,7 +36,7 @@ struct Behavior {
     operations: Option<Vec<RestoreOperation>>,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct PropsJson {
     view: String,
@@ -67,14 +72,21 @@ struct Case {
     frames: Vec<Step>,
 }
 
+/// The lists a case's props point into.
 #[derive(Deserialize)]
-struct Golden {
+struct Session {
     events: HashMap<String, Vec<TimelineEvent>>,
     queue: Vec<QueuedPrompt>,
     checkpoints: Vec<FileCheckpoint>,
     restored: FileBoundary,
     patches: HashMap<String, String>,
     operations: Vec<RestoreOperation>,
+}
+
+#[derive(Deserialize)]
+struct Golden {
+    #[serde(flatten)]
+    session: Session,
     cases: Vec<Case>,
 }
 
@@ -276,9 +288,95 @@ impl Driven for Panel {
     }
 }
 
-fn replay(file: &str, name: &str) {
+/// What a recording opens the panel with.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Opening {
+    #[serde(flatten)]
+    props: PropsJson,
+    layout: Option<PanelLayoutJson>,
+    zone: i32,
+}
+
+impl Panel {
+    fn open(opening: &Opening, session: &Session) -> Panel {
+        let props = &opening.props;
+        let mut panel = Panel {
+            state: WorkbenchState::new(),
+            view: view_of(&props.view),
+            events: session.events[props.events.as_deref().unwrap_or("none")].clone(),
+            queue: session.queue[..props.queue.unwrap_or(0)].to_vec(),
+            paused: props.paused.unwrap_or(false),
+            checkpoints: session.checkpoints[..props.checkpoints.unwrap_or(0)].to_vec(),
+            restored: props
+                .restored
+                .unwrap_or(false)
+                .then(|| session.restored.clone()),
+            store: props.store.unwrap_or(false),
+            behavior: props.behavior.clone().unwrap_or_default(),
+            offset: opening.zone,
+            layout: opening.layout.as_ref().map(panel_layout),
+            outbox: Vec::new(),
+        };
+        panel.settle();
+        panel
+    }
+
+    /// One thing typed, then the answers to what the panel asked for.
+    fn step(
+        &mut self,
+        ink: &mut InkInput,
+        session: &Session,
+        write: Option<&str>,
+        wait: f64,
+    ) -> Vec<Value> {
+        let mut calls = ink.step(self, write, wait);
+        calls.extend(self.answer(&session.patches, &session.operations));
+        calls
+    }
+}
+
+/// Everything a person could see change.
+fn state(panel: &Panel) -> Value {
+    let workbench = &panel.state;
+    let (selected, first, listed) = workbench.shown(&panel.props(true), panel.layout.as_ref());
+    let preview = workbench.preview().map(|(mode, checkpoint, operations)| {
+        json!({ "mode": mode.id(), "checkpoint": checkpoint, "operations": operations })
+    });
+    json!({
+        "index": workbench.index(),
+        "selected": selected,
+        "first": first,
+        "listed": listed,
+        "turn": workbench.turn(),
+        "query": workbench.query(),
+        "searching": workbench.searching(),
+        "expanded": workbench.expanded(),
+        "patch": workbench.patch().and_then(|patch| patch.lines().next()),
+        "preview": preview,
+        "notice": workbench.notice(),
+        "working": workbench.working(),
+    })
+}
+
+fn rerun(case: &KeyCase) -> KeyCase {
+    let opening: Opening = serde_json::from_value(case.props.clone()).expect("props");
+    let session: Session =
+        serde_json::from_str(include_str!("panels_sessions_support/workbench_panel.json"))
+            .expect("fixtures");
+    let mut panel = Panel::open(&opening, &session);
+    let mut ink = InkInput::new();
+    case.rerun((Vec::new(), state(&panel)), |step| {
+        let wait = step.wait as f64;
+        let calls = panel.step(&mut ink, &session, step.keys.as_deref(), wait);
+        (calls, state(&panel))
+    })
+}
+
+fn replay(file: &str, name: &str, part: &str) {
     let golden: Golden = load_golden("ui", file);
     let mut report = Report::default();
+    let mut recorded = Vec::new();
     for case in &golden.cases {
         let what = |step: &str| {
             format!(
@@ -286,25 +384,12 @@ fn replay(file: &str, name: &str) {
                 case.name, case.theme, case.cols, case.rows
             )
         };
-        let props = &case.props;
-        let mut panel = Panel {
-            state: WorkbenchState::new(),
-            view: view_of(&props.view),
-            events: golden.events[props.events.as_deref().unwrap_or("none")].clone(),
-            queue: golden.queue[..props.queue.unwrap_or(0)].to_vec(),
-            paused: props.paused.unwrap_or(false),
-            checkpoints: golden.checkpoints[..props.checkpoints.unwrap_or(0)].to_vec(),
-            restored: props
-                .restored
-                .unwrap_or(false)
-                .then(|| golden.restored.clone()),
-            store: props.store.unwrap_or(false),
-            behavior: props.behavior.clone().unwrap_or_default(),
-            offset: case.offset,
-            layout: case.panel_layout.as_ref().map(panel_layout),
-            outbox: Vec::new(),
+        let opening = Opening {
+            props: case.props.clone(),
+            layout: case.panel_layout.clone(),
+            zone: case.offset,
         };
-        panel.settle();
+        let mut panel = Panel::open(&opening, &golden.session);
         let mut ink = InkInput::new();
         check_frame(
             &mut report,
@@ -313,9 +398,22 @@ fn replay(file: &str, name: &str) {
             case.columns,
             &case.initial.frame,
         );
+        let mut keys = KeyCase {
+            case: what(""),
+            props: serde_json::to_value(&opening).expect("props"),
+            calls: case.initial.calls.clone(),
+            state: state(&panel),
+            steps: Vec::new(),
+        };
         for (index, step) in case.frames.iter().enumerate() {
-            let mut got = ink.step(&mut panel, step.write.as_deref(), step.wait);
-            got.extend(panel.answer(&golden.patches, &golden.operations));
+            let write = step.write.as_deref();
+            let got = panel.step(&mut ink, &golden.session, write, step.wait);
+            keys.steps.push(KeyStep {
+                keys: step.write.clone(),
+                wait: step.wait as u64,
+                calls: got.clone(),
+                state: state(&panel),
+            });
             report.check(
                 || what(&format!("calls after step {index} {:?}", step.write)),
                 got,
@@ -329,8 +427,14 @@ fn replay(file: &str, name: &str) {
                 &step.frame,
             );
         }
+        recorded.push(keys);
     }
     report.finish(name);
+    let folder = format!("ui/workbench_panel/{part}");
+    let mut snapshots = Snapshots::new(&folder);
+    snapshots.keys("keys", &recorded);
+    snapshots.finish();
+    rerun_keys(&folder, "keys", rerun);
 }
 
 #[test]
@@ -338,6 +442,7 @@ fn workbench_states_match_the_reference_a() {
     replay(
         "panels_sessions_workbench_panel_frames_a.json",
         "panels_sessions_workbench_panel_frames_a",
+        "frames_a",
     );
 }
 
@@ -346,6 +451,7 @@ fn workbench_states_match_the_reference_b() {
     replay(
         "panels_sessions_workbench_panel_frames_b.json",
         "panels_sessions_workbench_panel_frames_b",
+        "frames_b",
     );
 }
 
@@ -354,6 +460,7 @@ fn workbench_key_sequences_match_the_reference_a() {
     replay(
         "panels_sessions_workbench_panel_keys_a.json",
         "panels_sessions_workbench_panel_keys_a",
+        "keys_a",
     );
 }
 
@@ -362,6 +469,7 @@ fn workbench_key_sequences_match_the_reference_b() {
     replay(
         "panels_sessions_workbench_panel_keys_b.json",
         "panels_sessions_workbench_panel_keys_b",
+        "keys_b",
     );
 }
 

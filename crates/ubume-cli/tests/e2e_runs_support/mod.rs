@@ -169,6 +169,7 @@ pub fn prepare(env: &IsolatedEnv, scenario: &Scenario) {
     }
     let _ = std::fs::remove_dir_all(env.project());
     std::fs::create_dir_all(env.project()).expect("project");
+    env.pick_high_level();
     std::fs::write(
         env.home().join(".ubume-settings.json"),
         r#"{"updateCheck":{"enabled":false}}"#,
@@ -851,13 +852,6 @@ pub fn command(
     ))
 }
 
-pub fn file_change(id: &str, path: &str, kind: &str) -> String {
-    out(&format!(
-        r#"{{"type":"item.completed","item":{{"id":"{id}","type":"file_change","changes":[{{"path":{},"kind":"{kind}"}}],"status":"completed"}}}}"#,
-        quoted(path)
-    ))
-}
-
 /// The script of the fake provider: one list of steps per invocation.
 pub fn plan(invocations: &[Vec<String>]) -> String {
     let runs: Vec<String> = invocations
@@ -1027,6 +1021,8 @@ fn sort_tool_activity_keys(text: &str) -> String {
                 if let Some(Value::Array(items)) = map.get_mut("toolActivities") {
                     for item in items.iter_mut() {
                         if let Value::Object(tool) = item {
+                            // The reference saves no row details with a tool's activity.
+                            tool.retain(|key, _| key != "details");
                             let mut pairs: Vec<(String, Value)> =
                                 std::mem::take(tool).into_iter().collect();
                             pairs.sort_by(|a, b| a.0.cmp(&b.0));

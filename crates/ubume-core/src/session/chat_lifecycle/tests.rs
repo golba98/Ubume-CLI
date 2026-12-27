@@ -43,6 +43,7 @@ fn running_tool(id: &str) -> RunToolActivity {
         output: None,
         output_truncated: None,
         stream_seq: None,
+        details: Default::default(),
     }
 }
 

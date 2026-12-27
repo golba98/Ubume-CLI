@@ -26,7 +26,7 @@ use ubume_core::models::codex_model_capabilities::{
     GetCodexModelCapabilitiesOptions, ModelCapabilitySource, ModelCapabilityStatus,
     ModelListResponse, create_fallback_model_capabilities, find_model_capability,
     format_model_capabilities_list, get_preferred_model_from_capabilities,
-    normalize_codex_model_list_responses, normalize_reasoning_for_model_capabilities,
+    normalize_codex_model_list_responses,
 };
 use ubume_testkit::{FakeExecutable, IsolatedEnv, Report, load_golden};
 
@@ -668,23 +668,6 @@ fn fallback_keeps_models_but_does_not_invent_reasoning_support() {
     assert!(!capabilities.models[0].available);
     assert_eq!(capabilities.models[0].supported_reasoning_levels, None);
     assert_eq!(capabilities.models[0].reasoning_level_count, None);
-}
-
-#[test]
-fn normalizes_reasoning_by_keeping_valid_values_and_clamping_invalid_ones() {
-    let capabilities = sample_capabilities();
-    assert_eq!(
-        normalize_reasoning_for_model_capabilities("gpt-5.4", "high", Some(&capabilities)),
-        "high"
-    );
-    assert_eq!(
-        normalize_reasoning_for_model_capabilities(
-            "gpt-5.1-codex-mini",
-            "xhigh",
-            Some(&capabilities)
-        ),
-        "medium"
-    );
 }
 
 #[test]

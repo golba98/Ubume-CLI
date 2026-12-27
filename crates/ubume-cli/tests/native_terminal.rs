@@ -1,6 +1,6 @@
 //! A local model in the terminal interface on the native runtime: a turn that asks before it
 //! writes, seen and answered on the screen, with neither Node nor Bun on the search path. The
-//! screens are those of the reference application.
+//! screens are those of the reference application, but for the row of the call.
 
 #![cfg(unix)]
 
@@ -103,7 +103,7 @@ fn rows(session: &mut PtySession) -> Vec<String> {
             let trimmed = row.trim_end();
             match trimmed.rsplit_once("  ") {
                 Some((rest, time))
-                    if rest.trim_start().starts_with('✓')
+                    if rest.trim_start().starts_with(['✓', '✕'])
                         && time.starts_with(|first: char| first.is_ascii_digit())
                         && time.ends_with('s') =>
                 {
@@ -115,11 +115,36 @@ fn rows(session: &mut PtySession) -> Vec<String> {
         .collect()
 }
 
+/// The reference's screen as this application draws it: a call that needed an approval is one
+/// row there and two in the reference, the agent's, ticked even when the call was refused, and
+/// the approval's (DIVERGENCES 96). The conversation ends two rows higher for it.
+fn with_one_row_for_the_call(mut rows: Vec<String>) -> Vec<String> {
+    let Some(at) = rows
+        .iter()
+        .position(|row| row == "✓ write made.txt  <time>")
+    else {
+        return rows;
+    };
+    let taken: Vec<String> = rows.drain(at + 1..at + 3).collect();
+    match taken[1].as_str() {
+        "✓ write  <time>" => {}
+        "✕  · Permission denied write" => {
+            rows[at] = "✕  · Permission denied write made.txt  <time>".to_string();
+        }
+        other => panic!("not the row of the approval: {other}"),
+    }
+    let composer = rows.iter().rposition(|row| row.starts_with('╭'));
+    let composer = composer.expect("the composer");
+    rows.splice(composer..composer, [String::new(), String::new()]);
+    rows
+}
+
 /// Refuses a file, allows it once, allows it for the run, and returns the screen at every
 /// question and after every answer.
 fn screens(side: Side) -> Vec<Vec<String>> {
     let server = model();
     let mut sandbox = Sandbox::new();
+    sandbox.env.pick_high_level();
     match side {
         Side::Native => sandbox.install_without_node(),
         Side::Reference(_) => {}
@@ -211,14 +236,18 @@ fn approvals_look_and_work_alike_without_node_or_bun() {
         let native = native.join().expect("the native runtime works");
         for (side, other) in others {
             let other = other.join().expect("the other side works");
-            for (stop, (native, other)) in native.iter().zip(&other).enumerate() {
-                assert!(
-                    native == other,
-                    "stop {stop}, native:\n{}\n{side:?}:\n{}",
-                    native.join("\n"),
-                    other.join("\n")
-                );
-            }
+            let other: Vec<_> = other.into_iter().map(with_one_row_for_the_call).collect();
+            let differing: Vec<String> = native
+                .iter()
+                .zip(&other)
+                .enumerate()
+                .filter(|(_, (native, other))| native != other)
+                .map(|(stop, (native, other))| {
+                    let (native, other) = (native.join("\n"), other.join("\n"));
+                    format!("stop {stop}, native:\n{native}\n{side:?}:\n{other}")
+                })
+                .collect();
+            assert!(differing.is_empty(), "{}", differing.join("\n"));
         }
     });
 }

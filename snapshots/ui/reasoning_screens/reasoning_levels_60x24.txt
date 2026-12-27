@@ -1,0 +1,34 @@
+60 columns, 24 rows
+|╭──────────────────────────────────────────────────────────╮
+|│ Select reasoning level                                   │
+|│ > Default (Medium)  ✓                                    │
+|│   Low                                                    │
+|│   Medium                                                 │
+|│   High                                                   │
+|│ ↑↓ move · Enter confirm · Esc close                      │
+|╰──────────────────────────────────────────────────────────╯
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+styles
+0: 0-59 #bb9af7
+1: 0 #bb9af7, 2-7 #bb9af7 bold, 9-17 #bb9af7 bold, 19-23 #bb9af7 bold, 59 #bb9af7
+2: 0 #bb9af7, 2 #bb9af7 bold, 4-10 #bb9af7 bold, 12-19 #bb9af7 bold, 22 #bb9af7 bold, 59 #bb9af7
+3: 0 #bb9af7, 4-6 #9aa5ce, 59 #bb9af7
+4: 0 #bb9af7, 4-9 #9aa5ce, 59 #bb9af7
+5: 0 #bb9af7, 4-7 #9aa5ce, 59 #bb9af7
+6: 0 #bb9af7, 2-3 #565f89, 5-8 #565f89, 10 #565f89, 12-16 #565f89, 18-24 #565f89, 26 #565f89, 28-30 #565f89, 32-36 #565f89, 59 #bb9af7
+7: 0-59 #bb9af7

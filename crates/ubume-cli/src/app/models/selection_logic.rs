@@ -3,15 +3,12 @@
 //! route are we trying", "is this reasoning allowed" and "what went wrong" can be tested
 //! without the application.
 
-use ubume_core::models::codex_model_capabilities::CodexModelCapability;
-use ubume_core::models::reasoning_control::is_supported_reasoning;
 use ubume_core::provider_launcher::local_backend::resolve_local_backend;
 use ubume_core::provider_launcher::types::{LocalBackendId, ProviderId, ProviderWorkspaceConfig};
 use ubume_core::provider_runtime::antigravity::get_agy_model_selector;
 use ubume_core::provider_runtime::failures::{
     ProviderFailure, classify_provider_failure, is_model_failure, model_recovery_message,
 };
-use ubume_core::provider_runtime::types::ReasoningControl;
 use ubume_core::provider_runtime::types::{ProviderBackendKind, ProviderModel, ProviderRoute};
 
 /// Shown when the provider's connection settings changed while a model was being validated.
@@ -39,44 +36,6 @@ pub fn build_candidate_route(
         local_backend: (provider == ProviderId::Local)
             .then(|| resolve_local_backend(config, local_backend)),
     }
-}
-
-/// Activation-time reasoning check: rejects a reasoning setting only when the model
-/// explicitly declares level- or budget-style reasoning that excludes it.
-///
-/// This is deliberately lenient. A model with no declared reasoning control may still be
-/// selected with the session's reasoning, which is then normalized.
-pub fn reasoning_excluded_by_model(
-    capability: Option<&CodexModelCapability>,
-    reasoning: &str,
-) -> bool {
-    let control = capability.and_then(|capability| capability.reasoning_control.as_ref());
-    let Some(control) = control.filter(|_| !reasoning.is_empty()) else {
-        return false;
-    };
-    if !matches!(
-        control,
-        ReasoningControl::Levels { .. } | ReasoningControl::Budget { .. }
-    ) {
-        return false;
-    }
-    !is_supported_reasoning(Some(control), reasoning)
-}
-
-/// `/reasoning` check for the active model: the level must be supported by the model's
-/// reasoning control, or (for models without one) appear in the levels the model advertises.
-/// Stricter than [`reasoning_excluded_by_model`] because the user is explicitly asking for a
-/// level on the current model.
-pub fn reasoning_not_advertised(
-    capability: Option<&CodexModelCapability>,
-    reasoning: &str,
-) -> bool {
-    if let Some(control) = capability.and_then(|capability| capability.reasoning_control.as_ref()) {
-        return !is_supported_reasoning(Some(control), reasoning);
-    }
-    let supported =
-        capability.and_then(|capability| capability.supported_reasoning_levels.as_ref());
-    !supported.is_some_and(|levels| levels.iter().any(|level| level.id == reasoning))
 }
 
 /// What a failed route validation means for the selection.
@@ -159,49 +118,7 @@ pub fn google_reasoning_models(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ubume_core::models::codex_model_capabilities::{
-        ModelCapabilitySource, ReasoningEffortCapability,
-    };
     use ubume_core::provider_runtime::failures::ProviderFailureKind;
-    use ubume_core::provider_runtime::types::ReasoningTransport;
-    use ubume_json::Value;
-
-    fn capability() -> CodexModelCapability {
-        CodexModelCapability {
-            id: "m".to_string(),
-            model: "m".to_string(),
-            label: "m".to_string(),
-            description: None,
-            available: true,
-            hidden: false,
-            is_default: false,
-            default_reasoning_level: None,
-            supported_reasoning_levels: None,
-            reasoning_level_count: None,
-            reasoning_control: None,
-            reasoning_preference: None,
-            source: ModelCapabilitySource::Runtime,
-            raw: Value::Null,
-        }
-    }
-
-    fn levels(ids: &[&str]) -> CodexModelCapability {
-        CodexModelCapability {
-            reasoning_control: Some(ReasoningControl::Levels {
-                levels: ids
-                    .iter()
-                    .map(|id| ReasoningEffortCapability {
-                        id: (*id).to_string(),
-                        label: (*id).to_string(),
-                        description: None,
-                    })
-                    .collect(),
-                r#default: ids[0].to_string(),
-                transport: ReasoningTransport::Parameter,
-            }),
-            ..capability()
-        }
-    }
 
     fn failure(kind: ProviderFailureKind, message: &str) -> ProviderFailure {
         ProviderFailure {
@@ -237,59 +154,6 @@ mod tests {
         );
         assert_eq!(google.local_backend, None);
         assert_eq!(google.reasoning.as_deref(), Some(""));
-    }
-
-    #[test]
-    fn activation_only_rejects_reasoning_a_model_explicitly_excludes() {
-        assert!(reasoning_excluded_by_model(
-            Some(&levels(&["low", "high"])),
-            "xhigh"
-        ));
-        assert!(!reasoning_excluded_by_model(
-            Some(&levels(&["low", "high"])),
-            "high"
-        ));
-        assert!(
-            !reasoning_excluded_by_model(Some(&levels(&["low"])), ""),
-            "no reasoning requested"
-        );
-        assert!(
-            !reasoning_excluded_by_model(None, "xhigh"),
-            "no declared control"
-        );
-        let fixed = CodexModelCapability {
-            reasoning_control: Some(ReasoningControl::Fixed {
-                label: "x".to_string(),
-            }),
-            ..capability()
-        };
-        assert!(!reasoning_excluded_by_model(Some(&fixed), "xhigh"));
-    }
-
-    #[test]
-    fn reasoning_requires_the_level_to_be_supported_or_advertised() {
-        assert!(!reasoning_not_advertised(
-            Some(&levels(&["low", "high"])),
-            "high"
-        ));
-        assert!(reasoning_not_advertised(
-            Some(&levels(&["low", "high"])),
-            "xhigh"
-        ));
-        assert!(
-            reasoning_not_advertised(None, "high"),
-            "unknown model advertises nothing"
-        );
-        let advertised = CodexModelCapability {
-            supported_reasoning_levels: Some(vec![ReasoningEffortCapability {
-                id: "medium".to_string(),
-                label: "Medium".to_string(),
-                description: None,
-            }]),
-            ..capability()
-        };
-        assert!(!reasoning_not_advertised(Some(&advertised), "medium"));
-        assert!(reasoning_not_advertised(Some(&advertised), "high"));
     }
 
     #[test]

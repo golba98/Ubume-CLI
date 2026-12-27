@@ -80,6 +80,7 @@ fn finalized_turn(turn_id: i64) -> Vec<TimelineEvent> {
             output: None,
             output_truncated: None,
             stream_seq: None,
+            details: Default::default(),
         },
     );
     run = complete_run_event(run, Some(5.0), &clock);

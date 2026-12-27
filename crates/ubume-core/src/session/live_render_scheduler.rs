@@ -298,6 +298,7 @@ mod tests {
                 output: None,
                 output_truncated: None,
                 stream_seq: None,
+                details: Default::default(),
             },
         }
     }

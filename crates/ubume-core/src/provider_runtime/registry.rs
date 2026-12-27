@@ -5,6 +5,7 @@
 //! they are values owned by one [`ProviderRegistry`], built once and shared by clones, so
 //! every part of the app that asks sees the same lists and the same sessions.
 
+use std::borrow::Cow;
 use std::ops::Deref;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -27,6 +28,7 @@ use super::local::{LocalRuntime, LocalRuntimeOptions};
 use super::local_harness::lazy_runtime::LazyLocalHarness;
 use super::mistral_vibe::MistralVibeRuntime;
 use super::models::anthropic_fallback_models;
+use super::models::known_claude_model;
 use super::types::{
     ActiveProviderRoute, InventoryFreshness, ModelRefreshState, ProviderBackendKind,
     ProviderChatRequest, ProviderModel, ProviderModelDiscoveryResult, ProviderModelSource,
@@ -49,11 +51,11 @@ use crate::models::model_cache::{
 };
 use crate::models::model_catalog::{CatalogContext, CatalogSnapshot, ModelCatalog};
 use crate::models::model_selection::{is_catalog_model_unavailable, resolve_catalog_model};
-use crate::models::reasoning_control::reconcile_reasoning;
+use crate::models::reasoning_control::{KnownReasoning, ReasoningTool, is_common_reasoning_level};
 use crate::process::process_validation::RealFiles;
 use crate::provider_launcher::provider_identity::LEGACY_GOOGLE_MESSAGE;
 use crate::provider_launcher::types::{
-    ProviderId, ProviderWorkspaceConfig, ProviderWorkspaceOverride,
+    LocalBackendId, ProviderId, ProviderWorkspaceConfig, ProviderWorkspaceOverride,
 };
 use crate::providers::codex_subprocess::CodexSubprocessProvider;
 use crate::providers::types::{
@@ -143,7 +145,8 @@ pub fn get_provider_setup_plan(provider_id: ProviderId, windows: bool) -> Provid
 }
 
 /// The run configuration with the route's model and reasoning, and the provider's own
-/// executable paths when the workspace saved some.
+/// executable paths when the workspace saved some. The level in `runtime` comes from Codex's
+/// configuration, so it stands in for a missing one only on OpenAI.
 pub fn effective_provider_runtime(
     runtime: &ResolvedRuntimeConfig,
     config: &ProviderWorkspaceConfig,
@@ -155,10 +158,11 @@ pub fn effective_provider_runtime(
         .and_then(|providers| providers.get(&route.provider_id));
     let mut effective = runtime.clone();
     effective.model = route.model_id.clone();
-    effective.reasoning_level = route
-        .reasoning
-        .clone()
-        .unwrap_or_else(|| runtime.reasoning_level.clone());
+    effective.reasoning_level = match &route.reasoning {
+        Some(level) => level.clone(),
+        None if route.provider_id == ProviderId::Openai => runtime.reasoning_level.clone(),
+        None => String::new(),
+    };
     if let Some(path) = provider
         .and_then(|provider| provider.antigravity_command_path.clone())
         .filter(|path| !path.is_empty())
@@ -444,6 +448,15 @@ struct Parts {
     /// Refreshes started after a model failure, which the reference's event loop lets finish
     /// before the process ends.
     background: Mutex<Vec<std::thread::JoinHandle<()>>>,
+}
+
+/// What a run says on standard error about the reasoning it is sent with.
+pub(super) fn reasoning_notice(text: String) -> ProviderEvent {
+    ProviderEvent::Progress(BackendProgressUpdate {
+        id: "reasoning-level".to_string(),
+        source: RunProgressSource::Stderr,
+        text,
+    })
 }
 
 /// Every provider runtime of the app, with the model catalog and caches they share. Clones
@@ -995,11 +1008,8 @@ impl ProviderRegistry {
                 model_id: configured.model_id.clone(),
                 backend_kind: configured.backend_kind,
                 reasoning: configured.reasoning.clone().filter(|text| !text.is_empty()),
-                local_backend: (configured.provider_id == ProviderId::Local).then(|| {
-                    configured
-                        .local_backend
-                        .unwrap_or(crate::provider_launcher::types::LocalBackendId::LmStudio)
-                }),
+                local_backend: (configured.provider_id == ProviderId::Local)
+                    .then(|| configured.local_backend.unwrap_or(LocalBackendId::LmStudio)),
             };
             if route.provider_id == ProviderId::Google {
                 let discovery = self.discover_provider_models(ProviderId::Google, None);
@@ -1025,6 +1035,32 @@ impl ProviderRegistry {
             backend_kind: ProviderBackendKind::CodexCliAuth,
             reasoning: Some(options.current_reasoning.clone()),
             local_backend: None,
+        }
+    }
+
+    /// What the prompts of `route` go to, with the settings saved for its provider. For Claude
+    /// it is what [`AnthropicRuntime::resolve_anthropic_execution_backend`] says `run` will do.
+    pub fn reasoning_tool(
+        &self,
+        route: &ProviderRoute,
+        provider_config: Option<&ProviderWorkspaceOverride>,
+    ) -> ReasoningTool {
+        match route.provider_id {
+            ProviderId::Openai => ReasoningTool::Codex,
+            ProviderId::Anthropic => match self
+                .anthropic()
+                .resolve_anthropic_execution_backend(route.backend_kind, provider_config)
+            {
+                ProviderBackendKind::AnthropicApiKey => ReasoningTool::AnthropicApi,
+                _ => ReasoningTool::ClaudeCode,
+            },
+            ProviderId::Google => ReasoningTool::Antigravity,
+            ProviderId::Mistral => ReasoningTool::MistralVibe,
+            ProviderId::Local if route.local_backend == Some(LocalBackendId::Unsloth) => {
+                ReasoningTool::Unsloth
+            }
+            ProviderId::Local => ReasoningTool::LmStudio,
+            ProviderId::CodexaNative | ProviderId::CodexaCupy => ReasoningTool::CodexaNative,
         }
     }
 
@@ -1298,6 +1334,20 @@ impl RoutedProvider {
         {
             runtime.codex_command_path = Some(path);
         }
+        // As for the other providers: what is sent is a level the model offers.
+        if !runtime.reasoning_level.is_empty() {
+            let known =
+                KnownReasoning::from(resolve_catalog_model(&catalog.models, &route.model_id));
+            let requested = std::mem::take(&mut runtime.reasoning_level);
+            runtime.reasoning_level = known.settle(ReasoningTool::Codex, &requested);
+            // The app shows this itself.
+            if options.approval_surface.is_none()
+                && let Some(notice) =
+                    known.moved_notice(&route.model_id, &requested, &runtime.reasoning_level)
+            {
+                handlers.event(reasoning_notice(notice));
+            }
+        }
         let wrapped = FailureHandlers::new(
             handlers,
             &self.registry,
@@ -1352,7 +1402,16 @@ impl RoutedProvider {
             return finished();
         }
         let models: &[ProviderModel] = catalog.as_ref().map_or(&[], |catalog| &catalog.models);
-        let descriptor = resolve_catalog_model(models, &route.model_id);
+        let tool = registry.reasoning_tool(route, provider_config);
+        // A Claude model is looked up as it is for what the app shows.
+        let claude = (route.provider_id == ProviderId::Anthropic)
+            .then(|| known_claude_model(models, &route.model_id, tool))
+            .flatten();
+        let descriptor = match (route.provider_id, &claude) {
+            (ProviderId::Anthropic, Some(Cow::Borrowed(listed))) => Some(*listed),
+            (ProviderId::Anthropic, _) => None,
+            _ => resolve_catalog_model(models, &route.model_id),
+        };
         let freshness = catalog.as_ref().and_then(|catalog| catalog.freshness);
         if route.provider_id == ProviderId::Mistral
             && let Some(descriptor) = descriptor
@@ -1390,18 +1449,12 @@ impl RoutedProvider {
             )));
             return finished();
         }
-        let requested = route
-            .reasoning
-            .clone()
-            .or_else(|| {
-                provider_config
-                    .and_then(|config| config.models.as_ref())
-                    .and_then(|models| models.get(&route.model_id))
-                    .and_then(|entry| entry.reasoning_preference.clone())
-            })
-            .unwrap_or_default();
+        // The level was settled when it was picked. This list of models may be newer. A name
+        // that no provider uses can only be a mistake.
+        let requested = route.reasoning.clone().unwrap_or_default();
         if route.provider_id == ProviderId::Anthropic
             && !requested.is_empty()
+            && !is_common_reasoning_level(&requested)
             && !model_supports_claude_effort(
                 &route.model_id,
                 Some(&requested),
@@ -1414,23 +1467,33 @@ impl RoutedProvider {
             )));
             return finished();
         }
-        let effective_reasoning = if matches!(
-            route.provider_id,
-            ProviderId::Google | ProviderId::Anthropic
-        ) {
-            requested.clone()
-        } else if let Some(control) = descriptor.and_then(|model| model.reasoning_control.as_ref())
-        {
-            reconcile_reasoning(Some(control), &requested)
-        } else if descriptor
-            .and_then(|model| model.supported_reasoning_levels.as_ref())
-            .is_some_and(|levels| levels.iter().any(|level| level.id == requested))
-        {
-            requested.clone()
+        let known = KnownReasoning::from(claude.as_deref().or(descriptor));
+        let level = if requested.is_empty() {
+            String::new()
         } else {
-            descriptor
-                .and_then(|model| model.default_reasoning_level.clone())
-                .unwrap_or_default()
+            known.settle(tool, &requested)
+        };
+        // The app shows this itself, as soon as it has the new list.
+        let notice = known
+            .moved_notice(&route.model_id, &requested, &level)
+            .or_else(|| {
+                // `ubume exec` has just asked for the list, so nothing more is on its way.
+                // Only the Claude API: the others are as silent as before.
+                let unsent = tool == ReasoningTool::AnthropicApi
+                    && known.is_unknown()
+                    && !requested.is_empty();
+                unsent
+                    .then(|| known.no_choice(tool, &route.model_id, ""))
+                    .flatten()
+            });
+        if options.approval_surface.is_none()
+            && let Some(notice) = notice
+        {
+            handlers.event(reasoning_notice(notice));
+        }
+        let settled = ProviderRoute {
+            reasoning: Some(level).filter(|level| !level.is_empty()),
+            ..route.clone()
         };
         let wrapped = FailureHandlers::new(
             handlers,
@@ -1449,11 +1512,8 @@ impl RoutedProvider {
                 antigravity_command_path: provider_config
                     .and_then(|config| config.antigravity_command_path.clone()),
                 image_attachments: options.image_attachments,
-                route: ProviderRoute {
-                    reasoning: Some(effective_reasoning).filter(|text| !text.is_empty()),
-                    ..route.clone()
-                },
-                runtime: effective_provider_runtime(&options.runtime, &self.config, route),
+                runtime: effective_provider_runtime(&options.runtime, &self.config, &settled),
+                route: settled,
                 workspace_root: options.workspace_root,
                 project_instructions: Tri::from(options.project_instructions),
                 local_config: if local {

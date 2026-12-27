@@ -5,7 +5,8 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, OnceLock};
+use std::time::{Duration, SystemTime};
 
 use regex::Regex;
 use sha2::{Digest, Sha256};
@@ -17,7 +18,9 @@ use super::{CheckpointFile, FileBoundary, FileCheckpoint, RestoreOperation};
 use crate::clock::{Clock, SystemClock};
 use crate::host::Host;
 use crate::path::Flavor;
+use crate::process::command_runner::{CommandSpec, CommandStatus, run_command_to_completion};
 use crate::provider_runtime::failures::js_string_to_number;
+use crate::shared::github_diagnostics::SAFE_GIT_FLAGS;
 use crate::workspace::app_data::resolve_ubume_workspace_data_dir;
 use crate::workspace::conversation_store::json_error::parse_json;
 use crate::workspace::workspace_files::{
@@ -33,6 +36,11 @@ const STORE_LIMIT: usize = 256 * FILE_TEXT_LIMIT;
 const CAPTURE_BATCH: usize = 32;
 /// What a patch says when the diff ran out of time.
 const TOO_COMPLEX: &str = "Diff too complex to display within the time limit.";
+
+/// How long Git may take to say whether it lists a file.
+const LIST_LIMIT_MS: f64 = 2000.0;
+/// File times are coarser than the clock on some systems.
+const TIME_GRAIN: Duration = Duration::from_millis(20);
 
 static CONVERSATION: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^chat_[A-Za-z0-9-]+$").expect("a valid pattern"));
@@ -172,6 +180,9 @@ pub struct CheckpointStore {
     flavor: Flavor,
     git: Option<String>,
     clock: Arc<dyn Clock>,
+    host: Host,
+    /// When the first capture of this store began.
+    captured: OnceLock<SystemTime>,
 }
 
 impl std::fmt::Debug for CheckpointStore {
@@ -206,6 +217,8 @@ impl CheckpointStore {
             flavor: host.flavor(),
             git: Some("git".to_string()),
             clock: Arc::new(SystemClock),
+            host: host.clone(),
+            captured: OnceLock::new(),
         })
     }
 
@@ -260,6 +273,7 @@ impl CheckpointStore {
     /// boundary and store limits. Skipped paths are listed, and the boundary is marked
     /// incomplete when a file could not be read or did not fit.
     pub fn capture(&self) -> Result<FileBoundary, String> {
+        self.captured.get_or_init(SystemTime::now);
         let mut boundary = FileBoundary {
             files: indexmap::IndexMap::new(),
             complete: true,
@@ -385,6 +399,84 @@ impl CheckpointStore {
             Ok(candidate) => candidate,
             Err(failure) if failure.missing => Candidate::Absent,
             Err(_) => Candidate::Error(path.to_string()),
+        }
+    }
+
+    /// What one path held at a boundary: `Some(Some(text))`, `Some(None)` when there was no
+    /// such file, and `None` when the boundary does not say: the file was too large, not text
+    /// or not captured, or it is one a capture leaves out. `walked` keeps the listing of a
+    /// folder without Git from one path to the next.
+    pub fn content_at(
+        &self,
+        boundary: &FileBoundary,
+        path: &str,
+        walked: &mut Option<Vec<String>>,
+    ) -> Option<Option<String>> {
+        if let Some(file) = file_at(boundary, path) {
+            let bytes = self.bytes(file).ok()?;
+            return String::from_utf8(bytes).ok().map(Some);
+        }
+        // An incomplete boundary may have missed the file, as one not yet captured has.
+        let absent = boundary.complete
+            && !boundary.skipped.iter().any(|skipped| skipped == path)
+            && self.lists(path, walked)
+            && !self.older_than_capture(path);
+        absent.then_some(None)
+    }
+
+    /// Whether a capture would list `path` as it is now. Ignored files, those of nested
+    /// repositories and other spellings of a name are not listed, so a boundary without them
+    /// does not mean they were not there.
+    fn lists(&self, path: &str, walked: &mut Option<Vec<String>>) -> bool {
+        if let Some(git) = &self.git {
+            let listing = [
+                "--literal-pathspecs",
+                "-c",
+                "core.quotepath=false",
+                "ls-files",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+                "--",
+                path,
+            ];
+            let spec = CommandSpec {
+                executable: git.clone(),
+                args: SAFE_GIT_FLAGS
+                    .iter()
+                    .chain(&listing)
+                    .map(|arg| (*arg).to_string())
+                    .collect(),
+                cwd: self.workspace.clone(),
+                timeout_ms: Some(LIST_LIMIT_MS),
+                ..CommandSpec::default()
+            };
+            match run_command_to_completion(spec, &self.host) {
+                // A name Git has to quote matches nothing, which is the safe answer.
+                Ok(result) if result.status == CommandStatus::Completed => {
+                    return result.stdout.lines().any(|file| file == path);
+                }
+                // The walk knows less than Git does, so it does not stand in for a slow one.
+                Ok(result) if result.status == CommandStatus::Timeout => return false,
+                _ => {}
+            }
+        }
+        walked
+            .get_or_insert_with(|| {
+                list_workspace_files_with(&self.workspace, None, self.flavor).unwrap_or_default()
+            })
+            .iter()
+            .any(|file| file == path)
+    }
+
+    /// Whether the file at `path` was made before the capture began: it was left out then,
+    /// for being ignored, and is not new. Not every file system says when a file was made.
+    fn older_than_capture(&self, path: &str) -> bool {
+        let file = self.join(&[&self.workspace, path]);
+        let made = fs::symlink_metadata(file).and_then(|metadata| metadata.created());
+        match (made, self.captured.get()) {
+            (Ok(made), Some(captured)) => made + TIME_GRAIN < *captured,
+            _ => false,
         }
     }
 

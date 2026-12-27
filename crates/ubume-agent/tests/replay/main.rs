@@ -32,10 +32,7 @@ fn load(name: &str) -> Scenario {
 /// outside to write to, Landlock refuses the write, and programs word the two differently.
 fn system() -> String {
     let folder = std::env::temp_dir().to_string_lossy().into_owned();
-    let policy = SandboxPolicy {
-        mode: SandboxMode::WorkspaceWrite,
-        workspace_root: folder,
-    };
+    let policy = SandboxPolicy::new(SandboxMode::WorkspaceWrite, folder);
     let program = env!("CARGO_BIN_EXE_ubume-agent").to_string();
     let sandbox = ShellSandbox::new(Host::current(), program);
     let confined = sandbox.confine(&policy, "replay", vec!["true".to_string()]);
@@ -84,7 +81,25 @@ fn check_reference(name: &str) {
 
 fn check_native(name: &str) {
     let scenario = load(name);
-    check(name, &scenario, &replay(&Runtime::Native, &scenario));
+    let mut recording = replay(&Runtime::Native, &scenario);
+    without_fingerprints(&mut recording);
+    check(name, &scenario, &recording);
+}
+
+/// A Messages answer is saved with the fingerprint of what it rested on, which the reference
+/// did not keep. Only that key is taken out; everything else is compared.
+fn without_fingerprints(value: &mut Value) {
+    if let Some(response) = value.pointer_mut("/replayState/response")
+        && response["api"] == "anthropic-messages"
+        && let Some(response) = response.as_object_mut()
+    {
+        response.shift_remove("prefix");
+    }
+    match value {
+        Value::Array(items) => items.iter_mut().for_each(without_fingerprints),
+        Value::Object(fields) => fields.values_mut().for_each(without_fingerprints),
+        _ => {}
+    }
 }
 
 /// One test for each scenario in a module named after the runtime.

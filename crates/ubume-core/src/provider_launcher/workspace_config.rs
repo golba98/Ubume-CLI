@@ -17,6 +17,7 @@ use ubume_json::{Object, Tri, Value};
 use ubume_text::js;
 
 use super::local_backend::resolve_local_backend;
+use super::local_connection::local_backend_settings;
 use super::provider_identity::resolve_provider_identity;
 use super::registry::is_known_provider_id;
 use super::types::{
@@ -964,10 +965,158 @@ pub fn set_provider_default_reasoning(
     }
     let mut providers = config.providers.clone().unwrap_or_default();
     providers.insert(provider_id, provider);
-    ProviderWorkspaceConfig {
+    let mut next = ProviderWorkspaceConfig {
         providers: Some(providers),
         ..config.clone()
+    };
+    if let Some(model) = &current_model {
+        forget_family_picks(&mut next, provider_id, model);
     }
+    next
+}
+
+/// The reasoning last picked for one model of a provider, as it was saved: empty when Default
+/// was picked, `None` when nothing was. For Local it is what was picked for that model on that
+/// server.
+pub fn saved_model_reasoning(
+    config: &ProviderWorkspaceConfig,
+    provider_id: ProviderId,
+    model_id: &str,
+    local_backend: Option<LocalBackendId>,
+) -> Option<String> {
+    let provider = config
+        .providers
+        .as_ref()
+        .and_then(|providers| providers.get(&provider_id));
+    let backend =
+        (provider_id == ProviderId::Local).then(|| resolve_local_backend(config, local_backend));
+    let of_the_server = backend.map(|backend| local_backend_settings(provider, backend));
+    let from_settings = of_the_server.as_ref().or(provider).and_then(|settings| {
+        settings
+            .models
+            .as_ref()
+            .and_then(|models| models.get(model_id))
+            .and_then(|model| model.reasoning_preference.clone())
+            .or_else(|| {
+                settings
+                    .current_reasoning
+                    .clone()
+                    .filter(|_| settings.current_model.as_deref() == Some(model_id))
+            })
+    });
+    // A model's own entry is written with every pick, the route only with some of them, so the
+    // route counts where there is no entry.
+    from_settings.or_else(|| {
+        let route = config.active_route.as_ref()?;
+        let same_server = backend
+            .is_none_or(|backend| resolve_local_backend(config, route.local_backend) == backend);
+        route
+            .reasoning
+            .clone()
+            .filter(|_| route.provider_id == provider_id && route.model_id == model_id)
+            .filter(|_| same_server)
+    })
+}
+
+/// The part of an Antigravity model's id before its level (`gemini-3-pro` of
+/// `gemini-3-pro-high`): ids with the same one are one model at different levels.
+pub fn effort_family(model_id: &str) -> Option<&str> {
+    let (family, level) = model_id.rsplit_once('-')?;
+    ["low", "medium", "high", "xhigh", "max"]
+        .iter()
+        .any(|known| level.eq_ignore_ascii_case(known))
+        .then_some(family)
+}
+
+/// Takes out what was picked for the other names of `model_id`'s Antigravity family, so that
+/// the family has one level: the last one chosen.
+fn forget_family_picks(
+    config: &mut ProviderWorkspaceConfig,
+    provider_id: ProviderId,
+    model_id: &str,
+) {
+    if provider_id != ProviderId::Google {
+        return;
+    }
+    let Some(family) = effort_family(model_id) else {
+        return;
+    };
+    let sibling = |other: &str| other != model_id && effort_family(other) == Some(family);
+    let provider = config
+        .providers
+        .as_mut()
+        .and_then(|providers| providers.get_mut(&provider_id));
+    if let Some(provider) = provider {
+        for (id, entry) in provider.models.iter_mut().flatten() {
+            if sibling(id) {
+                entry.reasoning_preference = None;
+            }
+        }
+        if provider.current_model.as_deref().is_some_and(sibling) {
+            provider.current_reasoning = None;
+        }
+    }
+    if let Some(route) = &mut config.active_route
+        && route.provider_id == provider_id
+        && sibling(&route.model_id)
+    {
+        route.reasoning = None;
+    }
+}
+
+/// Saves the reasoning picked for one model, whichever model the provider uses now. The
+/// provider's current reasoning and the active route change only where they are about this model.
+pub fn set_model_reasoning(
+    config: &ProviderWorkspaceConfig,
+    provider_id: ProviderId,
+    model_id: &str,
+    local_backend: Option<LocalBackendId>,
+    reasoning: &str,
+) -> ProviderWorkspaceConfig {
+    let mut next = config.clone();
+    let backend =
+        (provider_id == ProviderId::Local).then(|| resolve_local_backend(config, local_backend));
+    let owns_provider_table =
+        backend.is_none_or(|backend| resolve_local_backend(config, None) == backend);
+    let in_table = |models: &mut Option<IndexMap<String, ProviderModelWorkspaceOverride>>| {
+        let mut table = models.take().unwrap_or_default();
+        let entry = ProviderModelWorkspaceOverride {
+            reasoning_preference: Some(reasoning.to_string()),
+            ..table.get(model_id).cloned().unwrap_or_default()
+        };
+        set_keyed(&mut table, model_id, entry);
+        *models = Some(table);
+    };
+    let mut providers = next.providers.take().unwrap_or_default();
+    let mut provider = providers.get(&provider_id).cloned().unwrap_or_default();
+    if let Some(backend) = backend {
+        let mut backends = provider.backends.take().unwrap_or_default();
+        let mut settings = backends.get(&backend).cloned().unwrap_or_default();
+        in_table(&mut settings.models);
+        if settings.current_model.as_deref() == Some(model_id) {
+            settings.current_reasoning = Some(reasoning.to_string());
+        }
+        backends.insert(backend, settings);
+        provider.backends = Some(backends);
+    }
+    if owns_provider_table {
+        in_table(&mut provider.models);
+        if provider.current_model.as_deref() == Some(model_id) {
+            provider.current_reasoning = Some(reasoning.to_string());
+        }
+    }
+    providers.insert(provider_id, provider);
+    next.providers = Some(providers);
+    if let Some(route) = &mut next.active_route
+        && route.provider_id == provider_id
+        && route.model_id == model_id
+        && backend
+            .is_none_or(|backend| resolve_local_backend(config, route.local_backend) == backend)
+    {
+        route.reasoning = Some(reasoning.to_string());
+    }
+    forget_family_picks(&mut next, provider_id, model_id);
+    next
 }
 
 /// Records a routable selection. A Local route also saves its server as the Local

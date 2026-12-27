@@ -13,6 +13,7 @@ use ubume_text::js;
 use crate::env::{Env, Platform};
 use crate::host::Host;
 use crate::process::command_runner::child_environment;
+use crate::process::start;
 use crate::terminal::external_editor::{make_temp_dir, remove_temp_dir, temp_dir};
 
 crate::string_enum! {
@@ -71,16 +72,16 @@ pub fn build_osc52_sequence(text: &str, tmux: bool) -> String {
 /// Runs `command` with `text` on its standard input and nothing else attached; true when
 /// it exited with 0.
 pub fn spawn_text(command: &str, args: &[&str], text: &str, host: &Host) -> bool {
-    let child = Command::new(command)
+    let mut command = Command::new(command);
+    command
         .args(args)
         .current_dir(&host.cwd)
         .env_clear()
         .envs(child_environment(None, host).iter())
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
-    let Ok(mut child) = child else {
+        .stderr(Stdio::null());
+    let Ok(mut child) = start::spawn(&mut command) else {
         return false;
     };
     if let Some(mut stdin) = child.stdin.take() {
@@ -174,18 +175,18 @@ pub type RunBufferFn<'a> = &'a dyn Fn(&str, &[String]) -> Result<Vec<u8>, String
 /// Runs `file` with `args`, collecting standard output up to the image limit plus a margin.
 pub fn run_buffer(file: &str, args: &[String], host: &Host) -> Result<Vec<u8>, String> {
     let limit = MAX_CLIPBOARD_IMAGE_BYTES + 1024;
-    let mut child = Command::new(file)
+    let mut command = Command::new(file);
+    command
         .args(args)
         .current_dir(&host.cwd)
         .env_clear()
         .envs(child_environment(None, host).iter())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| {
-            crate::process::command_runner::launch_failure(&error, file, file).message
-        })?;
+        .stderr(Stdio::piped());
+    let mut child = start::spawn(&mut command).map_err(|error| {
+        crate::process::command_runner::launch_failure(&error, file, file).message
+    })?;
     let stderr_reader = child.stderr.take().map(|mut pipe| {
         std::thread::spawn(move || {
             let mut bytes = Vec::new();

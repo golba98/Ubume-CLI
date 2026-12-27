@@ -362,11 +362,6 @@ pub fn resolve_runtime_config(config: &RuntimeConfig, platform: Platform) -> Res
         .approval_policy
         .resolved()
         .unwrap_or_else(|| inherited_approval_policy(normalized.mode));
-    let reasoning_level = if normalized.reasoning_level.is_empty() {
-        DEFAULT_REASONING_LEVEL.to_string()
-    } else {
-        normalized.reasoning_level
-    };
     ResolvedRuntimeConfig {
         provider: normalized.provider,
         model: normalized.model,
@@ -378,7 +373,7 @@ pub fn resolve_runtime_config(config: &RuntimeConfig, platform: Platform) -> Res
         codex_command_path: normalized
             .codex_command_path
             .filter(|path| !path.is_empty()),
-        reasoning_level,
+        reasoning_level: normalized.reasoning_level,
         policy: ResolvedRuntimePolicy {
             approval_policy,
             sandbox_mode,
@@ -557,16 +552,18 @@ pub fn format_runtime_status(
     lines.join("\n")
 }
 
-/// The `-c key=value` arguments that pass a settled configuration to the Codex CLI.
+/// The `-c key=value` arguments that pass a settled configuration to the Codex CLI. Without a
+/// reasoning level none is passed, so Codex uses its own.
 pub fn build_codex_config_overrides(runtime: &ResolvedRuntimeConfig) -> Vec<String> {
     let policy = &runtime.policy;
-    let mut overrides = vec![
-        format!(
+    let mut overrides = Vec::new();
+    if !runtime.reasoning_level.is_empty() {
+        overrides.push(format!(
             "model_reasoning_effort={}",
             ubume_json::stringify(&ubume_json::Value::String(runtime.reasoning_level.clone()))
-        ),
-        format!("approval_policy={}", policy.approval_policy.id()),
-    ];
+        ));
+    }
+    overrides.push(format!("approval_policy={}", policy.approval_policy.id()));
     if policy.network_access {
         overrides.push("sandbox_workspace_write.network_access=true".to_string());
     }

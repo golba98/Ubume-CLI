@@ -1,0 +1,1425 @@
+{"case":"keys-diff-session-0 purple 100x22 ","props":{"view":"diff","events":null,"queue":null,"paused":null,"checkpoints":2,"restored":null,"store":true,"behavior":null,"layout":{"mode":"compact","availableRows":13,"availableCols":95},"zone":0},"state":{"index":0,"selected":"a.txt","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[C","state":{"index":0,"selected":"a.txt","first":0,"listed":2,"turn":0,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":""}
+{"keys":"c"}
+{"keys":"/need"}
+{"keys":"\u001b[6~"}
+{"keys":"\u001b[3~"}
+{"keys":"\u001b[F"}
+{"keys":"\u001b[Z"}
+{"keys":" "}
+{"keys":"\r","calls":["patch:a.txt"],"state":{"index":0,"selected":"a.txt","first":0,"listed":2,"turn":0,"query":null,"searching":false,"expanded":[],"patch":"--- a.txt","preview":null,"notice":"","working":false}}
+{"keys":"tool"}
+{"keys":"q"}
+{"keys":"["}
+{"keys":"e"}
+{"keys":"j"}
+{"keys":"q"}
+{"keys":"\r\u001b[3~d"}
+{"keys":"need"}
+{"case":"keys-diff-session-1 mono 100x22 ","props":{"view":"diff","events":null,"queue":null,"paused":null,"checkpoints":2,"restored":null,"store":true,"behavior":null,"layout":{"mode":"compact","availableRows":13,"availableCols":95},"zone":0},"state":{"index":0,"selected":"a.txt","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u0001"}
+{"keys":"\u001b[D"}
+{"keys":"q"}
+{"keys":"q"}
+{"keys":"tool"}
+{"keys":"\r","calls":["patch:a.txt"],"state":{"index":0,"selected":"a.txt","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":"--- a.txt","preview":null,"notice":"","working":false}}
+{"keys":"j"}
+{"keys":"/need"}
+{"keys":"\u001b[C"}
+{"keys":"/"}
+{"keys":"\u001b[Z"}
+{"keys":"\u001b[C"}
+{"keys":"\u001b[6~","state":{"index":0,"selected":"a.txt","first":8,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":"--- a.txt","preview":null,"notice":"","working":false}}
+{"keys":"\r\u001b[As","state":{"index":0,"selected":"a.txt","first":7,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":"--- a.txt","preview":null,"notice":"","working":false}}
+{"keys":"\u001b[H"}
+{"keys":"\u001b[C"}
+{"keys":"\u001b[A","state":{"index":0,"selected":"a.txt","first":6,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":"--- a.txt","preview":null,"notice":"","working":false}}
+{"keys":"\u001b[Z"}
+{"case":"keys-diff-session-2 black 100x22 ","props":{"view":"diff","events":null,"queue":null,"paused":null,"checkpoints":2,"restored":null,"store":true,"behavior":null,"layout":{"mode":"compact","availableRows":13,"availableCols":95},"zone":0},"state":{"index":0,"selected":"a.txt","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"][\u001b[A"}
+{"keys":"\u001b[D"}
+{"keys":"f"}
+{"keys":"\u001b[A"}
+{"keys":"]"}
+{"keys":"d"}
+{"keys":"\u001b[D"}
+{"keys":" "}
+{"keys":"j","state":{"index":1,"selected":"b.txt","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"é"}
+{"keys":"\rs/"}
+{"keys":"/user"}
+{"keys":"j","state":{"index":2,"selected":"new.txt","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b","wait":60,"calls":["close"]}
+{"keys":""}
+{"keys":"日本"}
+{"keys":"d"}
+{"keys":"q"}
+{"case":"keys-diff-session-0 nordic 40x12 ","props":{"view":"diff","events":null,"queue":null,"paused":null,"checkpoints":2,"restored":null,"store":true,"behavior":null,"layout":{"mode":"compact","availableRows":4,"availableCols":35},"zone":0},"state":{"index":0,"selected":"a.txt","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\rk\u001b[F"}
+{"keys":"tool"}
+{"keys":"/ "}
+{"keys":"\u001b[5~"}
+{"keys":"/a"}
+{"keys":"\u001b[B","state":{"index":1,"selected":"b.txt","first":1,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"/e"}
+{"keys":"c\u001b[3~["}
+{"keys":"x"}
+{"keys":"\u001b[C","state":{"index":0,"selected":"a.txt","first":0,"listed":2,"turn":0,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"j","state":{"index":1,"selected":"new.txt","first":1,"listed":2,"turn":0,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"/\u0001"}
+{"keys":"qsk"}
+{"keys":"\u001b[5~"}
+{"keys":"b"}
+{"keys":"\u001b[A","state":{"index":0,"selected":"a.txt","first":0,"listed":2,"turn":0,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"k"}
+{"keys":"\u001b[B","state":{"index":1,"selected":"new.txt","first":1,"listed":2,"turn":0,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"case":"keys-diff-session-1 dracula 40x12 ","props":{"view":"diff","events":null,"queue":null,"paused":null,"checkpoints":2,"restored":null,"store":true,"behavior":null,"layout":{"mode":"compact","availableRows":4,"availableCols":35},"zone":0},"state":{"index":0,"selected":"a.txt","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"e"}
+{"keys":"\t\u001b[Aq"}
+{"keys":"\u001b[A"}
+{"keys":"]"}
+{"keys":"\u001b[H"}
+{"keys":"\u001b[B","state":{"index":1,"selected":"b.txt","first":1,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[A","state":{"index":0,"selected":"a.txt","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[B","state":{"index":1,"selected":"b.txt","first":1,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"c"}
+{"keys":"/user"}
+{"keys":"  "}
+{"keys":"["}
+{"keys":"]"}
+{"keys":"\r","calls":["patch:b.txt"],"state":{"index":1,"selected":"b.txt","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":"--- b.txt","preview":null,"notice":"","working":false}}
+{"keys":"\u001b[A"}
+{"keys":"\u001b[A"}
+{"keys":"\u001b[6~","state":{"index":1,"selected":"b.txt","first":1,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":"--- b.txt","preview":null,"notice":"","working":false}}
+{"keys":"/\u0001"}
+{"case":"keys-diff-session-2 gruvbox 40x12 ","props":{"view":"diff","events":null,"queue":null,"paused":null,"checkpoints":2,"restored":null,"store":true,"behavior":null,"layout":{"mode":"compact","availableRows":4,"availableCols":35},"zone":0},"state":{"index":0,"selected":"a.txt","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"/need"}
+{"keys":"]"}
+{"keys":"need"}
+{"keys":"\u001b[B","state":{"index":1,"selected":"b.txt","first":1,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[D","state":{"index":0,"selected":"a.txt","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"b"}
+{"keys":"]"}
+{"keys":"\u001b[D\u001b[Zb"}
+{"keys":"\u001b[B","state":{"index":1,"selected":"b.txt","first":1,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[Z"}
+{"keys":"j","state":{"index":2,"selected":"new.txt","first":2,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"f"}
+{"keys":"/\u0001"}
+{"keys":"q"}
+{"keys":"/a"}
+{"keys":"\u001b[D","state":{"index":0,"selected":"a.txt","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"j","state":{"index":1,"selected":"b.txt","first":1,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[C","state":{"index":0,"selected":"a.txt","first":0,"listed":2,"turn":0,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"case":"keys-diff-session-0 ocean 20x8 ","props":{"view":"diff","events":null,"queue":null,"paused":null,"checkpoints":2,"restored":null,"store":true,"behavior":null,"layout":{"mode":"compact","availableRows":1,"availableCols":15},"zone":0},"state":{"index":0,"selected":"a.txt","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u0001"}
+{"keys":"\u001b","wait":60,"calls":["close"]}
+{"keys":"/\u0001"}
+{"keys":"\u001b","wait":60}
+{"keys":"/é"}
+{"keys":"\u001b[D"}
+{"keys":"d"}
+{"keys":"s"}
+{"keys":"\u001b","wait":60}
+{"keys":"e"}
+{"keys":"x"}
+{"keys":"d"}
+{"keys":"\u001b[Z"}
+{"keys":""}
+{"keys":"s"}
+{"keys":"j","state":{"index":1,"selected":"b.txt","first":1,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[5~"}
+{"keys":"\u001b[H"}
+{"case":"keys-diff-session-1 dark 20x8 ","props":{"view":"diff","events":null,"queue":null,"paused":null,"checkpoints":2,"restored":null,"store":true,"behavior":null,"layout":{"mode":"compact","availableRows":1,"availableCols":15},"zone":0},"state":{"index":0,"selected":"a.txt","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b","wait":60,"calls":["close"]}
+{"keys":"\u001b[D"}
+{"keys":"\u001b[D"}
+{"keys":"q"}
+{"keys":"\r"}
+{"keys":"tool"}
+{"keys":"\u001b[De"}
+{"keys":"/tool"}
+{"keys":"\u001b[H"}
+{"keys":"\u001b[C"}
+{"keys":"\t"}
+{"keys":"\u001b[C","state":{"index":0,"selected":"a.txt","first":0,"listed":2,"turn":0,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[B","state":{"index":1,"selected":"new.txt","first":1,"listed":2,"turn":0,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"日本"}
+{"keys":"]"}
+{"keys":"c"}
+{"keys":"/\u0001"}
+{"keys":"k","state":{"index":0,"selected":"a.txt","first":0,"listed":2,"turn":0,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"case":"keys-diff-session-2 purple 20x8 ","props":{"view":"diff","events":null,"queue":null,"paused":null,"checkpoints":2,"restored":null,"store":true,"behavior":null,"layout":{"mode":"compact","availableRows":1,"availableCols":15},"zone":0},"state":{"index":0,"selected":"a.txt","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":" "}
+{"keys":""}
+{"keys":"\u001b[D"}
+{"keys":"b"}
+{"keys":"\r","calls":["patch:a.txt"],"state":{"index":0,"selected":"a.txt","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":"--- a.txt","preview":null,"notice":"","working":false}}
+{"keys":"\u001b[5~fb"}
+{"keys":"\u001b[A"}
+{"keys":"\u001b[5~"}
+{"keys":"["}
+{"keys":"/\u0001"}
+{"keys":"d"}
+{"keys":"a"}
+{"keys":"\u001b","wait":60,"state":{"index":0,"selected":"a.txt","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[H"}
+{"keys":"c"}
+{"keys":"\u001b[A"}
+{"keys":"b"}
+{"keys":"\u001b[C"}
+{"case":"keys-diff-session-0 mono 120x40 ","props":{"view":"diff","events":null,"queue":null,"paused":null,"checkpoints":2,"restored":null,"store":true,"behavior":null,"layout":{"mode":"regular","availableRows":21,"availableCols":113},"zone":0},"state":{"index":0,"selected":"a.txt","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[A"}
+{"keys":"\u001b[Dd\u001b[Z"}
+{"keys":"\u001b","wait":60,"calls":["close"]}
+{"keys":" "}
+{"keys":"/need"}
+{"keys":"\u001b[B"}
+{"keys":"d"}
+{"keys":"tool"}
+{"keys":"\u001b[Z"}
+{"keys":"\u001b[A"}
+{"keys":"\u001b[Z"}
+{"keys":"\r","calls":["patch:a.txt"],"state":{"index":0,"selected":"a.txt","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":"--- a.txt","preview":null,"notice":"","working":false}}
+{"keys":" "}
+{"keys":"/"}
+{"keys":"\u001b[B","state":{"index":0,"selected":"a.txt","first":1,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":"--- a.txt","preview":null,"notice":"","working":false}}
+{"keys":"\u001b[6~","state":{"index":0,"selected":"a.txt","first":17,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":"--- a.txt","preview":null,"notice":"","working":false}}
+{"keys":"\u001b[D"}
+{"keys":"]"}
+{"case":"keys-diff-session-1 black 120x40 ","props":{"view":"diff","events":null,"queue":null,"paused":null,"checkpoints":2,"restored":null,"store":true,"behavior":null,"layout":{"mode":"regular","availableRows":21,"availableCols":113},"zone":0},"state":{"index":0,"selected":"a.txt","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"/need"}
+{"keys":"d"}
+{"keys":"/need"}
+{"keys":"\u0001"}
+{"keys":"q"}
+{"keys":"/日本"}
+{"keys":"k"}
+{"keys":"\u001b","wait":60,"calls":["close"]}
+{"keys":"f"}
+{"keys":"\u001b[D"}
+{"keys":"/\u0001"}
+{"keys":"\u001b[B"}
+{"keys":"c"}
+{"keys":"b"}
+{"keys":""}
+{"keys":"/e"}
+{"keys":"d"}
+{"keys":"\t"}
+{"case":"keys-diff-session-2 nordic 120x40 ","props":{"view":"diff","events":null,"queue":null,"paused":null,"checkpoints":2,"restored":null,"store":true,"behavior":null,"layout":{"mode":"regular","availableRows":21,"availableCols":113},"zone":0},"state":{"index":0,"selected":"a.txt","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[B","state":{"index":1,"selected":"b.txt","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":" "}
+{"keys":"d"}
+{"keys":"f"}
+{"keys":"\u001b[A","state":{"index":0,"selected":"a.txt","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[3~"}
+{"keys":"/need"}
+{"keys":"\u001b","wait":60,"calls":["close"]}
+{"keys":"\u001b[3~"}
+{"keys":"user"}
+{"keys":" "}
+{"keys":"b"}
+{"keys":"\u001b[A"}
+{"keys":"\r"}
+{"keys":"d\u001b[A\u001b[Z"}
+{"keys":"\u001b[A c"}
+{"keys":"\u001b[3~"}
+{"keys":"\u001b[H"}
+{"case":"keys-diff-session-0 dracula 60x20 ","props":{"view":"diff","events":null,"queue":null,"paused":null,"checkpoints":2,"restored":null,"store":true,"behavior":null,"layout":{"mode":"compact","availableRows":11,"availableCols":55},"zone":0},"state":{"index":0,"selected":"a.txt","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"f"}
+{"keys":"\u001b[B","state":{"index":1,"selected":"b.txt","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\t"}
+{"keys":"\u001b[D","state":{"index":0,"selected":"a.txt","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":" "}
+{"keys":"["}
+{"keys":"s"}
+{"keys":"\u001b[A"}
+{"keys":"\u001b[A"}
+{"keys":"c"}
+{"keys":"/e"}
+{"keys":"\u001b[Z"}
+{"keys":"e"}
+{"keys":"c/\r"}
+{"keys":"\u001b[D"}
+{"keys":"\u0001"}
+{"keys":"f"}
+{"keys":"/a"}
+{"case":"keys-diff-session-1 gruvbox 60x20 ","props":{"view":"diff","events":null,"queue":null,"paused":null,"checkpoints":2,"restored":null,"store":true,"behavior":null,"layout":{"mode":"compact","availableRows":11,"availableCols":55},"zone":0},"state":{"index":0,"selected":"a.txt","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":" "}
+{"keys":"\r","calls":["patch:a.txt"],"state":{"index":0,"selected":"a.txt","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":"--- a.txt","preview":null,"notice":"","working":false}}
+{"keys":"\u001b[Z"}
+{"keys":"\u001b[F"}
+{"keys":"q"}
+{"keys":"\u001b[H"}
+{"keys":"c\u001b[D\u001b[D"}
+{"keys":"q"}
+{"keys":"fk/"}
+{"keys":"/日本"}
+{"keys":"["}
+{"keys":"\u001b[C"}
+{"keys":"e"}
+{"keys":"\u001b[H"}
+{"keys":"\u001b[Z"}
+{"keys":"\u001b","wait":60,"state":{"index":0,"selected":"a.txt","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[F"}
+{"keys":"["}
+{"case":"keys-diff-session-2 ocean 60x20 ","props":{"view":"diff","events":null,"queue":null,"paused":null,"checkpoints":2,"restored":null,"store":true,"behavior":null,"layout":{"mode":"compact","availableRows":11,"availableCols":55},"zone":0},"state":{"index":0,"selected":"a.txt","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[A"}
+{"keys":"]"}
+{"keys":"/x"}
+{"keys":" \u001b[H\r","calls":["patch:a.txt"],"state":{"index":0,"selected":"a.txt","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":"--- a.txt","preview":null,"notice":"","working":false}}
+{"keys":"/a"}
+{"keys":"d"}
+{"keys":"\u001b[C"}
+{"keys":"\u001b[C"}
+{"keys":"\u001b[B","state":{"index":0,"selected":"a.txt","first":1,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":"--- a.txt","preview":null,"notice":"","working":false}}
+{"keys":"/"}
+{"keys":"need"}
+{"keys":"\u001b[D"}
+{"keys":"\u001b[A","state":{"index":0,"selected":"a.txt","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":"--- a.txt","preview":null,"notice":"","working":false}}
+{"keys":"\r"}
+{"keys":"\u001b","wait":60,"state":{"index":0,"selected":"a.txt","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"e"}
+{"keys":"e"}
+{"keys":"\u001b[3~"}
+{"case":"keys-diff-skipped-0 dark 100x22 ","props":{"view":"diff","events":null,"queue":null,"paused":null,"checkpoints":4,"restored":null,"store":true,"behavior":null,"layout":{"mode":"compact","availableRows":13,"availableCols":95},"zone":0},"state":{"index":0,"selected":"a.txt","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"e"}
+{"keys":"e"}
+{"keys":"b"}
+{"keys":"\u001b[F"}
+{"keys":"]"}
+{"keys":"/é"}
+{"keys":"c"}
+{"keys":"/e"}
+{"keys":"\r","calls":["patch:a.txt"],"state":{"index":0,"selected":"a.txt","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":"--- a.txt","preview":null,"notice":"","working":false}}
+{"keys":"\t"}
+{"keys":"["}
+{"keys":"c"}
+{"keys":"f"}
+{"keys":" "}
+{"keys":"s"}
+{"keys":" "}
+{"keys":"\u001b[C"}
+{"keys":"\u001b[D"}
+{"case":"keys-diff-skipped-1 purple 100x22 ","props":{"view":"diff","events":null,"queue":null,"paused":null,"checkpoints":4,"restored":null,"store":true,"behavior":null,"layout":{"mode":"compact","availableRows":13,"availableCols":95},"zone":0},"state":{"index":0,"selected":"a.txt","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"j","state":{"index":1,"selected":"b.txt","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[A","state":{"index":0,"selected":"a.txt","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"k"}
+{"keys":"e"}
+{"keys":"d"}
+{"keys":"j","state":{"index":1,"selected":"b.txt","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"c"}
+{"keys":"\u001b[H\u001b[Z\u001b[5~"}
+{"keys":"s"}
+{"keys":"\u001b[A","state":{"index":0,"selected":"a.txt","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[B","state":{"index":1,"selected":"b.txt","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[F"}
+{"keys":"k","state":{"index":0,"selected":"a.txt","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"c]\u001b[Z"}
+{"keys":"f"}
+{"keys":"\u001b[5~\u001b[Bf","state":{"index":1,"selected":"b.txt","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"/a"}
+{"keys":"\r","calls":["patch:b.txt"],"state":{"index":1,"selected":"b.txt","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":"--- b.txt","preview":null,"notice":"","working":false}}
+{"case":"keys-diff-skipped-2 mono 100x22 ","props":{"view":"diff","events":null,"queue":null,"paused":null,"checkpoints":4,"restored":null,"store":true,"behavior":null,"layout":{"mode":"compact","availableRows":13,"availableCols":95},"zone":0},"state":{"index":0,"selected":"a.txt","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"s"}
+{"keys":"/e"}
+{"keys":"\u001b[5~"}
+{"keys":"\r","calls":["patch:a.txt"],"state":{"index":0,"selected":"a.txt","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":"--- a.txt","preview":null,"notice":"","working":false}}
+{"keys":"f"}
+{"keys":"e"}
+{"keys":"\u001b[5~"}
+{"keys":"\r"}
+{"keys":"/need"}
+{"keys":"q"}
+{"keys":"]j\u001b[F"}
+{"keys":"\u001b[C"}
+{"keys":"/a"}
+{"keys":"\r"}
+{"keys":"\r"}
+{"keys":"/\u001b[5~e"}
+{"keys":" "}
+{"keys":"\u001b[C"}
+{"case":"keys-diff-skipped-0 black 40x12 ","props":{"view":"diff","events":null,"queue":null,"paused":null,"checkpoints":4,"restored":null,"store":true,"behavior":null,"layout":{"mode":"compact","availableRows":4,"availableCols":35},"zone":0},"state":{"index":0,"selected":"a.txt","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\r","calls":["patch:a.txt"],"state":{"index":0,"selected":"a.txt","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":"--- a.txt","preview":null,"notice":"","working":false}}
+{"keys":"q"}
+{"keys":"\u001b[C"}
+{"keys":"/x"}
+{"keys":"\u001b[D"}
+{"keys":"\r"}
+{"keys":"\r"}
+{"keys":"/user"}
+{"keys":"f"}
+{"keys":"/"}
+{"keys":"\u001b[Z"}
+{"keys":"["}
+{"keys":"\u001b[C\tc"}
+{"keys":"j"}
+{"keys":"\u001b[F"}
+{"keys":"/"}
+{"keys":"/"}
+{"keys":" "}
+{"case":"keys-diff-skipped-1 nordic 40x12 ","props":{"view":"diff","events":null,"queue":null,"paused":null,"checkpoints":4,"restored":null,"store":true,"behavior":null,"layout":{"mode":"compact","availableRows":4,"availableCols":35},"zone":0},"state":{"index":0,"selected":"a.txt","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[A"}
+{"keys":"/need"}
+{"keys":"\r","calls":["patch:a.txt"],"state":{"index":0,"selected":"a.txt","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":"--- a.txt","preview":null,"notice":"","working":false}}
+{"keys":"]"}
+{"keys":"e"}
+{"keys":"/\u0001"}
+{"keys":"\u001b[F"}
+{"keys":"d"}
+{"keys":"b"}
+{"keys":"k"}
+{"keys":"j"}
+{"keys":"x"}
+{"keys":"e"}
+{"keys":"/x"}
+{"keys":"\u001b[F"}
+{"keys":"\u001b[B","state":{"index":0,"selected":"a.txt","first":1,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":"--- a.txt","preview":null,"notice":"","working":false}}
+{"keys":"\u001b[F"}
+{"keys":"e"}
+{"case":"keys-diff-skipped-2 dracula 40x12 ","props":{"view":"diff","events":null,"queue":null,"paused":null,"checkpoints":4,"restored":null,"store":true,"behavior":null,"layout":{"mode":"compact","availableRows":4,"availableCols":35},"zone":0},"state":{"index":0,"selected":"a.txt","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[B","state":{"index":1,"selected":"b.txt","first":1,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[3~"}
+{"keys":"]"}
+{"keys":"/\u0001"}
+{"keys":"\u001b[B","state":{"index":2,"selected":"z.txt","first":2,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[A","state":{"index":1,"selected":"b.txt","first":1,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[B","state":{"index":2,"selected":"z.txt","first":2,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":" "}
+{"keys":"e"}
+{"keys":"j","state":{"index":3,"selected":"é.txt","first":3,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[3~"}
+{"keys":"j"}
+{"keys":"k","state":{"index":2,"selected":"z.txt","first":2,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[B","state":{"index":3,"selected":"é.txt","first":3,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b","wait":60,"calls":["close"]}
+{"keys":"\u001b[B\rs"}
+{"keys":"\u001b[B"}
+{"keys":"/need"}
+{"case":"keys-diff-skipped-0 gruvbox 20x8 ","props":{"view":"diff","events":null,"queue":null,"paused":null,"checkpoints":4,"restored":null,"store":true,"behavior":null,"layout":{"mode":"compact","availableRows":1,"availableCols":15},"zone":0},"state":{"index":0,"selected":"a.txt","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"e"}
+{"keys":"\u001b[D["}
+{"keys":"\u001b","wait":60,"calls":["close"]}
+{"keys":"f"}
+{"keys":"/a"}
+{"keys":"/"}
+{"keys":" "}
+{"keys":"/need"}
+{"keys":"f"}
+{"keys":"\r"}
+{"keys":"j"}
+{"keys":"["}
+{"keys":"/日本"}
+{"keys":"\r"}
+{"keys":"tool"}
+{"keys":"qs\r"}
+{"keys":"/ "}
+{"keys":"c"}
+{"case":"keys-diff-skipped-1 ocean 20x8 ","props":{"view":"diff","events":null,"queue":null,"paused":null,"checkpoints":4,"restored":null,"store":true,"behavior":null,"layout":{"mode":"compact","availableRows":1,"availableCols":15},"zone":0},"state":{"index":0,"selected":"a.txt","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[Z"}
+{"keys":"["}
+{"keys":"d"}
+{"keys":"["}
+{"keys":"s"}
+{"keys":"/x"}
+{"keys":"\u001b[5~j\u001b[H","state":{"index":1,"selected":"b.txt","first":1,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[B","state":{"index":2,"selected":"z.txt","first":2,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"sj\u001b[F"}
+{"keys":"\u001b[H"}
+{"keys":"\u001b[6~"}
+{"keys":"qb\u001b[D","state":{"index":0,"selected":"a.txt","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"/ "}
+{"keys":"s"}
+{"keys":"]"}
+{"keys":"b\tc"}
+{"keys":"\u001b[C","state":{"index":0,"selected":"a.txt","first":0,"listed":2,"turn":0,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[B","state":{"index":1,"selected":"new.txt","first":1,"listed":2,"turn":0,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"case":"keys-diff-skipped-2 dark 20x8 ","props":{"view":"diff","events":null,"queue":null,"paused":null,"checkpoints":4,"restored":null,"store":true,"behavior":null,"layout":{"mode":"compact","availableRows":1,"availableCols":15},"zone":0},"state":{"index":0,"selected":"a.txt","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"/"}
+{"keys":"\u001b[B","state":{"index":1,"selected":"b.txt","first":1,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"q"}
+{"keys":"d"}
+{"keys":"s"}
+{"keys":"\u001b[D","state":{"index":0,"selected":"a.txt","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"e"}
+{"keys":"\t"}
+{"keys":"é"}
+{"keys":"\u001b[6~","state":{"index":0,"selected":"a.txt","first":1,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\t"}
+{"keys":"a"}
+{"keys":"\u001b[F"}
+{"keys":"\u001b","wait":60,"calls":["close"]}
+{"keys":"\u001b[H"}
+{"keys":"é"}
+{"keys":"s"}
+{"keys":"/a"}
+{"case":"keys-diff-skipped-0 purple 120x40 ","props":{"view":"diff","events":null,"queue":null,"paused":null,"checkpoints":4,"restored":null,"store":true,"behavior":null,"layout":{"mode":"regular","availableRows":21,"availableCols":113},"zone":0},"state":{"index":0,"selected":"a.txt","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[H"}
+{"keys":" "}
+{"keys":"k"}
+{"keys":"\r","calls":["patch:a.txt"],"state":{"index":0,"selected":"a.txt","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":"--- a.txt","preview":null,"notice":"","working":false}}
+{"keys":"\u001b[A"}
+{"keys":"\r"}
+{"keys":"\u001b[Z q"}
+{"keys":"\r"}
+{"keys":"\r"}
+{"keys":""}
+{"keys":"e"}
+{"keys":"k"}
+{"keys":"\u001b[A"}
+{"keys":"\u001b[5~"}
+{"keys":" "}
+{"keys":"k"}
+{"keys":"\t\t\t"}
+{"keys":"\u001b[A"}
+{"case":"keys-diff-skipped-1 mono 120x40 ","props":{"view":"diff","events":null,"queue":null,"paused":null,"checkpoints":4,"restored":null,"store":true,"behavior":null,"layout":{"mode":"regular","availableRows":21,"availableCols":113},"zone":0},"state":{"index":0,"selected":"a.txt","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"k"}
+{"keys":"d"}
+{"keys":"\u001b[H"}
+{"keys":"\u001b[C","state":{"index":0,"selected":"a.txt","first":0,"listed":2,"turn":0,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[3~"}
+{"keys":"\u001b[F"}
+{"keys":"\t"}
+{"keys":"/tool"}
+{"keys":"\u001b[F"}
+{"keys":"/\u0001"}
+{"keys":"\u001b[3~"}
+{"keys":"\u001b[F"}
+{"keys":"\r","calls":["patch:a.txt"],"state":{"index":0,"selected":"a.txt","first":0,"listed":2,"turn":0,"query":null,"searching":false,"expanded":[],"patch":"--- a.txt","preview":null,"notice":"","working":false}}
+{"keys":"\u001b[C"}
+{"keys":"\u001b[H[s"}
+{"keys":"\u001b[3~"}
+{"keys":" "}
+{"keys":"\u001b[H"}
+{"case":"keys-diff-skipped-2 black 120x40 ","props":{"view":"diff","events":null,"queue":null,"paused":null,"checkpoints":4,"restored":null,"store":true,"behavior":null,"layout":{"mode":"regular","availableRows":21,"availableCols":113},"zone":0},"state":{"index":0,"selected":"a.txt","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"s"}
+{"keys":"/user"}
+{"keys":"j","state":{"index":1,"selected":"b.txt","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[Z"}
+{"keys":"\u001b[A","state":{"index":0,"selected":"a.txt","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\t"}
+{"keys":"\u001b[B","state":{"index":1,"selected":"b.txt","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"/x"}
+{"keys":"/"}
+{"keys":"b"}
+{"keys":"/"}
+{"keys":"c"}
+{"keys":"b"}
+{"keys":"\u001b[A","state":{"index":0,"selected":"a.txt","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[C","state":{"index":0,"selected":"a.txt","first":0,"listed":2,"turn":0,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"q"}
+{"keys":"\u001b[A"}
+{"keys":"/é"}
+{"case":"keys-diff-skipped-0 nordic 60x20 ","props":{"view":"diff","events":null,"queue":null,"paused":null,"checkpoints":4,"restored":null,"store":true,"behavior":null,"layout":{"mode":"compact","availableRows":11,"availableCols":55},"zone":0},"state":{"index":0,"selected":"a.txt","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"/tool"}
+{"keys":"["}
+{"keys":"/"}
+{"keys":""}
+{"keys":"\u001b[Cb\u001b[Z","state":{"index":0,"selected":"a.txt","first":0,"listed":2,"turn":0,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[H"}
+{"keys":"b"}
+{"keys":"\u001b[Z"}
+{"keys":"/x"}
+{"keys":"\u001b[3~"}
+{"keys":"qe["}
+{"keys":"need"}
+{"keys":"\u001b[C","state":{"index":0,"selected":"b.txt","first":0,"listed":2,"turn":1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[3~"}
+{"keys":"é"}
+{"keys":"\u001b[B","state":{"index":1,"selected":"new.txt","first":0,"listed":2,"turn":1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[B"}
+{"keys":"\u001b[Zd\u001b[Z"}
+{"case":"keys-diff-skipped-1 dracula 60x20 ","props":{"view":"diff","events":null,"queue":null,"paused":null,"checkpoints":4,"restored":null,"store":true,"behavior":null,"layout":{"mode":"compact","availableRows":11,"availableCols":55},"zone":0},"state":{"index":0,"selected":"a.txt","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[A"}
+{"keys":"/user"}
+{"keys":"\u001b[5~"}
+{"keys":"[s/"}
+{"keys":" "}
+{"keys":"k"}
+{"keys":"\u001b[A"}
+{"keys":"["}
+{"keys":"a"}
+{"keys":"/need"}
+{"keys":"["}
+{"keys":"\u001b[F"}
+{"keys":"\td\u001b[3~"}
+{"keys":"\u001b[F"}
+{"keys":"k"}
+{"keys":"\u0001"}
+{"keys":" "}
+{"keys":"f"}
+{"case":"keys-diff-skipped-2 gruvbox 60x20 ","props":{"view":"diff","events":null,"queue":null,"paused":null,"checkpoints":4,"restored":null,"store":true,"behavior":null,"layout":{"mode":"compact","availableRows":11,"availableCols":55},"zone":0},"state":{"index":0,"selected":"a.txt","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[3~kq"}
+{"keys":"a"}
+{"keys":"j","state":{"index":1,"selected":"b.txt","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"é"}
+{"keys":"e\u001b[C/","state":{"index":0,"selected":"a.txt","first":0,"listed":2,"turn":0,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[B","state":{"index":1,"selected":"new.txt","first":0,"listed":2,"turn":0,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"é"}
+{"keys":"\u001b[A","state":{"index":0,"selected":"a.txt","first":0,"listed":2,"turn":0,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"/need"}
+{"keys":""}
+{"keys":"é"}
+{"keys":"\u001b[C","state":{"index":0,"selected":"b.txt","first":0,"listed":2,"turn":1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b","wait":60,"calls":["close"]}
+{"keys":"\u001b[A"}
+{"keys":"é"}
+{"keys":"\u001b[B"}
+{"keys":"/user"}
+{"keys":"b[e"}
+{"case":"keys-rewind-0 ocean 100x22 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":4,"restored":null,"store":true,"behavior":null,"layout":{"mode":"compact","availableRows":13,"availableCols":95},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[3~"}
+{"keys":"\r","calls":["preview:c1,c2,c3,c4"],"state":{"index":0,"selected":"c1","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"both","checkpoint":"c1","operations":4},"notice":"","working":false}}
+{"keys":"]"}
+{"keys":"\u001b[B"}
+{"keys":"k"}
+{"keys":"/日本"}
+{"keys":"\u001b[6~"}
+{"keys":""}
+{"keys":"\u001b[Z"}
+{"keys":"\u001b[A"}
+{"keys":"k"}
+{"keys":"/user"}
+{"keys":"d"}
+{"keys":"\u001b","wait":60,"state":{"index":0,"selected":"c1","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"e"}
+{"keys":"\u001b[A"}
+{"keys":" "}
+{"keys":"\u001b","wait":60}
+{"case":"keys-rewind-1 dark 100x22 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":4,"restored":null,"store":true,"behavior":null,"layout":{"mode":"compact","availableRows":13,"availableCols":95},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":" "}
+{"keys":"k"}
+{"keys":"e"}
+{"keys":"\u001b[B","state":{"index":1,"selected":"c2","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"]"}
+{"keys":"\u001b[A","state":{"index":0,"selected":"c1","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"/need"}
+{"keys":"\u001b[5~"}
+{"keys":"["}
+{"keys":"q"}
+{"keys":"\u001b","wait":60,"calls":["close"]}
+{"keys":"\u001b[Z"}
+{"keys":"x"}
+{"keys":"\r","calls":["preview:c1,c2,c3,c4"],"state":{"index":0,"selected":"c1","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"both","checkpoint":"c1","operations":4},"notice":"","working":false}}
+{"keys":"f"}
+{"keys":""}
+{"keys":"/日本"}
+{"keys":""}
+{"case":"keys-rewind-2 purple 100x22 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":4,"restored":null,"store":true,"behavior":null,"layout":{"mode":"compact","availableRows":13,"availableCols":95},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[A"}
+{"keys":"\u001b[C"}
+{"keys":"/\u001b[Z\u001b[A"}
+{"keys":"\u001b[H"}
+{"keys":"c\u001b[C","state":{"index":0,"selected":"c1","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"conversation","checkpoint":"c1","operations":0},"notice":"","working":false}}
+{"keys":"/"}
+{"keys":""}
+{"keys":"\u001b[B"}
+{"keys":"é"}
+{"keys":"tool"}
+{"keys":"\u001b","wait":60,"state":{"index":0,"selected":"c1","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"/日本"}
+{"keys":"/tool"}
+{"keys":"\u001b[5~"}
+{"keys":"\u001b[6~k\t"}
+{"keys":"\u001b[A"}
+{"keys":"j"}
+{"keys":"need"}
+{"case":"keys-rewind-0 mono 40x12 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":4,"restored":null,"store":true,"behavior":null,"layout":{"mode":"compact","availableRows":4,"availableCols":35},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"[[\u001b[B","state":{"index":1,"selected":"c2","first":1,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"b","calls":["preview:c2,c3,c4"],"state":{"index":1,"selected":"c2","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"both","checkpoint":"c2","operations":4},"notice":"","working":false}}
+{"keys":"\r\rs"}
+{"keys":"\u001b[B","state":{"index":1,"selected":"c2","first":1,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"both","checkpoint":"c2","operations":4},"notice":"","working":false}}
+{"keys":"\u001b[H"}
+{"keys":"/tool"}
+{"keys":"b"}
+{"keys":"\u001b[5~\u001b[H[","state":{"index":1,"selected":"c2","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"both","checkpoint":"c2","operations":4},"notice":"","working":false}}
+{"keys":"k"}
+{"keys":"d"}
+{"keys":"["}
+{"keys":"s"}
+{"keys":"\u001b[6~","state":{"index":1,"selected":"c2","first":1,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"both","checkpoint":"c2","operations":4},"notice":"","working":false}}
+{"keys":"日本"}
+{"keys":"j"}
+{"keys":"\u001b[Bq","state":{"index":1,"selected":"c2","first":2,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"both","checkpoint":"c2","operations":4},"notice":"","working":false}}
+{"keys":"\u0001"}
+{"keys":"\u001b[A","state":{"index":1,"selected":"c2","first":1,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"both","checkpoint":"c2","operations":4},"notice":"","working":false}}
+{"case":"keys-rewind-1 black 40x12 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":4,"restored":null,"store":true,"behavior":null,"layout":{"mode":"compact","availableRows":4,"availableCols":35},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"cjb"}
+{"keys":"/x"}
+{"keys":" \u001b[Dq"}
+{"keys":"d"}
+{"keys":"f","calls":["preview:c1,c2,c3,c4"],"state":{"index":0,"selected":"c1","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"files","checkpoint":"c1","operations":4},"notice":"","working":false}}
+{"keys":"k"}
+{"keys":"]"}
+{"keys":"\u001b[H"}
+{"keys":"\r","calls":["rewind:c1:files:4","close"]}
+{"keys":"/x"}
+{"keys":"e\u001b[D["}
+{"keys":"q"}
+{"keys":"q"}
+{"keys":"\u001b[B\r","calls":["rewind:c1:files:4","close"],"state":{"index":0,"selected":"c1","first":1,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"files","checkpoint":"c1","operations":4},"notice":"","working":false}}
+{"keys":" "}
+{"keys":"\u001b","wait":60,"state":{"index":0,"selected":"c1","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b","wait":60}
+{"keys":"d"}
+{"case":"keys-rewind-2 nordic 40x12 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":4,"restored":null,"store":true,"behavior":null,"layout":{"mode":"compact","availableRows":4,"availableCols":35},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"f\u001b[6~b","calls":["preview:c1,c2,c3,c4","preview:c1,c2,c3,c4"],"state":{"index":0,"selected":"c1","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"both","checkpoint":"c1","operations":4},"notice":"","working":false}}
+{"keys":"s"}
+{"keys":"]"}
+{"keys":"\u001b[H"}
+{"keys":"["}
+{"keys":"\u001b","wait":60,"state":{"index":0,"selected":"c1","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"["}
+{"keys":"q"}
+{"keys":"\r"}
+{"keys":"\u001b[B"}
+{"keys":"/x"}
+{"keys":"] \u001b[6~"}
+{"keys":""}
+{"keys":"x"}
+{"keys":"\u001b[5~"}
+{"keys":"c"}
+{"keys":"k"}
+{"keys":"\u001b[B"}
+{"case":"keys-rewind-0 dracula 20x8 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":4,"restored":null,"store":true,"behavior":null,"layout":{"mode":"compact","availableRows":1,"availableCols":15},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\r","calls":["preview:c1,c2,c3,c4"],"state":{"index":0,"selected":"c1","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"both","checkpoint":"c1","operations":4},"notice":"","working":false}}
+{"keys":"s"}
+{"keys":"d"}
+{"keys":"b"}
+{"keys":"es\u001b[5~"}
+{"keys":"\u001b[B","state":{"index":0,"selected":"c1","first":1,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"both","checkpoint":"c1","operations":4},"notice":"","working":false}}
+{"keys":"/user"}
+{"keys":"k"}
+{"keys":"/a"}
+{"keys":"b"}
+{"keys":"\u0001"}
+{"keys":"\u001b[B","state":{"index":0,"selected":"c1","first":2,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"both","checkpoint":"c1","operations":4},"notice":"","working":false}}
+{"keys":"\u001b[B[k","state":{"index":0,"selected":"c1","first":3,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"both","checkpoint":"c1","operations":4},"notice":"","working":false}}
+{"keys":"q"}
+{"keys":"\u001b","wait":60,"state":{"index":0,"selected":"c1","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"/x"}
+{"keys":"\u001b[B"}
+{"keys":"\u001b[Z"}
+{"case":"keys-rewind-1 gruvbox 20x8 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":4,"restored":null,"store":true,"behavior":null,"layout":{"mode":"compact","availableRows":1,"availableCols":15},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"/日本"}
+{"keys":"\r","calls":["preview:c1,c2,c3,c4"],"state":{"index":0,"selected":"c1","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"both","checkpoint":"c1","operations":4},"notice":"","working":false}}
+{"keys":"\u001b[A"}
+{"keys":"\u001b[Ze\u001b[A"}
+{"keys":"\u001b[A"}
+{"keys":"a"}
+{"keys":"\u001b[B\u001b[As"}
+{"keys":"x"}
+{"keys":"/x"}
+{"keys":"\r","calls":["rewind:c1:both:4","close"]}
+{"keys":"\u001b[F"}
+{"keys":" "}
+{"keys":"s"}
+{"keys":"k"}
+{"keys":"\u001b[Z"}
+{"keys":"e"}
+{"keys":"q"}
+{"keys":"f"}
+{"case":"keys-rewind-2 ocean 20x8 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":4,"restored":null,"store":true,"behavior":null,"layout":{"mode":"compact","availableRows":1,"availableCols":15},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[F"}
+{"keys":"]"}
+{"keys":"/ "}
+{"keys":" "}
+{"keys":"/user"}
+{"keys":"\u001b","wait":60,"calls":["close"]}
+{"keys":"q"}
+{"keys":"/"}
+{"keys":"\u001b[C"}
+{"keys":"\u001b[D"}
+{"keys":"j"}
+{"keys":"\u001b[6~"}
+{"keys":"c"}
+{"keys":"\r"}
+{"keys":"\r"}
+{"keys":"q"}
+{"keys":"\u001b[A"}
+{"keys":"\r"}
+{"case":"keys-rewind-0 dark 120x40 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":4,"restored":null,"store":true,"behavior":null,"layout":{"mode":"regular","availableRows":21,"availableCols":113},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"c","state":{"index":0,"selected":"c1","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"conversation","checkpoint":"c1","operations":0},"notice":"","working":false}}
+{"keys":"j"}
+{"keys":"\u001b[H"}
+{"keys":"\u001b[5~"}
+{"keys":"\u0001"}
+{"keys":"/tool"}
+{"keys":" "}
+{"keys":"日本"}
+{"keys":"x"}
+{"keys":"]"}
+{"keys":"\t"}
+{"keys":"\u001b[D"}
+{"keys":"/x"}
+{"keys":"e"}
+{"keys":"\u001b[Z"}
+{"keys":"/"}
+{"keys":"c\u001b[F "}
+{"keys":"\u001b[F"}
+{"case":"keys-rewind-1 purple 120x40 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":4,"restored":null,"store":true,"behavior":null,"layout":{"mode":"regular","availableRows":21,"availableCols":113},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[A"}
+{"keys":"\u001b[6~j]"}
+{"keys":"/a"}
+{"keys":"/e"}
+{"keys":"need"}
+{"keys":"/tool"}
+{"keys":"d"}
+{"keys":"\r","calls":["preview:c1,c2,c3,c4"],"state":{"index":0,"selected":"c1","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"both","checkpoint":"c1","operations":4},"notice":"","working":false}}
+{"keys":"\u001b[B"}
+{"keys":"\u001b[5~fe"}
+{"keys":"/tool"}
+{"keys":"/ds"}
+{"keys":"q"}
+{"keys":"d"}
+{"keys":"\u001b[5~"}
+{"keys":"\u001b[D"}
+{"keys":"\u001b[C"}
+{"keys":" "}
+{"case":"keys-rewind-2 mono 120x40 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":4,"restored":null,"store":true,"behavior":null,"layout":{"mode":"regular","availableRows":21,"availableCols":113},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[H"}
+{"keys":"/"}
+{"keys":"\u001b[D\u001b[D\u001b[H"}
+{"keys":"é"}
+{"keys":"k"}
+{"keys":"/user"}
+{"keys":"\u001b[B","state":{"index":1,"selected":"c2","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[5~"}
+{"keys":"a"}
+{"keys":"\u0001"}
+{"keys":"/user"}
+{"keys":"ec\r"}
+{"keys":"\u001b[A","state":{"index":0,"selected":"c1","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":""}
+{"keys":"/x"}
+{"keys":"\r\u001b[Bq","calls":["preview:c1,c2,c3,c4"],"state":{"index":1,"selected":"c2","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"both","checkpoint":"c1","operations":4},"notice":"","working":false}}
+{"keys":"\u001b[5~"}
+{"keys":" "}
+{"case":"keys-rewind-0 black 60x20 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":4,"restored":null,"store":true,"behavior":null,"layout":{"mode":"compact","availableRows":11,"availableCols":55},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[A"}
+{"keys":"\u001b[D"}
+{"keys":"x"}
+{"keys":"e"}
+{"keys":"/e"}
+{"keys":"a"}
+{"keys":"日本"}
+{"keys":"/"}
+{"keys":"\u001b[Cdb"}
+{"keys":"user"}
+{"keys":"k"}
+{"keys":"b","calls":["preview:c1,c2,c3,c4"],"state":{"index":0,"selected":"c1","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"both","checkpoint":"c1","operations":4},"notice":"","working":false}}
+{"keys":"\u001b[D"}
+{"keys":"/e"}
+{"keys":"\u001b[F"}
+{"keys":"["}
+{"keys":"\r","calls":["rewind:c1:both:4","close"]}
+{"keys":"["}
+{"case":"keys-rewind-1 nordic 60x20 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":4,"restored":null,"store":true,"behavior":null,"layout":{"mode":"compact","availableRows":11,"availableCols":55},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[3~"}
+{"keys":"s"}
+{"keys":"\u001b[B","state":{"index":1,"selected":"c2","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[3~ \u001b[B","state":{"index":2,"selected":"c3","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"q"}
+{"keys":"e"}
+{"keys":"k","state":{"index":1,"selected":"c2","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[6~","state":{"index":1,"selected":"c2","first":1,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"dj\u001b[Z"}
+{"keys":"b","calls":["preview:c2,c3,c4"],"state":{"index":1,"selected":"c2","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"both","checkpoint":"c2","operations":4},"notice":"","working":false}}
+{"keys":"\u001b[A"}
+{"keys":"\u001b[B","state":{"index":1,"selected":"c2","first":1,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"both","checkpoint":"c2","operations":4},"notice":"","working":false}}
+{"keys":"\u001b[H\u001b[D"}
+{"keys":"\u001b[A","state":{"index":1,"selected":"c2","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"both","checkpoint":"c2","operations":4},"notice":"","working":false}}
+{"keys":"]s]"}
+{"keys":" "}
+{"keys":"e"}
+{"keys":""}
+{"case":"keys-rewind-2 dracula 60x20 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":4,"restored":null,"store":true,"behavior":null,"layout":{"mode":"compact","availableRows":11,"availableCols":55},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"/ "}
+{"keys":"/日本"}
+{"keys":"\u001b[3~"}
+{"keys":"\u001b[H"}
+{"keys":"\u001b[F"}
+{"keys":"/e"}
+{"keys":"x"}
+{"keys":"\u001b[5~"}
+{"keys":"\u001b[Z"}
+{"keys":"\u001b","wait":60,"calls":["close"]}
+{"keys":"\r"}
+{"keys":"\u001b[A"}
+{"keys":"\u001b[Z"}
+{"keys":"\u001b[A"}
+{"keys":"\u001b[B","state":{"index":1,"selected":"c2","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[A","state":{"index":0,"selected":"c1","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"é"}
+{"keys":"\r","calls":["preview:c1,c2,c3,c4"],"state":{"index":0,"selected":"c1","first":0,"listed":4,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"both","checkpoint":"c1","operations":4},"notice":"","working":false}}
+{"case":"keys-rewind-preview-error-0 gruvbox 100x22 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":3,"restored":null,"store":true,"behavior":{"previewError":"File recovery is unavailable: a later restoration superseded this file history.","patchError":null,"rewindError":null,"operations":null},"layout":{"mode":"compact","availableRows":13,"availableCols":95},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"j","state":{"index":1,"selected":"c2","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"k","state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"k"}
+{"keys":"\u001b[H"}
+{"keys":"/é"}
+{"keys":"/"}
+{"keys":"/"}
+{"keys":"]"}
+{"keys":"\r","calls":["preview:c1,c2,c3"],"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"File recovery is unavailable: a later restoration superseded this file history.","working":false}}
+{"keys":""}
+{"keys":"/\u0001"}
+{"keys":""}
+{"keys":"\u001b[Z"}
+{"keys":"\t"}
+{"keys":"e"}
+{"keys":"/tool"}
+{"keys":"/é"}
+{"keys":"\u001b[A"}
+{"case":"keys-rewind-preview-error-1 ocean 100x22 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":3,"restored":null,"store":true,"behavior":{"previewError":"File recovery is unavailable: a later restoration superseded this file history.","patchError":null,"rewindError":null,"operations":null},"layout":{"mode":"compact","availableRows":13,"availableCols":95},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[A"}
+{"keys":"/a"}
+{"keys":"j","state":{"index":1,"selected":"c2","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[A","state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[D"}
+{"keys":"\u001b[Z\u001b[C\u001b[F"}
+{"keys":"b","calls":["preview:c1,c2,c3"],"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"File recovery is unavailable: a later restoration superseded this file history.","working":false}}
+{"keys":"e"}
+{"keys":"tool"}
+{"keys":"["}
+{"keys":"j","state":{"index":1,"selected":"c2","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"File recovery is unavailable: a later restoration superseded this file history.","working":false}}
+{"keys":"\u001b[6~"}
+{"keys":"c","state":{"index":1,"selected":"c2","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"conversation","checkpoint":"c2","operations":0},"notice":"","working":false}}
+{"keys":"d"}
+{"keys":"f\u001b[F\u001b[Z"}
+{"keys":"c"}
+{"keys":"\u001b[C"}
+{"keys":"\u001b[A"}
+{"case":"keys-rewind-preview-error-2 dark 100x22 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":3,"restored":null,"store":true,"behavior":{"previewError":"File recovery is unavailable: a later restoration superseded this file history.","patchError":null,"rewindError":null,"operations":null},"layout":{"mode":"compact","availableRows":13,"availableCols":95},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[D"}
+{"keys":"b","calls":["preview:c1,c2,c3"],"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"File recovery is unavailable: a later restoration superseded this file history.","working":false}}
+{"keys":"\r","calls":["preview:c1,c2,c3"]}
+{"keys":"\u001b[B","state":{"index":1,"selected":"c2","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"File recovery is unavailable: a later restoration superseded this file history.","working":false}}
+{"keys":"\r","calls":["preview:c2,c3"]}
+{"keys":"\u001b[3~"}
+{"keys":"q"}
+{"keys":"日本"}
+{"keys":"j","state":{"index":2,"selected":"c3","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"File recovery is unavailable: a later restoration superseded this file history.","working":false}}
+{"keys":"\u001b[3~"}
+{"keys":" "}
+{"keys":"/"}
+{"keys":"/e"}
+{"keys":"\u001b[5~"}
+{"keys":"\u001b[6~"}
+{"keys":"\u001b[6~"}
+{"keys":" "}
+{"keys":"c","state":{"index":2,"selected":"c3","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"conversation","checkpoint":"c3","operations":0},"notice":"","working":false}}
+{"case":"keys-rewind-preview-error-0 purple 40x12 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":3,"restored":null,"store":true,"behavior":{"previewError":"File recovery is unavailable: a later restoration superseded this file history.","patchError":null,"rewindError":null,"operations":null},"layout":{"mode":"compact","availableRows":4,"availableCols":35},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[Z"}
+{"keys":""}
+{"keys":"\r","calls":["preview:c1,c2,c3"],"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"File recovery is unavailable: a later restoration superseded this file history.","working":false}}
+{"keys":"\u001b","wait":60,"calls":["close"]}
+{"keys":"\u001b[H"}
+{"keys":"\u001b[C"}
+{"keys":"\r"}
+{"keys":"\u001b[3~"}
+{"keys":""}
+{"keys":"\u001b[Z"}
+{"keys":"s"}
+{"keys":"q"}
+{"keys":" "}
+{"keys":""}
+{"keys":"\u0001"}
+{"keys":"e\r\r"}
+{"keys":"/日本"}
+{"keys":"s"}
+{"case":"keys-rewind-preview-error-1 mono 40x12 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":3,"restored":null,"store":true,"behavior":{"previewError":"File recovery is unavailable: a later restoration superseded this file history.","patchError":null,"rewindError":null,"operations":null},"layout":{"mode":"compact","availableRows":4,"availableCols":35},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"b\u001b[5~","calls":["preview:c1,c2,c3"],"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"File recovery is unavailable: a later restoration superseded this file history.","working":false}}
+{"keys":"\t"}
+{"keys":"/"}
+{"keys":"q"}
+{"keys":"\u001b[A"}
+{"keys":"\u001b[Z"}
+{"keys":"\u001b[6~","state":{"index":0,"selected":"c1","first":1,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"File recovery is unavailable: a later restoration superseded this file history.","working":false}}
+{"keys":"]"}
+{"keys":"/user"}
+{"keys":"\u001b[5~","state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"File recovery is unavailable: a later restoration superseded this file history.","working":false}}
+{"keys":"/"}
+{"keys":"/user"}
+{"keys":"q"}
+{"keys":"\r","calls":["preview:c1,c2,c3"]}
+{"keys":"\u001b[5~f\u001b[H","calls":["preview:c1,c2,c3"]}
+{"keys":"\u001b[B","state":{"index":1,"selected":"c2","first":1,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"File recovery is unavailable: a later restoration superseded this file history.","working":false}}
+{"keys":"\u001b","wait":60,"calls":["close"]}
+{"keys":""}
+{"case":"keys-rewind-preview-error-2 black 40x12 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":3,"restored":null,"store":true,"behavior":{"previewError":"File recovery is unavailable: a later restoration superseded this file history.","patchError":null,"rewindError":null,"operations":null},"layout":{"mode":"compact","availableRows":4,"availableCols":35},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"/a"}
+{"keys":"\u0001"}
+{"keys":"\u001b[6~","state":{"index":0,"selected":"c1","first":1,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"e"}
+{"keys":"/\u0001"}
+{"keys":"d"}
+{"keys":"q"}
+{"keys":" "}
+{"keys":"f","calls":["preview:c1,c2,c3"],"state":{"index":0,"selected":"c1","first":1,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"File recovery is unavailable: a later restoration superseded this file history.","working":false}}
+{"keys":" "}
+{"keys":"/tool"}
+{"keys":"\u001b","wait":60,"calls":["close"]}
+{"keys":"k\u001b[5~e"}
+{"keys":"\u001b[Z"}
+{"keys":"q"}
+{"keys":"\u001b[C"}
+{"keys":"q"}
+{"keys":"e"}
+{"case":"keys-rewind-preview-error-0 nordic 20x8 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":3,"restored":null,"store":true,"behavior":{"previewError":"File recovery is unavailable: a later restoration superseded this file history.","patchError":null,"rewindError":null,"operations":null},"layout":{"mode":"compact","availableRows":1,"availableCols":15},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[5~"}
+{"keys":"\u001b[3~"}
+{"keys":"\u001b[F"}
+{"keys":"\u001b[F"}
+{"keys":"\u001b[A"}
+{"keys":"\u001b[A"}
+{"keys":"\u001b[B","state":{"index":1,"selected":"c2","first":3,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[A","state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"/x"}
+{"keys":"]"}
+{"keys":"\u001b[F"}
+{"keys":"\t"}
+{"keys":"\u001b[B","state":{"index":1,"selected":"c2","first":3,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[F"}
+{"keys":"\u001b[F"}
+{"keys":"d"}
+{"keys":"j","state":{"index":2,"selected":"c3","first":22,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"d"}
+{"case":"keys-rewind-preview-error-1 dracula 20x8 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":3,"restored":null,"store":true,"behavior":{"previewError":"File recovery is unavailable: a later restoration superseded this file history.","patchError":null,"rewindError":null,"operations":null},"layout":{"mode":"compact","availableRows":1,"availableCols":15},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[5~"}
+{"keys":"\u001b[B","state":{"index":1,"selected":"c2","first":3,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":""}
+{"keys":"/a"}
+{"keys":"]"}
+{"keys":"\r","calls":["preview:c2,c3"],"state":{"index":1,"selected":"c2","first":3,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"File recovery is unavailable: a later restoration superseded this file history.","working":false}}
+{"keys":"d"}
+{"keys":"/need"}
+{"keys":"\u001b[A\u001b[D\u001b[Z","state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"File recovery is unavailable: a later restoration superseded this file history.","working":false}}
+{"keys":"\u001b","wait":60,"calls":["close"]}
+{"keys":"\u001b[A"}
+{"keys":"need"}
+{"keys":"f"}
+{"keys":"\t"}
+{"keys":"s"}
+{"keys":"\r","calls":["preview:c1,c2,c3"]}
+{"keys":"\u001b","wait":60,"calls":["close"]}
+{"keys":" "}
+{"case":"keys-rewind-preview-error-2 gruvbox 20x8 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":3,"restored":null,"store":true,"behavior":{"previewError":"File recovery is unavailable: a later restoration superseded this file history.","patchError":null,"rewindError":null,"operations":null},"layout":{"mode":"compact","availableRows":1,"availableCols":15},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"c","state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"conversation","checkpoint":"c1","operations":0},"notice":"","working":false}}
+{"keys":"\u001b","wait":60,"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"]\u001b[D\r"}
+{"keys":"\u001b[A"}
+{"keys":"\u001b[6~"}
+{"keys":"/user"}
+{"keys":"\u001b[B"}
+{"keys":"/user"}
+{"keys":"/é"}
+{"keys":"b"}
+{"keys":"c"}
+{"keys":"q"}
+{"keys":"\u001b[A"}
+{"keys":"\u001b[A"}
+{"keys":"\u001b[6~"}
+{"keys":"]"}
+{"keys":"\u001b[Z"}
+{"keys":"e"}
+{"case":"keys-rewind-preview-error-0 ocean 120x40 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":3,"restored":null,"store":true,"behavior":{"previewError":"File recovery is unavailable: a later restoration superseded this file history.","patchError":null,"rewindError":null,"operations":null},"layout":{"mode":"regular","availableRows":21,"availableCols":113},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":" "}
+{"keys":"\u001b[B","state":{"index":1,"selected":"c2","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"e"}
+{"keys":"\u001b","wait":60,"calls":["close"]}
+{"keys":"\t"}
+{"keys":"/a"}
+{"keys":"j","state":{"index":2,"selected":"c3","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\t\u001b[H "}
+{"keys":"e"}
+{"keys":" "}
+{"keys":"s"}
+{"keys":"\u001b[5~"}
+{"keys":"/"}
+{"keys":"\u001b[Bq\u001b[5~"}
+{"keys":"c\u001b[Z]","state":{"index":2,"selected":"c3","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"conversation","checkpoint":"c3","operations":0},"notice":"","working":false}}
+{"keys":" "}
+{"keys":"c"}
+{"keys":"c"}
+{"case":"keys-rewind-preview-error-1 dark 120x40 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":3,"restored":null,"store":true,"behavior":{"previewError":"File recovery is unavailable: a later restoration superseded this file history.","patchError":null,"rewindError":null,"operations":null},"layout":{"mode":"regular","availableRows":21,"availableCols":113},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[F"}
+{"keys":"é"}
+{"keys":""}
+{"keys":"["}
+{"keys":" "}
+{"keys":"\u001b[3~"}
+{"keys":"\r","calls":["preview:c1,c2,c3"],"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"File recovery is unavailable: a later restoration superseded this file history.","working":false}}
+{"keys":"\u001b[F"}
+{"keys":"\t"}
+{"keys":"\u001b[B","state":{"index":1,"selected":"c2","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"File recovery is unavailable: a later restoration superseded this file history.","working":false}}
+{"keys":"\r","calls":["preview:c2,c3"]}
+{"keys":"\u001b[5~"}
+{"keys":"\u001b[H"}
+{"keys":"/a"}
+{"keys":"é"}
+{"keys":"e"}
+{"keys":"\u001b[C"}
+{"keys":"\u001b[D"}
+{"case":"keys-rewind-preview-error-2 purple 120x40 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":3,"restored":null,"store":true,"behavior":{"previewError":"File recovery is unavailable: a later restoration superseded this file history.","patchError":null,"rewindError":null,"operations":null},"layout":{"mode":"regular","availableRows":21,"availableCols":113},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[Bj\u001b[Z","state":{"index":2,"selected":"c3","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":""}
+{"keys":"c","state":{"index":2,"selected":"c3","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"conversation","checkpoint":"c3","operations":0},"notice":"","working":false}}
+{"keys":"\u001b","wait":60,"state":{"index":2,"selected":"c3","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":""}
+{"keys":" "}
+{"keys":"\u001b[Z"}
+{"keys":"\u001b[A","state":{"index":1,"selected":"c2","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[Z"}
+{"keys":"k","state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[B","state":{"index":1,"selected":"c2","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"tool"}
+{"keys":"日本"}
+{"keys":"\u001b[D"}
+{"keys":"\u001b[Db\u001b[A","calls":["preview:c2,c3"],"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"File recovery is unavailable: a later restoration superseded this file history.","working":false}}
+{"keys":"q"}
+{"keys":"/e"}
+{"keys":"\u001b","wait":60,"calls":["close"]}
+{"case":"keys-rewind-preview-error-0 mono 60x20 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":3,"restored":null,"store":true,"behavior":{"previewError":"File recovery is unavailable: a later restoration superseded this file history.","patchError":null,"rewindError":null,"operations":null},"layout":{"mode":"compact","availableRows":11,"availableCols":55},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"/e"}
+{"keys":"\u001b[3~"}
+{"keys":"]"}
+{"keys":" "}
+{"keys":"a"}
+{"keys":"\u001b[6~"}
+{"keys":"\u001b[C"}
+{"keys":"\u001b[C"}
+{"keys":"\u001b[H"}
+{"keys":"/\u0001"}
+{"keys":"/ "}
+{"keys":"e"}
+{"keys":"\u001b[A\r\u001b[B","calls":["preview:c1,c2,c3"],"state":{"index":1,"selected":"c2","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"File recovery is unavailable: a later restoration superseded this file history.","working":false}}
+{"keys":"é"}
+{"keys":"/é"}
+{"keys":"need"}
+{"keys":"\r","calls":["preview:c2,c3"]}
+{"keys":"/\u0001"}
+{"case":"keys-rewind-preview-error-1 black 60x20 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":3,"restored":null,"store":true,"behavior":{"previewError":"File recovery is unavailable: a later restoration superseded this file history.","patchError":null,"rewindError":null,"operations":null},"layout":{"mode":"compact","availableRows":11,"availableCols":55},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"d"}
+{"keys":"/\u0001"}
+{"keys":"c","state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"conversation","checkpoint":"c1","operations":0},"notice":"","working":false}}
+{"keys":"]"}
+{"keys":"c"}
+{"keys":"c"}
+{"keys":"["}
+{"keys":"\r","calls":["rewind:c1:conversation:0","close"]}
+{"keys":"kss"}
+{"keys":"\u001b[6~s\u001b[3~"}
+{"keys":" "}
+{"keys":"e"}
+{"keys":"\r","calls":["rewind:c1:conversation:0","close"]}
+{"keys":"\u001b[6~"}
+{"keys":"e"}
+{"keys":"/a"}
+{"keys":"\u001b[A"}
+{"keys":"s"}
+{"case":"keys-rewind-preview-error-2 nordic 60x20 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":3,"restored":null,"store":true,"behavior":{"previewError":"File recovery is unavailable: a later restoration superseded this file history.","patchError":null,"rewindError":null,"operations":null},"layout":{"mode":"compact","availableRows":11,"availableCols":55},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"e"}
+{"keys":"\t"}
+{"keys":"\u001b[A"}
+{"keys":"/é"}
+{"keys":"\u001b[A"}
+{"keys":"\u001b[A"}
+{"keys":"\u001b[6~"}
+{"keys":"\u001b[D"}
+{"keys":"/a"}
+{"keys":"/a"}
+{"keys":"\u001b[C"}
+{"keys":"/"}
+{"keys":"\u001b[A"}
+{"keys":"\u001b[3~"}
+{"keys":"/a"}
+{"keys":"\u001b[5~"}
+{"keys":"\u001b[D"}
+{"keys":"s"}
+{"case":"keys-rewind-fails-0 dracula 100x22 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":3,"restored":null,"store":true,"behavior":{"previewError":null,"patchError":null,"rewindError":"Restore failed: a.txt changed on disk.","operations":null},"layout":{"mode":"compact","availableRows":13,"availableCols":95},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[Z[\u001b[H"}
+{"keys":"\t"}
+{"keys":"e"}
+{"keys":"e/d"}
+{"keys":"\u001b[Z"}
+{"keys":"e"}
+{"keys":""}
+{"keys":"\u001b[6~"}
+{"keys":"/ "}
+{"keys":"f","calls":["preview:c1,c2,c3"],"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"files","checkpoint":"c1","operations":4},"notice":"","working":false}}
+{"keys":"\r","calls":["rewind:c1:files:4"],"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"Restore failed: a.txt changed on disk.","working":false}}
+{"keys":"\u001b","wait":60,"calls":["close"]}
+{"keys":" "}
+{"keys":"q"}
+{"keys":"/tool"}
+{"keys":"\r"}
+{"keys":"\u001b[F"}
+{"keys":"s"}
+{"case":"keys-rewind-fails-1 gruvbox 100x22 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":3,"restored":null,"store":true,"behavior":{"previewError":null,"patchError":null,"rewindError":"Restore failed: a.txt changed on disk.","operations":null},"layout":{"mode":"compact","availableRows":13,"availableCols":95},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[A"}
+{"keys":" "}
+{"keys":"\u001b","wait":60,"calls":["close"]}
+{"keys":"j"}
+{"keys":"f"}
+{"keys":"["}
+{"keys":"\u001b[A[\u001b[H"}
+{"keys":"q"}
+{"keys":"tool"}
+{"keys":"]"}
+{"keys":"c"}
+{"keys":"["}
+{"keys":"user"}
+{"keys":"/"}
+{"keys":"/a"}
+{"keys":"d"}
+{"keys":"\u001b[B"}
+{"keys":"\u001b[H"}
+{"case":"keys-rewind-fails-2 ocean 100x22 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":3,"restored":null,"store":true,"behavior":{"previewError":null,"patchError":null,"rewindError":"Restore failed: a.txt changed on disk.","operations":null},"layout":{"mode":"compact","availableRows":13,"availableCols":95},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"/x"}
+{"keys":""}
+{"keys":"a"}
+{"keys":"\u001b[Z"}
+{"keys":"f","calls":["preview:c1,c2,c3"],"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"files","checkpoint":"c1","operations":4},"notice":"","working":false}}
+{"keys":"jb"}
+{"keys":"\u001b[D"}
+{"keys":"q"}
+{"keys":"f"}
+{"keys":"/a"}
+{"keys":""}
+{"keys":"e"}
+{"keys":"/\u0001"}
+{"keys":"q"}
+{"keys":"\u001b[F"}
+{"keys":"/\u001b[A\u001b[C"}
+{"keys":"\u001b[B"}
+{"keys":"\u001b[A"}
+{"case":"keys-rewind-fails-0 dark 40x12 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":3,"restored":null,"store":true,"behavior":{"previewError":null,"patchError":null,"rewindError":"Restore failed: a.txt changed on disk.","operations":null},"layout":{"mode":"compact","availableRows":4,"availableCols":35},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"f","calls":["preview:c1,c2,c3"],"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"files","checkpoint":"c1","operations":4},"notice":"","working":false}}
+{"keys":"/tool"}
+{"keys":"\u001b[3~"}
+{"keys":"\t"}
+{"keys":"]"}
+{"keys":"\u001b[3~"}
+{"keys":" "}
+{"keys":"\u001b[A"}
+{"keys":"日本"}
+{"keys":""}
+{"keys":"/x"}
+{"keys":"\u001b[A"}
+{"keys":""}
+{"keys":"\u001b[Z"}
+{"keys":"c"}
+{"keys":"/é"}
+{"keys":"\r","calls":["rewind:c1:files:4"],"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"Restore failed: a.txt changed on disk.","working":false}}
+{"keys":"\u001b[Z"}
+{"case":"keys-rewind-fails-1 purple 40x12 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":3,"restored":null,"store":true,"behavior":{"previewError":null,"patchError":null,"rewindError":"Restore failed: a.txt changed on disk.","operations":null},"layout":{"mode":"compact","availableRows":4,"availableCols":35},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[H"}
+{"keys":"\u001b[B","state":{"index":1,"selected":"c2","first":1,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"/"}
+{"keys":"e"}
+{"keys":" "}
+{"keys":"\u001b[A","state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"/x"}
+{"keys":"f","calls":["preview:c1,c2,c3"],"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"files","checkpoint":"c1","operations":4},"notice":"","working":false}}
+{"keys":"\u001b[3~"}
+{"keys":"\u001b","wait":60,"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"j"}
+{"keys":"b"}
+{"keys":"\u001b[F"}
+{"keys":"d"}
+{"keys":"\u001b","wait":60}
+{"keys":"\u001b[B"}
+{"keys":"j"}
+{"keys":"\u001b[C"}
+{"case":"keys-rewind-fails-2 mono 40x12 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":3,"restored":null,"store":true,"behavior":{"previewError":null,"patchError":null,"rewindError":"Restore failed: a.txt changed on disk.","operations":null},"layout":{"mode":"compact","availableRows":4,"availableCols":35},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\r","calls":["preview:c1,c2,c3"],"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"both","checkpoint":"c1","operations":4},"notice":"","working":false}}
+{"keys":"/日本"}
+{"keys":"\u001b[H"}
+{"keys":"j"}
+{"keys":"d\u001b[Ae"}
+{"keys":"\u001b[C"}
+{"keys":"user"}
+{"keys":"\u001b[B","state":{"index":0,"selected":"c1","first":1,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"both","checkpoint":"c1","operations":4},"notice":"","working":false}}
+{"keys":"b"}
+{"keys":"e"}
+{"keys":"need"}
+{"keys":"/need"}
+{"keys":"\u001b[B","state":{"index":0,"selected":"c1","first":2,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"both","checkpoint":"c1","operations":4},"notice":"","working":false}}
+{"keys":"b"}
+{"keys":"\u001b[D"}
+{"keys":"\u001b[A","state":{"index":0,"selected":"c1","first":1,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"both","checkpoint":"c1","operations":4},"notice":"","working":false}}
+{"keys":"f"}
+{"keys":"\u001b","wait":60,"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"case":"keys-rewind-fails-0 black 20x8 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":3,"restored":null,"store":true,"behavior":{"previewError":null,"patchError":null,"rewindError":"Restore failed: a.txt changed on disk.","operations":null},"layout":{"mode":"compact","availableRows":1,"availableCols":15},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"k"}
+{"keys":"s"}
+{"keys":"\u001b","wait":60,"calls":["close"]}
+{"keys":"/\u001b[Hs"}
+{"keys":"\u001b[D\u001b[As"}
+{"keys":"\u001b[D"}
+{"keys":"e"}
+{"keys":"b"}
+{"keys":"tool"}
+{"keys":"\u001b[A"}
+{"keys":"/\u0001"}
+{"keys":"\u001b[3~"}
+{"keys":"/"}
+{"keys":"\u001b[B"}
+{"keys":"\u001b[H"}
+{"keys":"\u001b[D"}
+{"keys":"k"}
+{"keys":"tool"}
+{"case":"keys-rewind-fails-1 nordic 20x8 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":3,"restored":null,"store":true,"behavior":{"previewError":null,"patchError":null,"rewindError":"Restore failed: a.txt changed on disk.","operations":null},"layout":{"mode":"compact","availableRows":1,"availableCols":15},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"c","state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"conversation","checkpoint":"c1","operations":0},"notice":"","working":false}}
+{"keys":"/tool"}
+{"keys":"\u001b[B","state":{"index":0,"selected":"c1","first":1,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"conversation","checkpoint":"c1","operations":0},"notice":"","working":false}}
+{"keys":"s"}
+{"keys":"]\r"}
+{"keys":""}
+{"keys":"\u001b[F"}
+{"keys":"]"}
+{"keys":"\u001b[A","state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"conversation","checkpoint":"c1","operations":0},"notice":"","working":false}}
+{"keys":"["}
+{"keys":"\u001b[Bc","state":{"index":0,"selected":"c1","first":1,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"conversation","checkpoint":"c1","operations":0},"notice":"","working":false}}
+{"keys":" "}
+{"keys":"f"}
+{"keys":"q"}
+{"keys":"\r","calls":["rewind:c1:conversation:0"],"state":{"index":0,"selected":"c1","first":1,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"Restore failed: a.txt changed on disk.","working":false}}
+{"keys":"d"}
+{"keys":"/x"}
+{"keys":"\u001b[C"}
+{"case":"keys-rewind-fails-2 dracula 20x8 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":3,"restored":null,"store":true,"behavior":{"previewError":null,"patchError":null,"rewindError":"Restore failed: a.txt changed on disk.","operations":null},"layout":{"mode":"compact","availableRows":1,"availableCols":15},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"a"}
+{"keys":"c","state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"conversation","checkpoint":"c1","operations":0},"notice":"","working":false}}
+{"keys":"\u001b[A"}
+{"keys":"\u001b[3~"}
+{"keys":" "}
+{"keys":"\u001b[A"}
+{"keys":"\u001b[6~","state":{"index":0,"selected":"c1","first":1,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"conversation","checkpoint":"c1","operations":0},"notice":"","working":false}}
+{"keys":"\r","calls":["rewind:c1:conversation:0"],"state":{"index":0,"selected":"c1","first":1,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"Restore failed: a.txt changed on disk.","working":false}}
+{"keys":"/e"}
+{"keys":"k","state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"Restore failed: a.txt changed on disk.","working":false}}
+{"keys":"need"}
+{"keys":"need"}
+{"keys":" "}
+{"keys":"/"}
+{"keys":"k"}
+{"keys":""}
+{"keys":"\u001b[B","state":{"index":1,"selected":"c2","first":3,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"Restore failed: a.txt changed on disk.","working":false}}
+{"keys":"\u001b[3~"}
+{"case":"keys-rewind-fails-0 gruvbox 120x40 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":3,"restored":null,"store":true,"behavior":{"previewError":null,"patchError":null,"rewindError":"Restore failed: a.txt changed on disk.","operations":null},"layout":{"mode":"regular","availableRows":21,"availableCols":113},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[Z"}
+{"keys":"é"}
+{"keys":"c","state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"conversation","checkpoint":"c1","operations":0},"notice":"","working":false}}
+{"keys":"\u001b[H"}
+{"keys":"c"}
+{"keys":"b"}
+{"keys":"\u001b[3~"}
+{"keys":"\u001b[C"}
+{"keys":"/need"}
+{"keys":"\u001b[A"}
+{"keys":"\r","calls":["rewind:c1:conversation:0"],"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"Restore failed: a.txt changed on disk.","working":false}}
+{"keys":"/ "}
+{"keys":"\u001b[H"}
+{"keys":"\u001b[B","state":{"index":1,"selected":"c2","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"Restore failed: a.txt changed on disk.","working":false}}
+{"keys":"\u001b[Z"}
+{"keys":"\u001b[6~"}
+{"keys":"\u001b[6~"}
+{"keys":"e"}
+{"case":"keys-rewind-fails-1 ocean 120x40 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":3,"restored":null,"store":true,"behavior":{"previewError":null,"patchError":null,"rewindError":"Restore failed: a.txt changed on disk.","operations":null},"layout":{"mode":"regular","availableRows":21,"availableCols":113},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[C"}
+{"keys":"\u001b[H"}
+{"keys":"\u001b[C"}
+{"keys":" "}
+{"keys":"é"}
+{"keys":""}
+{"keys":"\r","calls":["preview:c1,c2,c3"],"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"both","checkpoint":"c1","operations":4},"notice":"","working":false}}
+{"keys":"j"}
+{"keys":"\u001b[F"}
+{"keys":"\u001b[C"}
+{"keys":"]"}
+{"keys":"\r","calls":["rewind:c1:both:4"],"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"Restore failed: a.txt changed on disk.","working":false}}
+{"keys":"f","calls":["preview:c1,c2,c3"],"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"files","checkpoint":"c1","operations":4},"notice":"","working":false}}
+{"keys":"]"}
+{"keys":"\u001b[A"}
+{"keys":"\u001b[C"}
+{"keys":"\u001b[5~"}
+{"keys":"f"}
+{"case":"keys-rewind-fails-2 dark 120x40 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":3,"restored":null,"store":true,"behavior":{"previewError":null,"patchError":null,"rewindError":"Restore failed: a.txt changed on disk.","operations":null},"layout":{"mode":"regular","availableRows":21,"availableCols":113},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":""}
+{"keys":" "}
+{"keys":"\u001b[A"}
+{"keys":"\u001b","wait":60,"calls":["close"]}
+{"keys":"["}
+{"keys":"\u001b[B/j"}
+{"keys":"d"}
+{"keys":"\r"}
+{"keys":"b"}
+{"keys":"\u001b[F"}
+{"keys":"]"}
+{"keys":"\u001b[D"}
+{"keys":"["}
+{"keys":"\u001b[F"}
+{"keys":"\u001b[Z"}
+{"keys":"\u001b[A"}
+{"keys":"\u001b[F"}
+{"keys":"\u001b[C"}
+{"case":"keys-rewind-fails-0 purple 60x20 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":3,"restored":null,"store":true,"behavior":{"previewError":null,"patchError":null,"rewindError":"Restore failed: a.txt changed on disk.","operations":null},"layout":{"mode":"compact","availableRows":11,"availableCols":55},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[C"}
+{"keys":"\u001b[F"}
+{"keys":"j","state":{"index":1,"selected":"c2","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u0001"}
+{"keys":"\u001b[A","state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"s"}
+{"keys":"日本"}
+{"keys":"\u001b[F"}
+{"keys":"\u001b[F"}
+{"keys":"\u001b[6~"}
+{"keys":"/日本"}
+{"keys":"\u001b[F"}
+{"keys":"q"}
+{"keys":"k"}
+{"keys":"["}
+{"keys":"\u001b[A"}
+{"keys":"\u001b[A"}
+{"keys":"\t"}
+{"case":"keys-rewind-fails-1 mono 60x20 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":3,"restored":null,"store":true,"behavior":{"previewError":null,"patchError":null,"rewindError":"Restore failed: a.txt changed on disk.","operations":null},"layout":{"mode":"compact","availableRows":11,"availableCols":55},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b[D"}
+{"keys":"\r","calls":["preview:c1,c2,c3"],"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"both","checkpoint":"c1","operations":4},"notice":"","working":false}}
+{"keys":"\u001b[A"}
+{"keys":"]"}
+{"keys":"é"}
+{"keys":"\u001b[D"}
+{"keys":""}
+{"keys":"\u001b[F"}
+{"keys":"\u001b[B"}
+{"keys":"k"}
+{"keys":"\u001b[A"}
+{"keys":"\u001b","wait":60,"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"\u001b","wait":60}
+{"keys":"\t"}
+{"keys":"x"}
+{"keys":"\u001b[5~"}
+{"keys":"\u001b[B","state":{"index":1,"selected":"c2","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"f","calls":["preview:c2,c3"],"state":{"index":1,"selected":"c2","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"files","checkpoint":"c2","operations":4},"notice":"","working":false}}
+{"case":"keys-rewind-fails-2 black 60x20 ","props":{"view":"rewind","events":null,"queue":null,"paused":null,"checkpoints":3,"restored":null,"store":true,"behavior":{"previewError":null,"patchError":null,"rewindError":"Restore failed: a.txt changed on disk.","operations":null},"layout":{"mode":"compact","availableRows":11,"availableCols":55},"zone":0},"state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":null,"notice":"","working":false}}
+{"keys":"c","state":{"index":0,"selected":"c1","first":0,"listed":3,"turn":-1,"query":null,"searching":false,"expanded":[],"patch":null,"preview":{"mode":"conversation","checkpoint":"c1","operations":0},"notice":"","working":false}}
+{"keys":"\u001b[6~"}
+{"keys":"\u001b[B"}
+{"keys":"]"}
+{"keys":"\u001b[6~"}
+{"keys":"\u0001"}
+{"keys":"b"}
+{"keys":"q"}
+{"keys":"]"}
+{"keys":"日本"}
+{"keys":"\u0001"}
+{"keys":"\u001b[A\rc"}
+{"keys":"e"}
+{"keys":"/é"}
+{"keys":"\u001b[A"}
+{"keys":"\u001b[B"}
+{"keys":"\u001b[Z"}
+{"keys":"f"}

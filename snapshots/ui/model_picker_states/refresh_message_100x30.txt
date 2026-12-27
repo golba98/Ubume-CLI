@@ -1,0 +1,43 @@
+100 columns, 30 rows
+|╭───────────────────────────────────────────────────────────────────────────────────────────────╮
+|│ Select model · OpenAI   ↑↓ model · ←→ effort · R refresh · Enter · Esc                        │
+|│ Choose an OpenAI model to use inside Ubume.                                                   │
+|│ Reasoning: Default                                                                            │
+|│ Refreshing the list of models...                                                              │
+|│   模型一号 ・ 長い名前のモデル                                                                │
+|│ > Rocket 🚀 family 👨‍👩‍👧 model                                                                ✓
+|│
+|│   a very long name a very long name a very long name a very long name a very long name a v…   │
+|│ Codex has not listed reasoning levels                                                         │
+|╰───────────────────────────────────────────────────────────────────────────────────────────────╯
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+styles
+0: 0-96 #7dcfff
+1: 0 #7dcfff, 2-7 #bb9af7 bold, 9-13 #bb9af7 bold, 15 #bb9af7 bold, 17-22 #bb9af7 bold, 26-27 #bb9af7 bold, 29-33 #bb9af7 bold, 35 #bb9af7 bold, 37-38 #bb9af7 bold, 40-45 #bb9af7 bold, 47 #bb9af7 bold, 49 #bb9af7 bold, 51-57 #bb9af7 bold, 59 #bb9af7 bold, 61-65 #bb9af7 bold, 67 #bb9af7 bold, 69-71 #bb9af7 bold, 96 #7dcfff
+2: 0 #7dcfff, 2-7 #9aa5ce, 9-10 #9aa5ce, 12-17 #9aa5ce, 19-23 #9aa5ce, 25-26 #9aa5ce, 28-30 #9aa5ce, 32-37 #9aa5ce, 39-44 #9aa5ce, 96 #7dcfff
+3: 0 #7dcfff, 2-11 #565f89, 13-19 #565f89, 96 #7dcfff
+4: 0 #7dcfff, 2-11 #9aa5ce, 13-15 #9aa5ce, 17-20 #9aa5ce, 22-23 #9aa5ce, 25-33 #9aa5ce, 96 #7dcfff
+5: 0 #7dcfff, 4-11 #9aa5ce, 13-14 #9aa5ce, 16-31 #9aa5ce, 96 #7dcfff
+6: 0 #7dcfff, 2 #bb9af7, 4-9 #e2d9fa bold, 11-12 #e2d9fa bold, 14-19 #e2d9fa bold, 21-26 #e2d9fa bold, 28-32 #e2d9fa bold, 97 #565f89
+7: 0 #7dcfff
+8: 0 #7dcfff, 4 #9aa5ce, 6-9 #9aa5ce, 11-14 #9aa5ce, 16-19 #9aa5ce, 21 #9aa5ce, 23-26 #9aa5ce, 28-31 #9aa5ce, 33-36 #9aa5ce, 38 #9aa5ce, 40-43 #9aa5ce, 45-48 #9aa5ce, 50-53 #9aa5ce, 55 #9aa5ce, 57-60 #9aa5ce, 62-65 #9aa5ce, 67-70 #9aa5ce, 72 #9aa5ce, 74-77 #9aa5ce, 79-82 #9aa5ce, 84-87 #9aa5ce, 89 #9aa5ce, 91-92 #9aa5ce, 96 #7dcfff
+9: 0 #7dcfff, 2-6 #9aa5ce, 8-10 #9aa5ce, 12-14 #9aa5ce, 16-21 #9aa5ce, 23-31 #9aa5ce, 33-38 #9aa5ce, 96 #7dcfff
+10: 0-96 #7dcfff

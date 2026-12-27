@@ -16,8 +16,8 @@ use ubume_core::provider_launcher::types::{
     LocalBackendId, ProviderActiveRoute, ProviderId, ProviderWorkspaceConfig,
 };
 use ubume_core::provider_launcher::workspace_config::{
-    save_provider_workspace_config, set_provider_active_route, set_provider_default_model,
-    set_provider_default_reasoning,
+    save_provider_workspace_config, set_model_reasoning, set_provider_active_route,
+    set_provider_default_model, set_provider_default_reasoning,
 };
 use ubume_core::provider_runtime::registry::provider_backend_kind;
 use ubume_core::provider_runtime::types::ProviderBackendKind;
@@ -133,21 +133,25 @@ fn try_persist_active_route(
     Ok(())
 }
 
-/// Saves a provider's default model and reasoning; the active route stays.
-pub fn persist_provider_default_model_and_reasoning(
+/// Saves the reasoning picked for the model in use, without making it the workspace's model.
+/// The conversation on screen records it. Returns whether it was saved. A failed save is
+/// reported and changes nothing.
+pub fn persist_model_reasoning(
     app: &mut App,
     provider: ProviderId,
     model: &str,
+    local_backend: Option<LocalBackendId>,
     reasoning: &str,
-) {
+) -> bool {
     let saved = update_provider_workspace_config(app, |latest| {
-        set_provider_default_reasoning(
-            &set_provider_default_model(latest, provider, model),
-            provider,
-            reasoning,
-        )
+        set_model_reasoning(latest, provider, model, local_backend, reasoning)
     });
     if let Err(message) = saved {
-        app.append_event(Notice::Error, "Provider defaults save failed", &message);
+        app.append_event(Notice::Error, "Reasoning save failed", &message);
+        return false;
     }
+    if let Some(conversation) = &mut app.state.active_conversation {
+        conversation.metadata.reasoning = Some(reasoning.to_string());
+    }
+    true
 }

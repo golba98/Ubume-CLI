@@ -1,0 +1,27 @@
+60 columns, 24 rows
+|╭──────────────────────────────────────────────────────────╮
+|│› Thinking budget: Default (8,192 tokens)                 │
+|│1024–32768 tokens · type a budget or arrows adjust · Enter│
+|│ save · Esc cancel · A auto · D off · E default           │
+|╰──────────────────────────────────────────────────────────╯
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+styles
+1: 1 bold, 3-10 bold, 12-18 bold, 20-26 bold, 28-33 bold, 35-41 bold

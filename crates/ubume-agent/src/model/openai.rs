@@ -363,8 +363,12 @@ fn body(model: &LocalModel, request: &ModelRequest, turns: Vec<Turn>) -> Value {
         // Proxies to other APIs want the field whenever the history holds calls.
         put("tools", json!([]));
     }
-    if let Some(effort) = config.reasoning_effort.filter(|_| compat.reasoning_effort) {
-        put("reasoning_effort", effort.id().into());
+    if let Some(effort) = config
+        .reasoning_effort
+        .as_deref()
+        .filter(|_| compat.reasoning_effort)
+    {
+        put("reasoning_effort", effort.into());
     }
     Value::Object(body)
 }

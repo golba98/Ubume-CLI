@@ -481,6 +481,8 @@ fn the_per_turn_runtime_keeps_the_configured_codex_executable() {
         Platform::Linux,
     );
     assert!(cleanup.fast_cleanup_run);
+    // What the footer shows is what is sent.
+    assert_eq!(cleanup.runtime_for_turn.reasoning_level, "high");
     assert_eq!(
         cleanup.runtime_for_turn.codex_command_path.as_deref(),
         Some("/opt/workspace/codex")

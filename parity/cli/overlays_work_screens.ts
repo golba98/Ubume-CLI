@@ -56,7 +56,9 @@ const { render } = await import(oracle("node_modules/ink/build/index.js"));
 const { App } = await import(oracle("src/app/App.tsx"));
 const { parseLaunchArgs } = await import(oracle("src/config/launchArgs.ts"));
 
-const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
+/** `SLOWER=3` waits three times as long, for a recording on a busy machine. */
+const sleep = (ms: number) =>
+  new Promise((done) => setTimeout(done, ms * Number(process.env.SLOWER ?? 1)));
 
 const KEYS: Record<string, string> = {
   enter: "\r",
@@ -571,8 +573,8 @@ async function runScenario(sc: Scenario, columns: number, rows: number) {
     writeFileSync(
       file,
       sc.route === "openai"
-        ? '{"activeRoute":{"providerId":"openai","modelId":"gpt-5.4","backendKind":"codex-cli-auth","reasoning":"high"}}'
-        : '{"activeRoute":{"providerId":"anthropic","modelId":"opus","backendKind":"claude-code-auth","reasoning":"high"}}',
+        ? '{"activeRoute":{"providerId":"openai","modelId":"gpt-5.4","backendKind":"codex-cli-auth"}}'
+        : '{"activeRoute":{"providerId":"anthropic","modelId":"opus","backendKind":"claude-code-auth"}}',
     );
   }
   if (sc.fakeNpm) {

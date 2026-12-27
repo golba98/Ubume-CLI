@@ -10,7 +10,7 @@ use ubume_core::clock::Clock;
 use ubume_core::config::runtime_types::RuntimeSummary;
 use ubume_core::config::settings::{format_mode_label, format_reasoning_label};
 use ubume_core::models::codex_model_capabilities::CodexModelCapability;
-use ubume_core::models::reasoning_control::{is_supported_reasoning, reconcile_reasoning};
+use ubume_core::models::reasoning_control::KnownReasoning;
 use ubume_core::provider_launcher::types::{LocalBackendId, ProviderId, ProviderInteractionMode};
 use ubume_core::provider_runtime::antigravity::antigravity_model_label;
 use ubume_core::provider_runtime::codexa_native_config::codexa_model_label;
@@ -19,7 +19,7 @@ use ubume_core::provider_runtime::context_metadata::{
     context_metadata_to_model_spec, format_context_compact,
 };
 use ubume_core::provider_runtime::local_interaction::local_interaction_mode;
-use ubume_core::provider_runtime::types::{ActiveProviderRoute, ProviderModel, ReasoningControl};
+use ubume_core::provider_runtime::types::{ActiveProviderRoute, ProviderModel};
 use ubume_json::{Tri, Value};
 use ubume_text::js;
 
@@ -28,10 +28,8 @@ use crate::theme::{Theme, ThemeToken};
 /// What the runtime labels are built from.
 #[derive(Debug, Clone, Copy)]
 pub struct ActiveRuntimeDisplayInput<'a> {
-    /// The provider and model requests go to.
+    /// The provider and model requests go to, with the reasoning they are sent with.
     pub route: &'a ActiveProviderRoute,
-    /// The global reasoning level, used when the route names none.
-    pub reasoning_level: &'a str,
     /// The permission mode id.
     pub mode: &'a str,
     /// Tokens used in the conversation so far.
@@ -158,11 +156,9 @@ fn raw_supports_tools(capability: Option<&CodexModelCapability>) -> Option<bool>
 
 /// Builds the provider, model, reasoning and context labels for the active route.
 ///
-/// The reasoning shown is the effective level: reconciled through the model's reasoning
-/// control when it has one, otherwise the requested level only if the model supports it
-/// (else its default); without capability data only OpenAI routes show the requested level.
-/// Claude routes show the requested level, marked `unavailable` when the model does not
-/// support it. The level is left out when the model label already ends with `(level)`.
+/// The reasoning shown is the level the route is sent with, else the default its provider names
+/// for the model. It is left out when neither is known, or when the model label already ends
+/// with `(level)`.
 /// Context use is shown only for local runtimes, and only trusted when the metadata matches
 /// the current provider and model. `clock` stamps the model spec.
 pub fn build_active_runtime_display(
@@ -182,61 +178,10 @@ pub fn build_active_runtime_display(
         ),
         _ => provider_display(route.provider_id).to_string(),
     };
-    let raw_reasoning: &str = match &route.reasoning {
-        Some(reasoning) => reasoning,
-        None if matches!(
-            route.provider_id,
-            ProviderId::Google | ProviderId::Anthropic
-        ) =>
-        {
-            ""
-        }
-        None => input.reasoning_level,
-    };
-    let control = capability.and_then(|capability| capability.reasoning_control.as_ref());
-    let supported = capability.is_some_and(|capability| {
-        capability
-            .supported_reasoning_levels
-            .as_ref()
-            .is_some_and(|levels| levels.iter().any(|level| level.id == raw_reasoning))
-            || matches!(
-                capability.reasoning_control,
-                Some(ReasoningControl::Budget { .. })
-            )
-    });
-    let effective_reasoning: Option<String> = if control.is_some() {
-        Some(reconcile_reasoning(control, raw_reasoning))
-    } else if supported {
-        Some(raw_reasoning.to_string())
-    } else {
-        capability.and_then(|capability| capability.default_reasoning_level.clone())
-    };
-    let claude_supported = if control.is_some() {
-        is_supported_reasoning(control, raw_reasoning)
-    } else {
-        supported
-    };
-    // Local runtimes own their reasoning behaviour, so a level is shown only where the model
-    // or the provider gives one; the global fallback is never presented as a local setting.
-    let reasoning: Option<String> = if route.provider_id == ProviderId::Anthropic {
-        (!raw_reasoning.is_empty()).then(|| {
-            format!(
-                "{}{}",
-                format_reasoning_label(raw_reasoning),
-                if claude_supported { "" } else { " unavailable" }
-            )
-        })
-    } else if let Some(effective) = effective_reasoning.filter(|level| !level.is_empty()) {
-        Some(format_reasoning_label(&effective))
-    } else if capability.is_none()
-        && route.provider_id == ProviderId::Openai
-        && !raw_reasoning.is_empty()
-    {
-        Some(format_reasoning_label(raw_reasoning))
-    } else {
-        None
-    }
-    .filter(|label| !label.is_empty());
+    let sent = route.reasoning.clone().filter(|level| !level.is_empty());
+    let reasoning = sent
+        .or_else(|| KnownReasoning::from(capability).default_value())
+        .map(|level| format_reasoning_label(&level));
     let model_label = get_model_label(route, capability, input.antigravity_models);
     let local_mode = if route.provider_id == ProviderId::Local {
         let mode = local_interaction_mode(input.local_interaction, raw_supports_tools(capability));

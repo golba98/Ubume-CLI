@@ -15,11 +15,14 @@ use ubume_text::sanitize::sanitize_terminal_output;
 pub use super::claude_code_discovery::parse_claude_auth_status;
 pub use super::claude_stream::{ClaudeToolParser, StreamJsonDelta, try_parse_stream_json_delta};
 
-use super::anthropic_discovery::{anthropic_api_base, fetch_anthropic_models};
+use super::anthropic_discovery::{
+    anthropic_adaptive_thinking, anthropic_api_base, anthropic_output_limit, fetch_anthropic_models,
+};
 use super::claude_code_discovery::{
     ClaudeCodeCapabilityDiscovery, ClaudeCodeModelSource, DiscoverClaudeCodeOptions,
-    claude_code_models_to_provider_models, discover_claude_code_capabilities,
-    find_claude_model_index, has_whitespace_or_control, model_supports_claude_effort,
+    claude_code_models_to_provider_models, claude_settings_forced_effort,
+    discover_claude_code_capabilities, find_claude_model, find_claude_model_index,
+    has_whitespace_or_control,
 };
 use super::claude_permissions::{
     ClaudeApprovalBridge, ClaudeApprovalBridgeOptions, ClaudePermissionModeResolution, WriteLine,
@@ -36,6 +39,7 @@ use super::models::anthropic_fallback_models;
 use super::native_continuation::{
     completed_native_session, is_missing_native_session, native_continuation,
 };
+use super::registry::reasoning_notice;
 use super::types::{
     ApprovalSurface, DiagnosticValue, Diagnostics, InventoryFreshness, ModelRefreshState,
     ProviderBackendKind, ProviderChatRequest, ProviderId, ProviderModel,
@@ -45,6 +49,8 @@ use super::types::{
 };
 use crate::cancel::CancelToken;
 use crate::clock::{Clock, SystemClock};
+use crate::config::settings::format_reasoning_label;
+use crate::env::Platform;
 use crate::executables::executable_resolver::{
     build_claude_spawn_spec, default_run_command, reset_claude_executable_cache_for_tests,
 };
@@ -53,6 +59,7 @@ use crate::host::Host;
 use crate::http::{HttpClient, Request, SystemHttp};
 use crate::latch::Latch;
 use crate::models::model_catalog::{ModelCatalog, ModelStamp};
+use crate::models::reasoning_control::{KnownReasoning, ReasoningTool, reconcile_reasoning};
 use crate::process::command_runner::{
     CommandResult, CommandSpec, CommandStatus, CommandStreamHandlers, RunningCommand, StdinHandle,
     run_command,
@@ -69,12 +76,16 @@ use crate::usage::observed_rate_limits::{
 };
 
 const ANTHROPIC_VERSION: &str = "2023-06-01";
-const ANTHROPIC_MAX_TOKENS: u64 = 1024;
+/// The most one chat answer may take, thinking included, and no more than the model can write.
+/// A reply this long still arrives in one piece within the deadline.
+const ANTHROPIC_MAX_TOKENS: u64 = 16_000;
+/// The limit for a model whose own limit is not known; every current model can write this much.
+const ANTHROPIC_UNKNOWN_MODEL_MAX_TOKENS: u64 = 8_192;
 /// Default deadline for one direct Messages API request, covering connection, response
 /// headers and the full body. Override with `providers.anthropic.apiTimeoutMs`. A request
 /// that exceeds it fails as a network timeout and is never retried automatically, since a
 /// retried POST could repeat a paid generation.
-pub const ANTHROPIC_API_TIMEOUT_MS: f64 = 120_000.0;
+pub const ANTHROPIC_API_TIMEOUT_MS: f64 = 600_000.0;
 const ANTHROPIC_ROUTE_VALIDATION_TIMEOUT_MS: f64 = 15_000.0;
 /// The notice shown while only the fallback aliases are known.
 pub const DISCOVERY_FAILURE_MESSAGE: &str =
@@ -451,14 +462,14 @@ fn disable_effort(model: &ProviderModel, matching_id: Option<&str>, effort: &str
         .filter(|level| level.id != effort)
         .cloned()
         .collect();
-    let preferred = if levels
-        .iter()
-        .any(|level| Some(&level.id) == model.default_reasoning_level.as_ref())
-    {
-        model.default_reasoning_level.clone()
-    } else {
-        levels.first().map(|level| level.id.clone())
-    };
+    // A model without a default keeps none.
+    let preferred = model.default_reasoning_level.as_ref().and_then(|default| {
+        levels
+            .iter()
+            .find(|level| level.id == *default)
+            .or_else(|| levels.first())
+            .map(|level| level.id.clone())
+    });
     let reasoning_control = match &model.reasoning_control {
         Some(ReasoningControl::Levels { transport, .. }) => Some(ReasoningControl::Levels {
             levels: levels.clone(),
@@ -606,6 +617,19 @@ impl AnthropicRuntime {
         )
     }
 
+    /// The level the run is started with: the chosen one, or the next lower one the model
+    /// offers. `None` leaves it to Claude Code.
+    fn claude_code_effort(&self, request: &ProviderChatRequest) -> Option<String> {
+        let models = match &request.model_descriptor {
+            Some(descriptor) => vec![descriptor.clone()],
+            None => self.active_models(),
+        };
+        let picked = map_reasoning_to_effort(request.route.reasoning.as_deref())?;
+        let model = find_claude_model(&request.route.model_id, &models);
+        Some(KnownReasoning::from(model).settle(ReasoningTool::ClaudeCode, &picked))
+            .filter(|level| !level.is_empty())
+    }
+
     /// `value` when it can be one argument of the Claude command line and not an option.
     fn assert_safe_claude_cli_arg(value: &str, label: &str) -> Result<String, String> {
         if value.is_empty() || value.starts_with('-') || has_whitespace_or_control(value) {
@@ -619,20 +643,7 @@ impl AnthropicRuntime {
         request: &ProviderChatRequest,
         host_approvals: bool,
     ) -> Result<Vec<String>, String> {
-        let effort = map_reasoning_to_effort(request.route.reasoning.as_deref());
-        let models = match &request.model_descriptor {
-            Some(descriptor) => vec![descriptor.clone()],
-            None => self.active_models(),
-        };
         let model_id = request.route.model_id.as_str();
-        let supported = effort
-            .clone()
-            .filter(|effort| model_supports_claude_effort(model_id, Some(effort), &models));
-        if let (Some(effort), None) = (&effort, &supported) {
-            return Err(format!(
-                "Claude model {model_id} does not advertise effort \"{effort}\". Refresh Claude models and select a supported effort or provider-managed reasoning."
-            ));
-        }
         let model_arg = if model_id.is_empty() {
             None
         } else {
@@ -641,7 +652,8 @@ impl AnthropicRuntime {
                 "model",
             )?)
         };
-        let effort_arg = supported
+        let effort_arg = self
+            .claude_code_effort(request)
             .map(|effort| Self::assert_safe_claude_cli_arg(&effort, "effort"))
             .transpose()?;
         let mut args = Vec::new();
@@ -652,6 +664,20 @@ impl AnthropicRuntime {
             args.extend(["--model".to_string(), model]);
         }
         if let Some(effort) = effort_arg {
+            // Only `--settings` is applied above the settings files.
+            if claude_settings_forced_effort(&self.inner.host, &request.workspace_root).is_some() {
+                let mut env = Object::new();
+                env.insert(
+                    "CLAUDE_CODE_EFFORT_LEVEL".into(),
+                    Value::String(effort.clone()),
+                );
+                let mut settings = Object::new();
+                settings.insert("env".into(), Value::Object(env));
+                args.extend([
+                    "--settings".to_string(),
+                    ubume_json::stringify(&Value::Object(settings)),
+                ]);
+            }
             args.extend(["--effort".to_string(), effort]);
         }
         args.extend([
@@ -678,7 +704,7 @@ impl AnthropicRuntime {
     }
 
     /// The streaming command line: prompt or history, model, effort and permissions. An
-    /// effort the model does not advertise is an error.
+    /// effort the model does not offer is left out.
     pub fn build_claude_code_args(
         &self,
         request: &ProviderChatRequest,
@@ -835,6 +861,39 @@ impl AnthropicRuntime {
                 )
             },
         ));
+    }
+
+    /// The arguments `executable` is started with on `platform`. Says so where the level
+    /// that was picked cannot be handed to it above its settings files.
+    pub fn claude_code_launch_args(
+        &self,
+        request: &ProviderChatRequest,
+        plain_text: bool,
+        executable: &str,
+        platform: Platform,
+        handlers: &SharedRunHandlers,
+    ) -> Result<Vec<String>, String> {
+        let args = if plain_text {
+            self.build_claude_code_plain_text_args(request)?
+        } else {
+            self.build_claude_code_args(request)?
+        };
+        if !is_batch_file(executable, platform) {
+            return Ok(args);
+        }
+        let forced = claude_settings_forced_effort(&self.inner.host, &request.workspace_root);
+        if let Some(forced) = forced
+            && let Some(picked) = self.claude_code_effort(request)
+            && !forced.eq_ignore_ascii_case(&picked)
+        {
+            let name = executable.rsplit(['/', '\\']).next().unwrap_or(executable);
+            handlers.event(reasoning_notice(format!(
+                "Claude Code's settings fix the reasoning level at {forced}, and Ubume cannot \
+                 change that for {name}. The {} you picked does not apply.",
+                format_reasoning_label(&picked)
+            )));
+        }
+        Ok(without_settings(args))
     }
 
     /// Starts Claude Code through `launcher` with bounded compatibility retries. The token
@@ -1437,8 +1496,14 @@ impl AnthropicRuntime {
         let text = reply_text(&parsed).map_err(|message| ApiError::Message(message.to_string()))?;
         let text = js::trim(&text);
         if text.is_empty() {
+            let cut_off = parsed.get("stop_reason").and_then(Value::as_str) == Some("max_tokens");
             return Err(ApiError::Message(
-                "Anthropic API returned no assistant text.".to_string(),
+                if cut_off {
+                    "Claude reached its output limit before it answered. Choose a lower reasoning level."
+                } else {
+                    "Anthropic API returned no assistant text."
+                }
+                .to_string(),
             ));
         }
         Ok(text.to_string())
@@ -1452,20 +1517,37 @@ fn messages_body(request: &ProviderChatRequest) -> Value {
         "model".into(),
         Value::String(request.route.model_id.clone()),
     );
-    body.insert("max_tokens".into(), Value::from(ANTHROPIC_MAX_TOKENS));
-    if let Some(reasoning) = request
-        .route
-        .reasoning
+    let max_tokens = request
+        .model_descriptor
         .as_ref()
-        .filter(|reasoning| !reasoning.is_empty())
-        && let Some(ReasoningControl::Levels { levels, .. }) = request
+        .and_then(anthropic_output_limit)
+        .map_or(ANTHROPIC_UNKNOWN_MODEL_MAX_TOKENS, |limit| {
+            limit.min(ANTHROPIC_MAX_TOKENS)
+        });
+    body.insert("max_tokens".into(), Value::from(max_tokens));
+    let control = request
+        .model_descriptor
+        .as_ref()
+        .and_then(|descriptor| descriptor.reasoning_control.as_ref());
+    // None for a model nobody described: for a level it does not know, the API would refuse
+    // the whole request.
+    let effort = map_reasoning_to_effort(request.route.reasoning.as_deref())
+        .map(|picked| reconcile_reasoning(control, &picked))
+        .filter(|effort| !effort.is_empty());
+    if let Some(effort) = effort {
+        // On some models thinking is off without this field, and the level would do less
+        // than it says.
+        if request
             .model_descriptor
             .as_ref()
-            .and_then(|descriptor| descriptor.reasoning_control.as_ref())
-        && levels.iter().any(|level| &level.id == reasoning)
-    {
+            .is_some_and(anthropic_adaptive_thinking)
+        {
+            let mut thinking = Object::new();
+            thinking.insert("type".into(), "adaptive".into());
+            body.insert("thinking".into(), Value::Object(thinking));
+        }
         let mut output = Object::new();
-        output.insert("effort".into(), Value::String(reasoning.clone()));
+        output.insert("effort".into(), Value::String(effort));
         body.insert("output_config".into(), Value::Object(output));
     }
     if let Tri::Value(instructions) = &request.project_instructions
@@ -1666,12 +1748,13 @@ impl ClaudeRun {
         if !allow_resume {
             attempt_request.native_sessions = Some(Vec::new());
         }
-        let args = match mode {
-            AttemptMode::StreamJson => runtime.build_claude_code_args(&attempt_request)?,
-            AttemptMode::PlainText => {
-                runtime.build_claude_code_plain_text_args(&attempt_request)?
-            }
-        };
+        let args = runtime.claude_code_launch_args(
+            &attempt_request,
+            mode == AttemptMode::PlainText,
+            &run.executable,
+            host.platform,
+            &run.handlers,
+        )?;
         let spawn = build_claude_spawn_spec(&run.executable, &args, host)?;
         let host_approvals =
             mode == AttemptMode::StreamJson && runtime.claude_uses_host_approvals(&attempt_request);
@@ -1752,15 +1835,9 @@ impl ClaudeRun {
             pending: Vec::new(),
         }));
         let mut env = None;
-        if let Some(reasoning) = run
-            .request
-            .route
-            .reasoning
-            .as_ref()
-            .filter(|reasoning| !reasoning.is_empty())
-        {
+        if let Some(effort) = runtime.claude_code_effort(&attempt_request) {
             let mut vars = host.env.clone();
-            vars.set("CLAUDE_CODE_EFFORT_LEVEL", reasoning);
+            vars.set("CLAUDE_CODE_EFFORT_LEVEL", &effort);
             env = Some(vars);
         }
         let spec = CommandSpec {
@@ -1938,7 +2015,13 @@ impl ClaudeRun {
                 }
                 return Ok(());
             }
-            let effort = map_reasoning_to_effort(request.route.reasoning.as_deref());
+            // The level on the command line, which can be lower than the one picked.
+            let effort = end
+                .args
+                .iter()
+                .position(|arg| arg == "--effort")
+                .and_then(|at| end.args.get(at + 1))
+                .cloned();
             let rejected = effort
                 .as_ref()
                 .filter(|_| is_invalid_effort_error(result))
@@ -2148,6 +2231,21 @@ impl ProviderRuntime for AnthropicRuntime {
         }
         Some(self.run_claude_code_with_runner(request, handlers, None, None))
     }
+}
+
+/// Whether `executable` is a Windows batch file: `cmd.exe` cannot be handed the quotes of
+/// the JSON of `--settings`, and the whole run would be refused.
+fn is_batch_file(executable: &str, platform: Platform) -> bool {
+    let lower = executable.to_lowercase();
+    platform.is_windows() && (lower.ends_with(".cmd") || lower.ends_with(".bat"))
+}
+
+/// `args` without `--settings`.
+fn without_settings(mut args: Vec<String>) -> Vec<String> {
+    if let Some(at) = args.iter().position(|arg| arg == "--settings") {
+        args.drain(at..(at + 2).min(args.len()));
+    }
+    args
 }
 
 #[cfg(test)]

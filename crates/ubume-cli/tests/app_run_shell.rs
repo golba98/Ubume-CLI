@@ -2,6 +2,7 @@
 //! superseded start, and a cancel that stops the whole process tree.
 #![cfg(unix)]
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -9,13 +10,14 @@ use ubume_cli::app::App;
 use ubume_cli::app::run::use_prompt_execution::handle_shell_execute;
 use ubume_cli::app::run::use_run_lifecycle::cancel_active_run;
 use ubume_cli::runtime::event_loop::Cx;
-use ubume_core::session::types::{TimelineEvent, ToolStatus};
+use ubume_core::clock::ManualClock;
+use ubume_core::session::types::{ShellEvent, TimelineEvent, ToolStatus};
 use ubume_core::workspace::ownership::{OwnershipLease, acquire_ownership};
 
 mod app_support;
-use app_support::{app, host, run_app};
+use app_support::{app, app_at, host, run_app, start_time};
 
-fn shell_events(app: &App) -> Vec<ubume_core::session::types::ShellEvent> {
+fn shell_events(app: &App) -> Vec<ShellEvent> {
     app.session
         .drawn_static_events()
         .iter()
@@ -194,4 +196,71 @@ fn cancelling_a_shell_command_stops_its_whole_process_tree() {
         Some(true),
         "the lease was kept after the cancel"
     );
+}
+
+/// Cancels the command once it has printed more than is kept. The clock of these tests stands
+/// still while a command runs, so it is moved from here for the lines to be shown.
+fn cancel_when_full(cx: &mut Cx<App>, time: ManualClock) {
+    let poster = cx.poster();
+    let done = Arc::new(AtomicBool::new(false));
+    std::thread::spawn(move || {
+        while !done.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(10));
+            time.advance(Duration::from_millis(100));
+            let done = Arc::clone(&done);
+            poster.post(move |app, cx| {
+                let full = |event: &ShellEvent| event.earlier_lines > 0;
+                if app.state.active_run_id.is_none() || shell_events(app).iter().any(full) {
+                    done.store(true, Ordering::Relaxed);
+                    cancel_active_run(app, cx, true);
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn a_command_that_prints_without_end_can_be_stopped_and_leaves_its_last_lines() {
+    let sandbox = ubume_testkit::IsolatedEnv::new();
+    let host = host(&sandbox);
+    let time = start_time();
+    let mut app = app_at(&host, &[], &time);
+    run_app(&mut app, |app, cx| {
+        handle_shell_execute(app, cx, "while :; do echo y; done").then(cx, |_, cx, ()| {
+            cancel_when_full(cx, time);
+        });
+    });
+    let events = shell_events(&app);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].lines.len(), 10_000);
+    assert!(events[0].earlier_lines > 0);
+    assert_eq!(events[0].status, ToolStatus::Failed);
+}
+
+#[test]
+fn a_command_that_printed_too_much_ends_with_its_last_lines() {
+    let sandbox = ubume_testkit::IsolatedEnv::new();
+    let host = host(&sandbox);
+    let script = sandbox.project().join("count.sh");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\ni=0\nwhile [ $i -lt $1 ]; do i=$((i + 1)); printf \"%0$2d\\n\" $i; done\n",
+    )
+    .expect("the script");
+    ubume_testkit::make_executable(&script);
+    // Too many lines, and longer ones that are more than is captured at all.
+    for (lines, width, kept) in [(25_000, 5, 10_000), (12_000, 1000, 2097)] {
+        let mut app = app(&host, &[]);
+        run_app(&mut app, move |app, cx| {
+            handle_shell_execute(app, cx, &format!("./count.sh {lines} {width}"));
+        });
+        let events = shell_events(&app);
+        assert_eq!(events[0].status, ToolStatus::Completed);
+        let numbers = events[0].lines.iter().map(|line| line.parse::<u64>());
+        let numbers: Vec<u64> = numbers.collect::<Result<_, _>>().expect("numbers");
+        assert_eq!(numbers, Vec::from_iter(lines - kept + 1..=lines));
+        // While it runs, a line that comes in two pieces counts twice.
+        let earlier = events[0].earlier_lines;
+        assert!((lines - kept..lines).contains(&earlier), "{earlier}");
+    }
 }

@@ -191,7 +191,27 @@ fn chat_ids(sandbox: &Sandbox) -> Vec<String> {
     found.into_iter().map(|(_, id)| id).collect()
 }
 
-fn tree(sandbox: &Sandbox, names: &Names) -> BTreeMap<String, String> {
+/// The reference saves the level of Codex's `config.toml` with a chat, and lists it; Ubume saves only a level
+/// somebody picked, and no Codex chat here has one. Takes that one key out of what the
+/// reference wrote.
+fn without_inherited_level(saved: &str) -> String {
+    Regex::new(
+        r#"("providerId":\s*"openai",\s*"modelId":\s*"[^"]*",\s*"backendKind":\s*"codex-cli-auth",)\s*"reasoning":\s*"high",(\s*"messageCount")"#,
+    )
+    .expect("a pattern")
+    .replace_all(saved, "$1$2")
+    .into_owned()
+}
+
+/// The scenario whose model has no level anyone could pick.
+const NO_LEVELS: &str = "agy provider failure";
+
+fn tree(
+    sandbox: &Sandbox,
+    names: &Names,
+    no_levels: bool,
+    reference: bool,
+) -> BTreeMap<String, String> {
     fn walk(dir: &Path, root: &Path, out: &mut Vec<std::path::PathBuf>) {
         let Ok(entries) = fs::read_dir(dir) else {
             return;
@@ -231,7 +251,19 @@ fn tree(sandbox: &Sandbox, names: &Names) -> BTreeMap<String, String> {
             "<harness-internal>".to_string()
         } else {
             let bytes = fs::read(&path).unwrap_or_default();
-            settle_events(names.apply(&String::from_utf8_lossy(&bytes)))
+            let mut text = names.apply(&String::from_utf8_lossy(&bytes));
+            if no_levels {
+                // The reference records its built-in level where this application has none.
+                let level = ubume_testkit::reference_reasoning("");
+                text = text.replace(
+                    r#""reasoningLevel": """#,
+                    &format!(r#""reasoningLevel": "{level}""#),
+                );
+            }
+            if reference {
+                text = without_inherited_level(&text);
+            }
+            settle_events(text)
         };
         tree.entry(relative)
             .and_modify(|existing: &mut String| {
@@ -246,6 +278,7 @@ fn tree(sandbox: &Sandbox, names: &Names) -> BTreeMap<String, String> {
 fn execute(program: Program, scenario: &Scenario) -> Outcome {
     let mut sandbox = Sandbox::new();
     sandbox.env.set("UBUME_EXEC_TIMING", "0");
+    sandbox.env.pick_high_level();
     let server = scenario.server.then(chat_server);
     let url = server
         .as_ref()
@@ -254,17 +287,36 @@ fn execute(program: Program, scenario: &Scenario) -> Outcome {
     (scenario.setup)(&mut sandbox, &url);
     let mut raw = Vec::new();
     let finished = {
+        // Codex's `config.toml` sets Codex's level only. For another provider a person says
+        // it on the command line.
+        // The model of `agy provider failure` offers no levels, so the reference refuses a
+        // flag there; `tree` settles that scenario's record instead.
+        let by_flag = ["agy", "local"]
+            .iter()
+            .any(|kind| scenario.name.starts_with(kind))
+            && scenario.name != NO_LEVELS;
         let mut run = |args: &[&str], stdin: Option<&[u8]>| {
-            let finished = sandbox.run_program(program, args, stdin);
+            let mut args = args.to_vec();
+            if by_flag && args.first() == Some(&"exec") {
+                args.splice(1..1, ["-c", "model_reasoning_effort=high"]);
+            }
+            let finished = sandbox.run_program(program, &args, stdin);
             raw.push(finished.clone());
             finished
         };
         (scenario.script)(&mut run)
     };
     let names = Names::of(&sandbox, &url);
+    let reference = matches!(program, Program::Reference(_));
     let runs = finished
         .iter()
-        .map(|run| (run.code, names.apply(&run.stdout), names.apply(&run.stderr)))
+        .map(|run| {
+            let mut stdout = names.apply(&run.stdout);
+            if reference {
+                stdout = without_inherited_level(&stdout);
+            }
+            (run.code, stdout, names.apply(&run.stderr))
+        })
         .collect();
     let requests = server
         .iter()
@@ -280,7 +332,7 @@ fn execute(program: Program, scenario: &Scenario) -> Outcome {
         .collect();
     Outcome {
         runs,
-        files: tree(&sandbox, &names),
+        files: tree(&sandbox, &names, scenario.name == NO_LEVELS, reference),
         requests,
     }
 }
@@ -294,6 +346,20 @@ fn sort_own_keys(value: &mut Value) {
     }
 }
 
+/// Takes out the row details of tools' activities, which the reference does not save.
+fn drop_tool_details(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            if map.contains_key("command") && map.contains_key("startedAt") {
+                map.retain(|key, _| key != "details");
+            }
+            map.values_mut().for_each(drop_tool_details);
+        }
+        Value::Array(items) => items.iter_mut().for_each(drop_tool_details),
+        _ => {}
+    }
+}
+
 /// A saved conversation with the keys of its events and of their progress entries sorted, the
 /// one order that differs (`DIVERGENCES.md` 46). Everything else keeps its order, and the size
 /// of the text as it was written is kept beside it, so that its layout is compared too. Any
@@ -302,6 +368,12 @@ fn settle_events(text: String) -> String {
     let Ok(mut value) = ubume_json::from_str::<Value>(&text) else {
         return text;
     };
+    // The size and line count are those of the text without the details.
+    let written = ubume_json::stringify_pretty(&value);
+    drop_tool_details(&mut value);
+    let kept = ubume_json::stringify_pretty(&value);
+    let size = text.len() - (written.len() - kept.len());
+    let lines = text.lines().count() - (written.lines().count() - kept.lines().count());
     let Some(Value::Array(events)) = value
         .get_mut("session")
         .and_then(|session| session.get_mut("events"))
@@ -315,10 +387,8 @@ fn settle_events(text: String) -> String {
         sort_own_keys(event);
     }
     format!(
-        "{}\n{} bytes, {} lines",
-        ubume_json::stringify_pretty(&value),
-        text.len(),
-        text.lines().count()
+        "{}\n{size} bytes, {lines} lines",
+        ubume_json::stringify_pretty(&value)
     )
 }
 
@@ -967,4 +1037,24 @@ fn exec_with_a_fake_codex_behaves_the_same() {
 #[test]
 fn exec_with_a_fake_antigravity_and_a_local_model_behaves_the_same() {
     compare(other_exec_scenarios());
+}
+
+#[test]
+fn with_no_level_picked_only_the_reference_sends_one() {
+    let Some(oracle) = oracle_dir() else { return };
+    // The command lines the fake Codex was started with, when nobody picked a level.
+    let started = |program: Program| {
+        let mut sandbox = Sandbox::new();
+        fake_codex(&mut sandbox, "");
+        sandbox.run_program(program, &["exec", "--provider", "openai", "hello"], None);
+        fs::read_to_string(sandbox.root().join("codex.jsonl")).expect("Codex was started")
+    };
+    let theirs = started(Program::Reference(&oracle));
+    assert!(
+        theirs.contains(r#"model_reasoning_effort=\"high\""#),
+        "{theirs}"
+    );
+    let ours = started(Program::Port);
+    assert!(ours.contains("\"exec\""), "{ours}");
+    assert!(!ours.contains("model_reasoning_effort"), "{ours}");
 }

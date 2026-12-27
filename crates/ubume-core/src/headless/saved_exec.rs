@@ -56,6 +56,8 @@ use crate::headless::redact::{Redactor, provider_secrets};
 use crate::host::Host;
 use crate::provider_launcher::types::ProviderId;
 use crate::provider_runtime::registry::ProviderRegistry;
+use crate::provider_runtime::types::ProviderRoute;
+use crate::providers::codex_json_stream::is_file_change_row;
 use crate::providers::types::{BackendProgressUpdate, ProviderEventKind};
 use crate::session::chat_lifecycle::{RunEventParams, create_run_event};
 use crate::session::conversation::conversation_messages_to_timeline;
@@ -82,6 +84,8 @@ pub const SAVE_DEBOUNCE_MS: u64 = 200;
 const MAX_PROGRESS_ENTRIES: usize = 500;
 /// The most tool rows one run may persist.
 const MAX_TOOL_ACTIVITIES: usize = 1000;
+/// The rows of file changes are saved besides those, with a limit of their own.
+const MAX_FILE_CHANGE_ROWS: usize = 200;
 /// The most prompts kept in the session's recall history.
 const MAX_PROMPT_HISTORY: usize = 50;
 
@@ -593,9 +597,20 @@ impl RunObserver for Recorder {
                 .iter_mut()
                 .find(|item| item.id == activity.id)
             {
-                *slot = bounded;
-            } else if run.tool_activities.len() < MAX_TOOL_ACTIVITIES {
-                run.tool_activities.push(bounded);
+                // A later report need not repeat what an earlier one said about the call.
+                let details = slot.details.updated(&bounded.details).into();
+                *slot = RunToolActivity { details, ..bounded };
+            } else {
+                let row = is_file_change_row(activity);
+                let limit = if row {
+                    MAX_FILE_CHANGE_ROWS
+                } else {
+                    MAX_TOOL_ACTIVITIES
+                };
+                let saved = run.tool_activities.iter();
+                if saved.filter(|item| is_file_change_row(item) == row).count() < limit {
+                    run.tool_activities.push(bounded);
+                }
             }
         }
         self.schedule_save(&mut inner);
@@ -697,7 +712,7 @@ pub fn run_status_for_exit_code(code: i32) -> RunStatus {
 fn apply_route(
     store: &mut ConversationStore,
     record: &mut ConversationRecord,
-    route: &crate::provider_runtime::types::ProviderRoute,
+    route: &ProviderRoute,
 ) {
     let had_reasoning = record.metadata.reasoning.is_some();
     let had_local_backend = record.metadata.local_backend.is_some();
@@ -916,6 +931,10 @@ fn run_saved_exec_inner(
         return Err(CommandError::new(message).into());
     }
     if !options.no_save {
+        let recorded = ProviderRoute {
+            reasoning: context.picked_reasoning.clone(),
+            ..context.route.clone()
+        };
         let mut current = match record.take() {
             Some(record) => record,
             None => store
@@ -923,13 +942,13 @@ fn run_saved_exec_inner(
                     provider_id: Some(context.route.provider_id.id().to_string()),
                     model_id: context.route.model_id.clone(),
                     backend_kind: Some(context.route.backend_kind.id().to_string()),
-                    reasoning: context.route.reasoning.clone(),
+                    reasoning: recorded.reasoning.clone(),
                     local_backend: context.route.local_backend,
                 })
                 .map_err(CommandFailure::error)?,
         };
         store.acquire(&current.metadata.id)?;
-        apply_route(store, &mut current, &context.route);
+        apply_route(store, &mut current, &recorded);
         record = Some(current);
     }
 
@@ -1119,6 +1138,7 @@ fn finalize(
         Some(TimelineEvent::Run(run)) => run
             .tool_activities
             .iter()
+            .filter(|tool| !is_file_change_row(tool))
             .map(|tool| format!("{}: {}", tool.status.id(), tool.command))
             .collect::<Vec<_>>()
             .join("\n"),

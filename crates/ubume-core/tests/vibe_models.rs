@@ -53,6 +53,123 @@ fn value_of<T: serde::Serialize>(value: &T) -> Value {
     numbers_as_doubles(&serde_json::to_value(value).expect("serializable"))
 }
 
+/// What Ubume says differently about the reasoning of the recorded models; the rest of each
+/// record is compared as it was.
+/// - A model from the API claims no default. The reference claimed `high`.
+/// - A configured model offers the levels of its entry, which the reference did not, and
+///   off, low, medium and high when its entry lists none. Its default is its entry's
+///   `thinking` when that is among them, `off` when the entry names neither, else none.
+fn with_entry_levels(models: &Value) -> Value {
+    let mut models = models.clone();
+    for model in models.as_array_mut().expect("a list of models") {
+        let from_api = model["reasoningControl"]["levels"][0]["id"] == "none";
+        if from_api && model["reasoningControl"]["default"] == "high" {
+            model["reasoningControl"]["default"] = json!("");
+            model["defaultReasoningLevel"] = Value::Null;
+        }
+        let raw = &model["raw"];
+        let entry = raw.get("vibeConfig").unwrap_or(raw);
+        if entry.get("configuration").is_none() {
+            continue;
+        }
+        let listed = entry["thinkingLevels"].as_array();
+        let ids: Vec<Value> = match listed {
+            Some(ids) if ids.is_empty() => continue,
+            Some(ids) => ids.clone(),
+            None => ["off", "low", "medium", "high"]
+                .map(|id| json!(id))
+                .to_vec(),
+        };
+        let default = match &entry["thinking"] {
+            Value::Null if listed.is_none() => json!("off"),
+            thinking if ids.contains(thinking) => thinking.clone(),
+            _ => Value::Null,
+        };
+        let levels: Vec<Value> = ids
+            .iter()
+            .map(|id| json!({ "id": id, "label": id, "description": null }))
+            .collect();
+        model["supportedReasoningLevels"] = json!(levels);
+        model["reasoningControl"] = json!({
+            "kind": "levels", "levels": levels,
+            "default": default.as_str().unwrap_or_default(), "transport": "parameter"
+        });
+        model["defaultReasoningLevel"] = default;
+    }
+    models
+}
+
+/// The model entry of a built environment.
+fn model_entry(built: &Value) -> Option<Value> {
+    let text = built["env"]["VIBE_MODELS"].as_str()?;
+    Some(ubume_json::parse(text).ok()?.get(0)?.clone())
+}
+
+fn jsonless_trim(value: &Value) -> Value {
+    json!(value.as_str().unwrap_or_default().trim())
+}
+
+/// The built environment and the recorded one, without the one thing Ubume sends
+/// differently, the thinking level of the model entry:
+/// - A level picked that is not among the model's known levels is not passed on as it was,
+///   as the reference did.
+/// - With nothing picked and nothing configured, no level is sent for a model Vibe has an
+///   entry for or one listed with levels. The reference sent `off` or `high`.
+/// - With nothing picked, the API's two levels are not sent as the levels of the entry,
+///   which would make Vibe reset a setting outside them.
+///
+/// `vibe_reference_runtime.rs` says what is sent instead.
+fn without_changed_thinking(request: &Value, got: Value, want: &Value) -> (Value, Value) {
+    let (Some(mut sent), Some(mut recorded)) = (model_entry(&got), model_entry(want)) else {
+        return (got, want.clone());
+    };
+    let picked = request["route"]["reasoning"]
+        .as_str()
+        .is_some_and(|level| !level.is_empty());
+    let model = &request["modelDescriptor"];
+    let raw = model["raw"].get("vibeConfig").unwrap_or(&model["raw"]);
+    let known = model["reasoningControl"]["kind"] == "levels";
+    let offered = |levels: &Value, key: Option<&str>| {
+        levels.as_array().is_some_and(|levels| {
+            levels
+                .iter()
+                .any(|level| key.map_or(level, |key| &level[key]) == &request["route"]["reasoning"])
+        })
+    };
+    let dropped = picked
+        && !offered(&raw["thinkingLevels"], None)
+        && !offered(&model["reasoningControl"]["levels"], Some("id"))
+        && !offered(&model["supportedReasoningLevels"], Some("id"));
+    let configured =
+        raw["alias"] == jsonless_trim(&request["route"]["modelId"]) && raw["name"].is_string();
+    let listed = known
+        || model["supportedReasoningLevels"]
+            .as_array()
+            .is_some_and(|levels| !levels.is_empty());
+    // A run with no saved model found it in Vibe's configuration.
+    let unsent =
+        !picked && sent.get("thinking").is_none() && (listed || configured || model.is_null());
+    if !picked
+        && raw["thinkingLevels"].is_null()
+        && sent.get("thinking_levels").is_none()
+        && recorded["thinking_levels"] == json!(["low", "high"])
+    {
+        recorded.as_object_mut().unwrap().remove("thinking_levels");
+    }
+    if dropped || unsent {
+        for key in ["thinking", "thinking_levels"] {
+            if key == "thinking" || sent.get(key).is_none() {
+                sent.as_object_mut().unwrap().remove(key);
+                recorded.as_object_mut().unwrap().remove(key);
+            }
+        }
+    }
+    let (mut got, mut want) = (got, want.clone());
+    got["env"]["VIBE_MODELS"] = sent;
+    want["env"]["VIBE_MODELS"] = recorded;
+    (got, want)
+}
+
 /// `value` with every `from` in its text replaced by `to`.
 fn swap(value: &Value, from: &str, to: &str) -> Value {
     let text = serde_json::to_string(value).expect("serializable");
@@ -165,6 +282,9 @@ fn model_configuration_matches_the_reference() {
         };
         let mut want = case.clone();
         want.as_object_mut().unwrap().remove("payload");
+        if let Some(result) = want.get_mut("result") {
+            result["models"] = with_entry_levels(&result["models"]);
+        }
         report.check(
             || format!("parseVibeEffectiveModels {index} {}", case["payload"]),
             got,
@@ -193,15 +313,17 @@ fn model_configuration_matches_the_reference() {
         );
         let configured = list_vibe_configured_models(&empty_text, &configured_host);
         let api = parse_mistral_models(&case["apiBody"]).expect("API models parse");
+        let mut listed = case["configured"].clone();
+        listed["models"] = with_entry_levels(&listed["models"]);
         report.check(
             || format!("listVibeConfiguredModels {index} {}", case["vibeModels"]),
             json!({ "models": value_of(&configured.models), "configPath": configured.config_path }),
-            numbers_as_doubles(&case["configured"]),
+            numbers_as_doubles(&listed),
         );
         report.check(
             || format!("mergeMistralVibeModels {index}"),
             value_of(&merge_mistral_vibe_models(&configured.models, &api)),
-            numbers_as_doubles(&case["merged"]),
+            numbers_as_doubles(&with_entry_levels(&case["merged"])),
         );
     }
 
@@ -232,12 +354,20 @@ fn model_configuration_matches_the_reference() {
         report.check(
             || format!("listVibeConfiguredModels tree {index}"),
             json!({ "models": value_of(&listed.models), "configPath": listed.config_path }),
-            numbers_as_doubles(&case["listed"]),
+            numbers_as_doubles(&{
+                let mut listed = case["listed"].clone();
+                listed["models"] = with_entry_levels(&listed["models"]);
+                listed
+            }),
         );
         report.check(
             || format!("discoverMistralVibeModels {index} {}", case["tree"]),
             value_of(&discover_mistral_vibe_models(&cwd, &case_host, None)),
-            numbers_as_doubles(&case["discovered"]),
+            numbers_as_doubles(&{
+                let mut discovered = case["discovered"].clone();
+                discovered["models"] = with_entry_levels(&discovered["models"]);
+                discovered
+            }),
         );
     }
 
@@ -264,11 +394,40 @@ fn model_configuration_matches_the_reference() {
             Ok(env) => json!({ "env": env_value(&env) }),
             Err(error) => json!({ "error": error }),
         };
-        report.check(
-            || format!("buildVibeSpawnEnv {index} {}", case["request"]),
-            got,
-            case["built"].clone(),
-        );
+        let label = || format!("buildVibeSpawnEnv {index} {}", case["request"]);
+        // The reference ended these runs; Ubume drops the level and starts them.
+        if case["built"]["error"]
+            .as_str()
+            .is_some_and(|error| error.starts_with("Unsupported Mistral reasoning setting"))
+        {
+            // Everything but the two thinking settings is what the reference builds for the
+            // same run with nothing picked.
+            let split = |mut built: Value| {
+                let mut entry = model_entry(&built).expect("a model entry");
+                let fields = entry.as_object_mut().unwrap();
+                let thinking = fields.remove("thinking");
+                let levels = fields.remove("thinking_levels");
+                built["env"]["VIBE_MODELS"] = entry;
+                (built, thinking, levels)
+            };
+            let (got, thinking, levels) = split(got);
+            let (want, ..) = split(case["unpicked"].clone());
+            report.check(label, got, want);
+            // These are all models with the API's `none` and `high`, without an entry.
+            let sent = match case["request"]["route"]["reasoning"].as_str() {
+                // The nearest to `low` that does not switch reasoning off.
+                Some("low") => Some("high"),
+                // What Vibe calls the API's `none`.
+                Some("off") => Some("low"),
+                _ => None,
+            };
+            let want_thinking = sent.map(|level| json!(level));
+            let want_levels = sent.map(|_| json!(["low", "high"]));
+            report.check(label, (thinking, levels), (want_thinking, want_levels));
+            continue;
+        }
+        let (got, want) = without_changed_thinking(&case["request"], got, &case["built"]);
+        report.check(label, got, want);
     }
 
     for case in &golden.agent_cases {
@@ -413,6 +572,8 @@ fn published_listings_are_written_in_the_reference_key_order() {
         let Ok(mut result) = parse_vibe_effective_models(&case["payload"]) else {
             continue;
         };
+        let mut want = ubume_json::parse(case["text"].as_str().unwrap()).unwrap();
+        want["models"] = with_entry_levels(&want["models"]);
         // What `refreshModels` and the catalog add before the listing is published.
         result.complete = Some(true);
         result.freshness = Some(InventoryFreshness::Verified);
@@ -434,7 +595,7 @@ fn published_listings_are_written_in_the_reference_key_order() {
                 )
             },
             ubume_json::stringify(&result.to_listing_value()),
-            case["text"].as_str().unwrap().to_string(),
+            ubume_json::stringify(&want),
         );
     }
     report.finish("vibe listings");

@@ -9,6 +9,8 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+use ubume_core::process::start;
+
 use super::{Spawn, Spawned};
 
 /// How often [`Process::wait`] looks again.
@@ -24,8 +26,8 @@ pub(in crate::browser::engine) fn create_private_dir(path: &Path) -> io::Result<
 pub(in crate::browser::engine) fn spawn(what: &Spawn<'_>) -> io::Result<Spawned> {
     // The originals stay open until the child is started: they hold the low numbers, so that
     // nothing the standard library opens for the start can land on 3 or 4.
-    let (child_reads, parent_writes) = io::pipe()?;
-    let (parent_reads, child_writes) = io::pipe()?;
+    let (child_reads, parent_writes) = start::pipe()?;
+    let (parent_reads, child_writes) = start::pipe()?;
     let source_in = duplicate_above_ten(child_reads.as_raw_fd())?;
     let source_out = duplicate_above_ten(child_writes.as_raw_fd())?;
     let (input, output) = (source_in.as_raw_fd(), source_out.as_raw_fd());
@@ -58,7 +60,7 @@ pub(in crate::browser::engine) fn spawn(what: &Spawn<'_>) -> io::Result<Spawned>
             Ok(())
         });
     }
-    let mut child = command.spawn()?;
+    let mut child = start::spawn(&mut command)?;
     let errors = child
         .stderr
         .take()

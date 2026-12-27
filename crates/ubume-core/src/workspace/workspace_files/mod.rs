@@ -8,7 +8,7 @@ pub mod gitignore;
 use std::collections::HashSet;
 use std::fs;
 use std::io;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -16,6 +16,7 @@ use sha2::{Digest, Sha256};
 
 use crate::env::Platform;
 use crate::path::{Flavor, posix, win32};
+use crate::process::start;
 use crate::session::workbench::FileAttachment;
 use crate::workspace::workspace_root::strip_verbatim_prefix;
 use gitignore::Ignore;
@@ -205,7 +206,8 @@ fn sort_utf16(paths: &mut [String]) {
 /// The project files Git reports (tracked and untracked, not ignored), or `None` when Git
 /// cannot say.
 fn git_files(root: &str, git: &str) -> Option<Vec<String>> {
-    let output = Command::new(git)
+    let mut command = Command::new(git);
+    command
         .args([
             "ls-files",
             "-z",
@@ -216,9 +218,10 @@ fn git_files(root: &str, git: &str) -> Option<Vec<String>> {
             ".",
         ])
         .current_dir(root)
-        .stdin(std::process::Stdio::null())
-        .output()
-        .ok()?;
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let output = start::spawn(&mut command).ok()?.wait_with_output().ok()?;
     if !output.status.success() || output.stdout.len() > GIT_OUTPUT_LIMIT {
         return None;
     }

@@ -1,0 +1,12 @@
+{"case":"one-file dark 100x22 ","props":{},"state":{"selected":"import"}}
+{"keys":"\u001b[C","state":{"selected":"cancel"}}
+{"keys":"\u001b[D","state":{"selected":"import"}}
+{"keys":"\t","state":{"selected":"cancel"}}
+{"keys":"\u001b[B"}
+{"keys":"\u001b[A"}
+{"keys":"\r","calls":["cancel"]}
+{"keys":"x"}
+{"keys":"\u001b","wait":60,"calls":["cancel"]}
+{"case":"one-file purple 80x24 ","props":{},"state":{"selected":"import"}}
+{"case":"one-image-no-vision dark 100x30 ","props":{},"state":{"selected":"import"}}
+{"keys":"\u001b[C","state":{"selected":"cancel"}}

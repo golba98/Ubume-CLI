@@ -1,6 +1,8 @@
 //! How a command's ending is worded for the model. Reference: the `render` and `background`
 //! parts of `dsh-tool-bash`; `dsh-tool-pwsh` says the same.
 
+use ubume_core::session::tool_details::output_tail;
+
 use crate::jobs::{JobOutcome, JobStatus};
 use crate::sandbox::{SandboxMode, denial_marker, escalation_hint};
 
@@ -25,6 +27,32 @@ pub struct RunResult {
     pub stderr: StreamOutput,
     /// The mode that refused the command a file, if one seems to have.
     pub denied: Option<SandboxMode>,
+}
+
+/// The notes about a command that did not end by itself.
+fn stopped(result: &RunResult) -> Vec<String> {
+    let mut notes = Vec::new();
+    if result.timed_out {
+        let limit = ubume_text::js::number_to_string(result.timeout_ms);
+        notes.push(format!("[timed out after {limit}ms]"));
+    }
+    if let Some(signal) = &result.signal {
+        notes.push(format!("[killed by signal: {signal}]"));
+    }
+    notes
+}
+
+/// The last lines a command wrote, and why it was stopped if it was. An exit code is left out:
+/// the details have it.
+pub(super) fn last_lines(result: &RunResult) -> String {
+    let streams = [&result.stdout.text, &result.stderr.text];
+    let mut lines: Vec<String> = streams
+        .iter()
+        .map(|text| text.trim_end().to_string())
+        .filter(|text| !text.is_empty())
+        .collect();
+    lines.extend(stopped(result));
+    output_tail(&lines.join("\n"))
 }
 
 /// The result of a command, as the model reads it.
@@ -53,17 +81,12 @@ pub fn render_result(result: &RunResult) -> String {
         markers.push(denial_marker(mode));
         markers.push(escalation_hint("command"));
     }
-    if result.timed_out {
-        let limit = ubume_text::js::number_to_string(result.timeout_ms);
-        markers.push(format!("[timed out after {limit}ms]"));
-    }
-    match (&result.signal, result.exit_code) {
-        (Some(signal), _) => markers.push(format!("[killed by signal: {signal}]")),
-        (None, Some(0)) => {}
-        (None, code) => {
-            let code = code.map_or("null".to_string(), |code| code.to_string());
-            markers.push(format!("[exit code: {code}]"));
-        }
+    markers.extend(stopped(result));
+    if result.signal.is_none() && result.exit_code != Some(0) {
+        let code = result
+            .exit_code
+            .map_or("null".to_string(), |code| code.to_string());
+        markers.push(format!("[exit code: {code}]"));
     }
     if markers.is_empty() {
         return body;

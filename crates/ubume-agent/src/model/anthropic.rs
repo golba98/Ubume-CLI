@@ -1,8 +1,9 @@
 //! The Anthropic messages path. References: pi-ai `api/anthropic-messages.js` and
 //! `api/simple-options.js`.
 
+use sha2::{Digest, Sha256};
 use ubume_core::CancelToken;
-use ubume_core::provider_runtime::local_harness::config::HarnessReasoningEffort;
+use ubume_core::provider_runtime::local_harness::config::HarnessThinking;
 use ubume_json::{Object, Value, json};
 
 use super::client::LocalModel;
@@ -11,11 +12,13 @@ use super::history::{self, Block, Part, Turn, UserContent};
 use super::pi::{self, Answer, Cut, count, field, sdk_message, truthy};
 use super::sse::{Dialect, Sse, SseEvent};
 use super::wire::Exchange;
-use super::{ModelRequest, partial_json};
+use super::{ModelRequest, Purpose, partial_json};
 use crate::stream::{FinishReason, StreamChunk};
 
 const API: &str = "anthropic-messages";
 const BETA: &str = "interleaved-thinking-2025-05-14";
+/// The API's words for thinking that no longer fits what stands before it.
+const UNBOUND: &str = "The block is bound to a different conversation";
 
 fn normalize_id(id: &str) -> String {
     history::safe_id(id).chars().take(64).collect()
@@ -106,14 +109,67 @@ fn ephemeral() -> Value {
     json!({ "type": "ephemeral" })
 }
 
-fn messages(turns: Vec<Turn>) -> Vec<Value> {
+/// What the API checks returned thinking against: the system prompt, the tools and every
+/// message before it, as sent, without the cache marks and without the thinking itself.
+#[derive(Default)]
+struct Prefix(Sha256);
+
+impl Prefix {
+    fn add(&mut self, value: &Value) {
+        let written = ubume_json::stringify(value);
+        self.0.update(written.len().to_le_bytes());
+        self.0.update(written);
+    }
+
+    fn value(&self) -> String {
+        let digest = self.0.clone().finalize();
+        digest.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+}
+
+fn is_thinking(block: &Value) -> bool {
+    matches!(
+        block.get("type").and_then(Value::as_str),
+        Some("thinking" | "redacted_thinking")
+    )
+}
+
+/// Takes the thinking out of a message. False when nothing is left of it.
+fn without_thinking(message: &mut Value) -> bool {
+    let Some(Value::Array(blocks)) = message.get_mut("content") else {
+        return true;
+    };
+    blocks.retain(|block| !is_thinking(block));
+    !blocks.is_empty()
+}
+
+fn add_message(messages: &mut Vec<Value>, prefix: &mut Prefix, message: Value) {
+    prefix.add(&message);
+    messages.push(message);
+}
+
+/// The conversation as sent. With `checked`, an answer keeps its thinking only when `prefix`
+/// still is what it was when the answer was made: a change anywhere before an answer (a result
+/// shortened, a summary, another system prompt) makes the API refuse its thinking. What is
+/// left out stays out of later fingerprints' way, since thinking is never part of them.
+fn messages(mut turns: Vec<Turn>, prefix: &mut Prefix, checked: bool) -> Vec<Value> {
+    // Thinking the API refused stays out, with all that came before it.
+    let refused = turns.iter().rposition(
+        |turn| matches!(turn, Turn::Assistant(found) if found.earlier_thinking_left_out),
+    );
+    for turn in &mut turns[..refused.unwrap_or(0)] {
+        if let Turn::Assistant(assistant) = turn {
+            assistant.prefix = None;
+        }
+    }
     let mut messages = Vec::new();
     let mut turns = turns.into_iter().peekable();
     while let Some(turn) = turns.next() {
         match turn {
             Turn::User(UserContent::Text(found)) => {
                 if !blank(&found) {
-                    messages.push(json!({ "role": "user", "content": found }));
+                    let message = json!({ "role": "user", "content": found });
+                    add_message(&mut messages, prefix, message);
                 }
             }
             Turn::User(UserContent::Parts(parts)) => {
@@ -125,13 +181,27 @@ fn messages(turns: Vec<Turn>) -> Vec<Value> {
                     })
                     .collect();
                 if !content.is_empty() {
-                    messages.push(json!({ "role": "user", "content": content }));
+                    let message = json!({ "role": "user", "content": content });
+                    add_message(&mut messages, prefix, message);
                 }
             }
             Turn::Assistant(assistant) => {
                 let content = assistant_content(&assistant.blocks);
-                if !content.is_empty() {
-                    messages.push(json!({ "role": "assistant", "content": content }));
+                let fits = !checked || assistant.prefix.as_deref() == Some(&prefix.value());
+                let mut message = json!({ "role": "assistant", "content": content });
+                let mut bare = message.clone();
+                let kept = without_thinking(&mut bare);
+                let sent = if fits {
+                    !content.is_empty()
+                } else {
+                    message = bare.clone();
+                    kept
+                };
+                if kept {
+                    prefix.add(&bare);
+                }
+                if sent {
+                    messages.push(message);
                 }
             }
             Turn::ToolResult {
@@ -158,7 +228,8 @@ fn messages(turns: Vec<Turn>) -> Vec<Value> {
                         _ => None,
                     };
                 }
-                messages.push(json!({ "role": "user", "content": results }));
+                let message = json!({ "role": "user", "content": results });
+                add_message(&mut messages, prefix, message);
             }
         }
     }
@@ -190,15 +261,16 @@ fn cache_last(messages: &mut [Value]) {
     }
 }
 
-fn budget(effort: HarnessReasoningEffort) -> u64 {
-    match effort.id() {
+fn budget(effort: &str) -> u64 {
+    match effort {
         "low" => 2048,
         "medium" => 8192,
         _ => 16_384,
     }
 }
 
-fn body(model: &LocalModel, request: &ModelRequest, turns: Vec<Turn>) -> Value {
+/// The body of the request, and the fingerprint of what its answer will rest on.
+fn body(model: &LocalModel, request: &ModelRequest, turns: Vec<Turn>) -> (Value, String) {
     let config = &model.config;
     let system = request
         .system
@@ -207,8 +279,16 @@ fn body(model: &LocalModel, request: &ModelRequest, turns: Vec<Turn>) -> Value {
     let estimate = history::estimate(system, &turns, &request.tools);
     let clamp = |max| history::clamp(max, config.context_window, estimate);
     let mut max_tokens = clamp(request.max_tokens.unwrap_or(config.max_tokens));
+    let effort = config.reasoning_effort.as_deref();
+    // A summary has a limit of its own, which thinking, asked for or not, could use up.
+    if config.thinking != HarnessThinking::Unsupported
+        && request.purpose == Some(Purpose::Compaction)
+    {
+        max_tokens = clamp(config.max_tokens.max(max_tokens));
+    }
+    let budgeted = effort.filter(|_| config.thinking == HarnessThinking::Budget);
     // Room to think is added to the answer's, out of the model's own limit.
-    let thinking = config.reasoning_effort.map(|effort| {
+    let budget_tokens = budgeted.map(|effort| {
         let mut budget = budget(effort);
         let total = (max_tokens + budget).min(config.max_tokens);
         if total <= budget {
@@ -217,29 +297,20 @@ fn body(model: &LocalModel, request: &ModelRequest, turns: Vec<Turn>) -> Value {
         max_tokens = clamp(total);
         budget.min(max_tokens.saturating_sub(1024))
     });
-    let turns = history::transform(turns, API, &request.model, &normalize_id);
-    let mut body = Object::new();
-    let mut put = |key: &str, value: Value| {
-        body.insert(key.into(), value);
+    // A model that cannot stop thinking is asked for it at Default too: it changes nothing but
+    // that the thinking comes back readable.
+    let adaptive = match config.thinking {
+        HarnessThinking::AlwaysOn => true,
+        HarnessThinking::Adaptive => effort.is_some(),
+        HarnessThinking::Budget | HarnessThinking::Unsupported => false,
     };
-    put("model", request.model.as_str().into());
-    put("messages", messages(turns).into());
-    put("max_tokens", max_tokens.into());
-    put("stream", true.into());
-    if let Some(system) = system {
-        put(
-            "system",
-            json!([{ "type": "text", "text": system, "cache_control": ephemeral() }]),
-        );
-    }
-    let last = request.tools.len().saturating_sub(1);
-    let tools: Vec<Value> = request
+    let turns = history::transform(turns, API, &request.model, &normalize_id);
+    let mut tools: Vec<Value> = request
         .tools
         .iter()
-        .enumerate()
-        .map(|(index, tool)| {
+        .map(|tool| {
             let given = |key: &str| tool.parameters.get(key).filter(|value| !value.is_null());
-            let mut entry = json!({
+            json!({
                 "name": tool.name,
                 "description": tool.description,
                 "eager_input_streaming": true,
@@ -248,26 +319,62 @@ fn body(model: &LocalModel, request: &ModelRequest, turns: Vec<Turn>) -> Value {
                     "properties": given("properties").cloned().unwrap_or_else(|| json!({})),
                     "required": given("required").cloned().unwrap_or_else(|| json!([])),
                 },
-            });
-            if index == last
-                && let Value::Object(entry) = &mut entry
-            {
-                entry.insert("cache_control".into(), ephemeral());
-            }
-            entry
+            })
         })
         .collect();
+    let mut prefix = Prefix::default();
+    prefix.add(&system.into());
+    prefix.add(&tools.clone().into());
+    if let Some(Value::Object(last)) = tools.last_mut() {
+        last.insert("cache_control".into(), ephemeral());
+    }
+    // A model on token budgets runs no such check, and must get the thinking of the tool loop
+    // it is in.
+    let checked = config.thinking != HarnessThinking::Budget;
+    let messages = messages(turns, &mut prefix, checked);
+    let mut body = Object::new();
+    let mut put = |key: &str, value: Value| {
+        body.insert(key.into(), value);
+    };
+    put("model", request.model.as_str().into());
+    put("messages", messages.into());
+    put("max_tokens", max_tokens.into());
+    put("stream", true.into());
+    if let Some(system) = system {
+        put(
+            "system",
+            json!([{ "type": "text", "text": system, "cache_control": ephemeral() }]),
+        );
+    }
     if !tools.is_empty() {
         put("tools", tools.into());
     }
-    if let Some(tokens) = thinking {
+    if let Some(tokens) = budget_tokens {
         let tokens = if tokens == 0 { 1024 } else { tokens };
         put(
             "thinking",
             json!({ "type": "enabled", "budget_tokens": tokens, "display": "summarized" }),
         );
     }
-    Value::Object(body)
+    if adaptive {
+        put(
+            "thinking",
+            json!({ "type": "adaptive", "display": "summarized" }),
+        );
+    }
+    if let Some(effort) = effort {
+        put("output_config", json!({ "effort": effort }));
+    }
+    (Value::Object(body), prefix.value())
+}
+
+/// The body without any thinking, when it holds some.
+fn all_thinking_left_out(body: &Value) -> Option<Value> {
+    let mut bare = body.clone();
+    if let Some(Value::Array(messages)) = bare.get_mut("messages") {
+        messages.retain_mut(without_thinking);
+    }
+    (bare != *body).then_some(bare)
 }
 
 fn refused(status: u16, body: &str) -> String {
@@ -582,25 +689,48 @@ pub(super) fn answer(
             });
         }
     };
-    let body = body(model, request, turns);
+    let (body, prefix) = body(model, request, turns);
     let base = config
         .base_url
         .strip_suffix('/')
         .unwrap_or(&config.base_url);
-    let post = model.post(
-        &format!("{base}/v1/messages"),
-        &[
-            ("accept", "application/json"),
-            ("x-api-key", &config.api_key),
-            ("anthropic-version", "2023-06-01"),
-            ("anthropic-beta", BETA),
-            ("anthropic-dangerous-direct-browser-access", "true"),
-        ],
-        ubume_json::stringify(&body),
-    );
+    let post = |body: &Value| {
+        model.post(
+            &format!("{base}/v1/messages"),
+            &[
+                ("accept", "application/json"),
+                ("x-api-key", &config.api_key),
+                ("anthropic-version", "2023-06-01"),
+                ("anthropic-beta", BETA),
+                ("anthropic-dangerous-direct-browser-access", "true"),
+            ],
+            ubume_json::stringify(body),
+        )
+    };
     let mut answer = Answer::new(API, &request.model);
-    let Some(mut exchange) = pi::open(model, post, cancel, &mut answer, refused, guard)? else {
+    answer.prefix = Some(prefix);
+    // Should the API refuse thinking all the same, the request goes once more without any.
+    let mut left_out = false;
+    let mut again = |status: u16, refusal: &str| {
+        if left_out || status != 400 || !refusal.contains(UNBOUND) {
+            return None;
+        }
+        let bare = all_thinking_left_out(&body)?;
+        left_out = true;
+        Some(post(&bare))
+    };
+    let opened = pi::open_or_again(
+        model,
+        post(&body),
+        cancel,
+        &mut answer,
+        refused,
+        &mut again,
+        guard,
+    )?;
+    let Some(mut exchange) = opened else {
         return Ok(());
     };
+    answer.earlier_thinking_left_out = left_out;
     read(model, cancel, &mut exchange, &mut answer, guard)
 }

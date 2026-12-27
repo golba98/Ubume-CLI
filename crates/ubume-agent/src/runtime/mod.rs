@@ -186,10 +186,7 @@ impl Runtime {
         let header = session.with_log(|log| log.header().clone());
         // The folder of the session, not of this process, is the one it may write in.
         let cwd = header.cwd.unwrap_or_else(|| self.host.cwd.clone());
-        let policy = SandboxPolicy {
-            mode,
-            workspace_root: fs::real_path(&cwd).unwrap_or_else(|_| cwd.clone()),
-        };
+        let policy = SandboxPolicy::new(mode, fs::real_path(&cwd).unwrap_or_else(|_| cwd.clone()));
         let mut notes = vec![
             Section {
                 name: "sandbox:policy",

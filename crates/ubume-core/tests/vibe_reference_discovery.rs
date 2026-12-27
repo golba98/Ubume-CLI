@@ -171,10 +171,12 @@ fn mistral_large_4_exposes_vibes_verified_none_high_reasoning_transport() {
         model.reasoning_control,
         Some(ReasoningControl::Levels {
             levels,
-            r#default: "high".to_string(),
+            // Nothing is sent without a pick, so no default is claimed.
+            r#default: String::new(),
             transport: ReasoningTransport::Parameter,
         })
     );
+    assert_eq!(model.default_reasoning_level, None);
 }
 
 #[test]

@@ -29,16 +29,16 @@ use self::transport::{HarnessTransport, LineTransport, RequestOptions, request_b
 use super::bridge_policy::{action_signature, decide_tool_policy, normalized_args, paths_from};
 use super::config::{
     HARNESS_MAX_RSS_BYTES, HARNESS_VERSION, HarnessConfig, INTERNAL_PROVIDER, build_harness_env,
-    hash_json, history_values, local_config, model_config, resolve_harness_config,
-    resolve_harness_sandbox_mode, route_fingerprint, sanitized_endpoint, secret_fingerprint,
-    transcript_hash,
+    hash_json, history_values, local_config, model_config, process_settings,
+    resolve_harness_config, resolve_harness_sandbox_mode, route_fingerprint, sanitized_endpoint,
+    secret_fingerprint, session_fits, transcript_hash,
 };
 use super::messages::{
     HarnessError, abort_error, describe_local_route, format_tokens, harness_memory_limit_message,
     redact_stderr,
 };
 use super::notifications::{
-    HarnessRunState, HarnessUsage, KnownToolCall, NotificationProcess, route_notification,
+    CallKey, HarnessRunState, HarnessUsage, KnownToolCall, NotificationProcess, route_notification,
 };
 use super::profile::{ensure_harness_home, prepare_session_scratch};
 use crate::cancel::CancelToken;
@@ -597,7 +597,8 @@ impl Inner {
         let fingerprint = route_fingerprint(&config, &request);
         let capability = resolve_browser_capability(&self.host.env, &self.host);
         let process_fingerprint = format!(
-            "{fingerprint}:{}:{}",
+            "{fingerprint}:{}:{}:{}",
+            process_settings(&config),
             secret_fingerprint(&config.api_key),
             capability.to_json()
         );
@@ -616,7 +617,7 @@ impl Inner {
         let history_length = request.conversation_history.as_ref().map_or(0, Vec::len) as u64;
         let mut resumed = metadata.as_ref().is_some_and(|metadata| {
             metadata.harness_version == HARNESS_VERSION
-                && metadata.route_fingerprint == fingerprint
+                && session_fits(&metadata.route_fingerprint, &config, &request)
                 && metadata.through_message_count == history_length
                 && metadata.transcript_hash == transcript_hash(&request)
         });
@@ -939,6 +940,7 @@ impl Inner {
             "maxTokens": config.max_tokens,
             "browserCapability": capability.to_value(),
             "supportsVision": config.supports_vision,
+            "capabilities": ["tool-details"],
         });
         let initialized = match self.request_options("initialize", Some(cancel)) {
             Err(error) => Err(error.message),
@@ -1394,22 +1396,35 @@ impl Inner {
             .filter(|value| !value.is_null())
             .map_or_else(String::new, js_string);
         let args = normalized_args(params.get("arguments").unwrap_or(&Value::Null));
+        let key = CallKey::new(params, call_id.as_str());
         if is_browser_tool(&tool) {
+            // Subagents have no browser, and its grants are kept by the call id alone.
+            if key.child.is_some() {
+                return deny("This browser belongs to another agent.");
+            }
             return self.browser_policy(&tool, &call_id, args, run_id, session_id);
         }
         let host = self.host.clone();
         let decided = self.with(|ctx| {
+            let now = ctx.now_ms();
             let state = ctx
                 .state
                 .active
                 .as_mut()
                 .filter(|state| state.run_id == run_id)?;
             if !call_id.is_empty() {
+                let row_id = state.row_of(&key);
+                // What was asked about an earlier browser call with this id is over.
+                if key.child.is_none() {
+                    ctx.state.browser_grants.remove(&call_id);
+                }
                 state.policy_arguments.insert(
-                    call_id.clone(),
+                    key,
                     KnownToolCall {
                         tool: tool.clone(),
                         arguments: args.clone(),
+                        started_at: now,
+                        row_id,
                     },
                 );
             }
@@ -1490,6 +1505,7 @@ impl Inner {
                 .is_some_and(|url| !is_loopback_url(url));
         let digest = hash_json(&json!([tool, Value::Object(args)]));
         self.with(|ctx| {
+            let now = ctx.now_ms();
             let Some(state) = ctx
                 .state
                 .active
@@ -1502,11 +1518,18 @@ impl Inner {
                 && approval_policy != ResolvedApprovalPolicy::Never;
             let mut arguments = Object::new();
             arguments.insert("description".into(), Value::from(description.as_str()));
+            let key = CallKey {
+                child: None,
+                call: call_id.to_string(),
+            };
+            let row_id = state.row_of(&key);
             state.policy_arguments.insert(
-                call_id.to_string(),
+                key,
                 KnownToolCall {
                     tool: tool.to_string(),
                     arguments,
+                    started_at: now,
+                    row_id,
                 },
             );
             ctx.state.grant_counter += 1;
@@ -1554,14 +1577,21 @@ impl Inner {
             .filter(|value| !value.is_null())
             .map_or_else(String::new, js_string);
         let can_ask = handlers.handles(ProviderEventKind::ToolApproval);
-        let grant = self.with(|ctx| ctx.state.browser_grants.get(&call_id).cloned());
-        if let Some(grant) = grant {
+        let key = CallKey::new(params, call_id.as_str());
+        let grant = self.with(|ctx| {
+            let grant = ctx.state.browser_grants.get(&call_id)?;
+            let state = ctx.state.active.as_ref()?;
+            key.child
+                .is_none()
+                .then(|| (grant.clone(), state.row_of(&key)))
+        });
+        if let Some((grant, row_id)) = grant {
             if !can_ask {
                 return outcome("rejected");
             }
             let approval = ToolApprovalRequest {
                 request_id: None,
-                tool_use_id: Some(call_id.clone()),
+                tool_use_id: Some(row_id),
                 actions: None,
                 restriction: None,
                 details: None,
@@ -1595,11 +1625,11 @@ impl Inner {
                     return outcome("cancelled");
                 };
                 current.allowed = decision == ToolApprovalDecision::AllowOnce;
-                outcome(if current.allowed {
-                    "allowed-once"
-                } else {
-                    "rejected"
-                })
+                let allowed = current.allowed;
+                if allowed {
+                    ctx.restart_call_clock(&key);
+                }
+                outcome(if allowed { "allowed-once" } else { "rejected" })
             });
         }
         let known = self.with(|ctx| {
@@ -1607,7 +1637,7 @@ impl Inner {
                 .active
                 .as_ref()
                 .filter(|state| state.run_id == run_id)
-                .and_then(|state| state.policy_arguments.get(&call_id).cloned())
+                .and_then(|state| state.policy_arguments.get(&key).cloned())
         });
         let matches = |known: &KnownToolCall| match params.get("tool") {
             None => true,
@@ -1636,7 +1666,7 @@ impl Inner {
         };
         let approval = ToolApprovalRequest {
             request_id: None,
-            tool_use_id: Some(call_id.clone()),
+            tool_use_id: Some(known.row_id.clone()),
             actions: None,
             restriction: None,
             details: None,
@@ -1658,6 +1688,9 @@ impl Inner {
         };
         let decision = self.ask_approval(handlers, approval);
         self.with(|ctx| {
+            if decision != ToolApprovalDecision::Deny {
+                ctx.restart_call_clock(&key);
+            }
             let Some(state) = ctx
                 .state
                 .active
@@ -1681,6 +1714,16 @@ impl Inner {
 impl Ctx<'_> {
     fn child_id(&self) -> Option<u64> {
         self.state.child.as_ref().map(|slot| slot.id)
+    }
+
+    /// A call that was waiting for the person starts to run now, and is timed from here.
+    fn restart_call_clock(&mut self, key: &CallKey) {
+        let now = self.now_ms();
+        if let Some(state) = self.state.active.as_mut()
+            && let Some(call) = state.tool_arguments.get_mut(key)
+        {
+            call.started_at = now;
+        }
     }
 
     /// Queues `event` for `handlers`.

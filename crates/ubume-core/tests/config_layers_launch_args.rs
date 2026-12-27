@@ -249,3 +249,22 @@ fn handles_empty_argv_and_whitespace_only_flags() {
     assert!(parse(&["--config", "=value"]).is_err());
     assert!(parse(&["--config", "key="]).is_err());
 }
+
+#[test]
+fn an_override_is_about_the_whole_key_before_its_equals_sign() {
+    for (item, key, sets) in [
+        ("model=x", "model", true),
+        ("model \u{a0}= x", "model", true),
+        (
+            "model_reasoning_effort=high",
+            "model_reasoning_effort",
+            true,
+        ),
+        ("model_reasoning_effort=high", "model", false),
+        ("xmodel=1", "model", false),
+    ] {
+        let parsed = parse(&["-c", item]).unwrap();
+        assert_eq!(parsed.overrides(key), sets, "{item} {key}");
+    }
+    assert!(!parse(&[]).unwrap().overrides("model"));
+}

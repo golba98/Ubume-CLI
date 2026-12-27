@@ -133,10 +133,7 @@ mod tests {
 
     impl Place {
         fn check(&self, mode: SandboxMode, path: &str) -> Result<FsTarget, FsError> {
-            let policy = SandboxPolicy {
-                mode,
-                workspace_root: self.workspace.clone(),
-            };
+            let policy = SandboxPolicy::new(mode, self.workspace.clone());
             let target = resolve(&self.host, &self.workspace, path)?;
             writable_target(&self.host, &target, &policy)
         }
@@ -196,10 +193,7 @@ mod tests {
 
         let Some(place) = place() else { return };
         let link = Path::new(&place.workspace).join("link");
-        let policy = SandboxPolicy {
-            mode: SandboxMode::WorkspaceWrite,
-            workspace_root: place.workspace.clone(),
-        };
+        let policy = SandboxPolicy::new(SandboxMode::WorkspaceWrite, place.workspace.clone());
         // Resolved while it was an ordinary folder, then replaced by a link.
         std::fs::create_dir(&link).unwrap();
         let target = resolve(&place.host, &place.workspace, "link/file").unwrap();
@@ -233,10 +227,7 @@ mod tests {
         let Some(place) = place() else { return };
         let alias = format!("{}/alias", place.outside);
         symlink(&place.workspace, &alias).unwrap();
-        let policy = SandboxPolicy {
-            mode: SandboxMode::WorkspaceWrite,
-            workspace_root: alias.clone(),
-        };
+        let policy = SandboxPolicy::new(SandboxMode::WorkspaceWrite, alias.clone());
         let target = resolve(&place.host, &alias, "file").unwrap();
         assert_eq!(target.key, format!("{}/file", place.workspace));
         assert!(writable_target(&place.host, &target, &policy).is_ok());

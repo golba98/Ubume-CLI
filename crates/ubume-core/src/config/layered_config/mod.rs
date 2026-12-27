@@ -1298,6 +1298,9 @@ fn set_nested_value(root: &mut Object, path: &[&str], value: Value) {
 
 /// `current` with every setting of `runtime` that differs from the defaults added as TOML
 /// keys, except where the document already has the key.
+///
+/// `runtime` comes from a settings file of the first versions. They wrote the level `high` for
+/// everyone who had not chosen another one, so it counts as no choice.
 pub fn merge_runtime_into_toml_config(current: &Object, runtime: &RuntimeConfig) -> Object {
     let mut next = current.clone();
     let defaults = default_runtime_config();
@@ -1312,7 +1315,7 @@ pub fn merge_runtime_into_toml_config(current: &Object, runtime: &RuntimeConfig)
         (
             &["model_reasoning_effort"],
             text(&runtime.reasoning_level),
-            runtime.reasoning_level != defaults.reasoning_level,
+            !["high", &defaults.reasoning_level].contains(&runtime.reasoning_level.as_str()),
         ),
         (
             &["approval_policy"],

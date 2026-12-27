@@ -3,12 +3,12 @@
 //!
 //! The capabilities come from the OpenAI capability snapshot or, for other providers, from
 //! their model catalog; [`Derived`](crate::app::state::derived::Derived) holds them. This
-//! module adds the reasoning levels and where Claude's options came from, and the effect that
-//! resolves the model's context length and publishes it to the session state and the
-//! provider's diagnostics.
+//! module adds where the reasoning options came from, the notice for a
+//! model that does not offer the reasoning picked for it, and the effect that resolves the
+//! model's context length and publishes it to the session state and the provider's diagnostics.
 
 use indexmap::IndexMap;
-use ubume_core::models::codex_model_capabilities::ReasoningEffortCapability;
+use ubume_core::models::reasoning_control::{KnownReasoning, ReasoningTool};
 use ubume_core::provider_launcher::local_connection::local_backend_settings;
 use ubume_core::provider_launcher::types::{LocalBackendId, ProviderId, ProviderWorkspaceOverride};
 use ubume_core::provider_runtime::context_metadata::{
@@ -17,7 +17,7 @@ use ubume_core::provider_runtime::context_metadata::{
 use ubume_core::provider_runtime::types::DiagnosticValue;
 use ubume_json::Value;
 
-use crate::app::App;
+use crate::app::{App, Notice};
 use crate::runtime::effects::Effect;
 use crate::runtime::event_loop::Cx;
 
@@ -33,6 +33,8 @@ pub struct ActiveModelMetadataHook {
     context: Effect<ContextDependencies>,
     /// Counts runs of the context effect. An answer is kept only while its run is the last.
     runs: u64,
+    /// The last notice about reasoning a model does not offer, so that it is shown once.
+    moved_reasoning: Option<String>,
 }
 
 impl ActiveModelMetadataHook {
@@ -42,24 +44,19 @@ impl ActiveModelMetadataHook {
     }
 }
 
-/// The reasoning levels the active route's model offers.
-pub fn current_reasoning_capabilities(app: &App) -> &[ReasoningEffortCapability] {
-    app.derived
-        .model_capability()
-        .and_then(|capability| capability.supported_reasoning_levels.as_deref())
-        .unwrap_or_default()
-}
-
-/// Where Claude's reasoning options came from, for the reasoning picker. Only the Anthropic
-/// route has one.
-pub fn current_reasoning_source_label(app: &App) -> Option<&'static str> {
-    (app.derived.active_route.provider_id == ProviderId::Anthropic).then(|| {
-        claude_reasoning_source_label(
-            app.derived
-                .model_capability()
-                .map(|capability| &capability.raw),
-        )
-    })
+/// Where the reasoning levels of the active route's model came from, for the reasoning
+/// picker.
+pub fn current_reasoning_source_label(app: &App) -> String {
+    let tool = app.derived.reasoning_tool;
+    if tool == ReasoningTool::ClaudeCode {
+        let raw = app
+            .derived
+            .model_capability()
+            .map(|capability| &capability.raw);
+        claude_reasoning_source_label(raw).to_string()
+    } else {
+        format!("From {}", tool.name())
+    }
 }
 
 /// Label for where Claude's reasoning options came from, from the model's own record.
@@ -91,7 +88,29 @@ pub fn claude_reasoning_source_label(raw: Option<&Value>) -> &'static str {
 
 /// Runs the effects that are due, in the order the reference declares them.
 pub fn effects(app: &mut App, cx: &mut Cx<App>) {
+    announce_moved_reasoning(app);
     resolve_context_length(app, cx);
+}
+
+/// Says once when the active route's model gets other reasoning than was picked for it. What
+/// was picked stays saved.
+fn announce_moved_reasoning(app: &mut App) {
+    let route = &app.derived.active_route;
+    let notice = KnownReasoning::from(app.derived.model_capability()).moved_notice(
+        &route.model_id,
+        &app.derived.picked_reasoning,
+        route.reasoning.as_deref().unwrap_or_default(),
+    );
+    let shown = &mut app.hooks.active_model_metadata.moved_reasoning;
+    if notice.is_none() || *shown == notice {
+        return;
+    }
+    shown.clone_from(&notice);
+    app.append_event(
+        Notice::System,
+        "Reasoning adjusted",
+        &notice.unwrap_or_default(),
+    );
 }
 
 /// Resolves the context length of the active model whenever the model, its provider, its

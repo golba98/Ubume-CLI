@@ -8,17 +8,24 @@
 
 use ubume_core::models::codex_model_capabilities::{
     CodexModelCapabilities, CodexModelCapability, create_fallback_model_capabilities,
-    find_model_capability, get_selectable_model_capabilities,
+    get_selectable_model_capabilities,
 };
 use ubume_core::models::model_catalog::{CatalogContext, provider_connection_key};
+use ubume_core::models::reasoning_control::ReasoningTool;
 use ubume_core::models::selection_coordinator::SelectedModelStatus;
 use ubume_core::provider_launcher::local_connection::local_backend_settings;
 use ubume_core::provider_launcher::registry::find_provider;
-use ubume_core::provider_launcher::types::{LocalBackendId, ProviderId, ProviderWorkspaceOverride};
+use ubume_core::provider_launcher::types::{
+    LocalBackendId, ProviderId, ProviderWorkspaceConfig, ProviderWorkspaceOverride,
+};
+use ubume_core::provider_launcher::workspace_config::{effort_family, saved_model_reasoning};
+use ubume_core::provider_runtime::claude_code_discovery::find_claude_model;
 use ubume_core::provider_runtime::failures::model_recovery_message;
-use ubume_core::provider_runtime::models::provider_models_to_codex_capabilities;
+use ubume_core::provider_runtime::models::{
+    provider_models_to_codex_capabilities, route_models_to_codex_capabilities,
+};
 use ubume_core::provider_runtime::types::{
-    ProviderBackendKind, ProviderModelDiscoveryResult, RouteReadiness,
+    ProviderBackendKind, ProviderModelDiscoveryResult, ProviderRoute, RouteReadiness,
 };
 
 use crate::app::App;
@@ -28,11 +35,13 @@ use crate::app::App;
 pub struct ModelPicker {
     /// The provider the picker is acting on.
     pub provider_id: ProviderId,
-    /// The models it offers, each with the reasoning level saved for it.
+    /// What its prompts would go to.
+    pub tool: ReasoningTool,
+    /// The models it offers, each with the reasoning picked for it.
     pub models: Vec<CodexModelCapability>,
     /// The model it highlights.
     pub current_model: String,
-    /// The reasoning it starts from.
+    /// The reasoning picked for the highlighted model; empty for Default.
     pub current_reasoning: String,
     /// The provider's name in the picker.
     pub provider_label: String,
@@ -43,10 +52,11 @@ pub struct ModelPicker {
 /// Works out what the model picker shows for the application as last drawn.
 ///
 /// - The model it highlights is the active model for the active provider; otherwise the
-///   pending provider's saved model, then its first selectable model.
-/// - The reasoning it starts from is the active route's reasoning for the active provider;
-///   otherwise the pending provider's saved reasoning, then the highlighted model's default
-///   or first supported level.
+///   pending provider's saved model, then its first selectable model. All of them are looked
+///   for in the list that is shown. A Claude alias that is not listed stands on the row of
+///   the model it names.
+/// - Reasoning belongs to a model: every row has what was last picked for it. The picker starts
+///   from what was picked for the model in use, or for the pending provider's model.
 /// - An empty or failed picker is explained, with a model rejected this session taking
 ///   priority so the user sees why the picker opened instead of a generic message.
 pub fn model_picker(app: &App) -> ModelPicker {
@@ -55,9 +65,8 @@ pub fn model_picker(app: &App) -> ModelPicker {
     let pending = *app.state.pending_route_provider_id.get();
     let coordinator = &app.state.selection_coordinator;
     let config = app.state.provider_workspace_config.get();
-    let open_ai_capabilities = app.state.model_capabilities.get().as_ref();
+    let open_ai_capabilities = app.derived.codex_models.as_ref();
     let model = app.derived.runtime().model.as_str();
-    let reasoning_level = app.derived.runtime().reasoning_level.as_str();
 
     let provider = pending.unwrap_or(route.provider_id);
     let local_transaction = if provider == ProviderId::Local {
@@ -87,6 +96,19 @@ pub fn model_picker(app: &App) -> ModelPicker {
         ))
     } else {
         picker_config.clone()
+    };
+    // The settings of a server that is being chosen are not the saved ones yet.
+    let being_chosen = local.as_ref().map(|local| ProviderWorkspaceConfig {
+        providers: Some([(provider, local.config.clone())].into_iter().collect()),
+        ..ProviderWorkspaceConfig::default()
+    });
+    let picked = |model: &str| {
+        saved_model_reasoning(
+            being_chosen.as_ref().unwrap_or(config),
+            provider,
+            model,
+            backend,
+        )
     };
     let targets_active_provider = (pending.is_none() || pending == Some(route.provider_id))
         && (provider != ProviderId::Local || backend == route.local_backend);
@@ -132,86 +154,111 @@ pub fn model_picker(app: &App) -> ModelPicker {
     };
 
     let provider_capabilities: Option<CodexModelCapabilities> = discovery.as_ref().map(|found| {
-        provider_models_to_codex_capabilities(&found.models, &route.model_id, &*services.clock)
+        // Only the list of the route's own provider gains the model in use.
+        if route.provider_id == provider {
+            let tool = services.registry.reasoning_tool(
+                &ProviderRoute {
+                    provider_id: provider,
+                    model_id: route.model_id.clone(),
+                    backend_kind: route.backend_kind,
+                    reasoning: None,
+                    local_backend: backend,
+                },
+                saved_config,
+            );
+            route_models_to_codex_capabilities(
+                &found.models,
+                &route.model_id,
+                tool,
+                &*services.clock,
+            )
+        } else {
+            provider_models_to_codex_capabilities(&found.models, &route.model_id, &*services.clock)
+        }
     });
     let fallback = || create_fallback_model_capabilities(None, services.clock.now_ms(), None);
 
-    let models = {
+    let mut models: Vec<CodexModelCapability> = {
         let open_ai = (provider == ProviderId::Openai)
             .then(|| open_ai_capabilities.cloned().unwrap_or_else(fallback));
         match provider_capabilities.as_ref().or(open_ai.as_ref()) {
             None => Vec::new(),
-            Some(capabilities) => {
-                let saved = picker_settings
-                    .as_ref()
-                    .and_then(|settings| settings.models.as_ref());
-                get_selectable_model_capabilities(capabilities)
-                    .into_iter()
-                    .map(|entry| CodexModelCapability {
-                        reasoning_preference: saved
-                            .and_then(|saved| saved.get(&entry.model))
-                            .and_then(|saved| saved.reasoning_preference.clone()),
-                        ..entry.clone()
-                    })
-                    .collect()
-            }
-        }
-    };
-
-    let current_model = {
-        let stored_default = picker_settings
-            .as_ref()
-            .and_then(|settings| settings.current_model.as_deref());
-        if targets_active_provider
-            && discovery.as_ref().is_some_and(|found| {
-                found
-                    .models
-                    .iter()
-                    .any(|entry| entry.model_id == route.model_id)
-            })
-        {
-            route.model_id.clone()
-        } else {
-            let capabilities = provider_capabilities.clone().unwrap_or_else(fallback);
-            let selectable = get_selectable_model_capabilities(&capabilities);
-            match stored_default {
-                Some(stored) if selectable.iter().any(|entry| entry.model == stored) => {
-                    stored.to_string()
-                }
-                _ => selectable
-                    .first()
-                    .map_or_else(|| model.to_string(), |first| first.model.clone()),
-            }
-        }
-    };
-
-    let current_reasoning = if targets_active_provider || pending.is_none() {
-        route
-            .reasoning
-            .clone()
-            .unwrap_or_else(|| reasoning_level.to_string())
-    } else {
-        let stored = picker_settings
-            .as_ref()
-            .and_then(|settings| settings.current_reasoning.clone())
-            .filter(|stored| !stored.is_empty());
-        stored.unwrap_or_else(|| {
-            let capabilities = if pending == Some(ProviderId::Openai) {
-                open_ai_capabilities
-            } else {
-                provider_capabilities.as_ref()
-            };
-            let capability = find_model_capability(capabilities, &current_model);
-            capability
-                .and_then(|capability| capability.default_reasoning_level.clone())
-                .or_else(|| {
-                    capability
-                        .and_then(|capability| capability.supported_reasoning_levels.as_ref())
-                        .and_then(|levels| levels.first())
-                        .map(|level| level.id.clone())
+            Some(capabilities) => get_selectable_model_capabilities(capabilities)
+                .into_iter()
+                .map(|entry| CodexModelCapability {
+                    reasoning_preference: picked(&entry.model),
+                    ..entry.clone()
                 })
-                .unwrap_or_else(|| reasoning_level.to_string())
-        })
+                .collect(),
+        }
+    };
+
+    // Antigravity's levels are models of their own, shown as one row. A file from before may
+    // hold a pick for several of them: then the one the provider was last on counts.
+    let last_used = picker_settings
+        .as_ref()
+        .and_then(|settings| settings.current_model.as_deref())
+        .filter(|_| provider == ProviderId::Google)
+        .filter(|model| picked(model).is_some());
+    if let Some((family, last)) = last_used.and_then(|model| Some((effort_family(model)?, model))) {
+        for entry in &mut models {
+            if entry.model != last && effort_family(&entry.model) == Some(family) {
+                entry.reasoning_preference = None;
+            }
+        }
+    }
+
+    let listed = |id: &str| models.iter().any(|entry| entry.model == id);
+    // The model in use, under the name the list has it by.
+    let in_use = || {
+        if listed(&route.model_id) {
+            return Some(route.model_id.clone());
+        }
+        let found = &discovery.as_ref()?.models;
+        if provider == ProviderId::Anthropic {
+            let shown: Vec<_> = found
+                .iter()
+                .filter(|entry| listed(&entry.model_id))
+                .cloned()
+                .collect();
+            if let Some(named) = find_claude_model(&route.model_id, &shown) {
+                return Some(named.model_id.clone());
+            }
+        }
+        found
+            .iter()
+            .any(|entry| entry.model_id == route.model_id)
+            .then(|| route.model_id.clone())
+    };
+    let found_in_use = targets_active_provider.then(in_use).flatten();
+    let in_use_is_shown = found_in_use.as_deref().is_some_and(listed);
+    let current_model = found_in_use.unwrap_or_else(|| {
+        picker_settings
+            .as_ref()
+            .and_then(|settings| settings.current_model.as_deref())
+            .filter(|stored| listed(stored))
+            .map(str::to_string)
+            .or_else(|| models.first().map(|first| first.model.clone()))
+            .unwrap_or_else(|| model.to_string())
+    });
+
+    // A family is one row: where the name fallen back on has no pick, the one that has it
+    // stands for the row, so that the row does not take its level from another name.
+    let picked_of_family = effort_family(&current_model)
+        .filter(|_| provider == ProviderId::Google && !in_use_is_shown)
+        .filter(|_| picked(&current_model).is_none())
+        .and_then(|family| {
+            models.iter().find(|entry| {
+                entry.reasoning_preference.is_some() && effort_family(&entry.model) == Some(family)
+            })
+        });
+    let current_model = picked_of_family.map_or(current_model, |entry| entry.model.clone());
+
+    // The pick of the model in use is shown only on that model's own row.
+    let current_reasoning = if in_use_is_shown {
+        app.derived.picked_reasoning.clone()
+    } else {
+        picked(&current_model).unwrap_or_default()
     };
 
     let provider_label = if provider == ProviderId::Local {
@@ -290,8 +337,25 @@ pub fn model_picker(app: &App) -> ModelPicker {
             .unwrap_or_else(|| "No models available.".to_string())
     };
 
+    // Another provider than the active one goes the way its list of models says.
+    let backend_kind = discovery
+        .as_ref()
+        .filter(|_| route.provider_id != provider)
+        .map_or(route.backend_kind, |found| found.backend_kind);
+    let tool = services.registry.reasoning_tool(
+        &ProviderRoute {
+            provider_id: provider,
+            model_id: current_model.clone(),
+            backend_kind,
+            reasoning: None,
+            local_backend: backend,
+        },
+        saved_config,
+    );
+
     ModelPicker {
         provider_id: provider,
+        tool,
         models,
         current_model,
         current_reasoning,

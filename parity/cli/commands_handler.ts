@@ -10,6 +10,9 @@
  * `golden/cli/commands_render_counts.json` holds `/debug renders` after components were
  * counted, with the counts the reference recorded.
  *
+ * `/reasoning` with a value is left out: since the redesign the command only reads the value,
+ * and Ubume decides which values a model takes (tests in `commands_handler.rs`).
+ *
  * Run: bun parity/cli/commands_handler.ts
  */
 import { int, isolate, load, oracle, pick, rng, runtimeInfo, writeGolden } from "../lib.ts";
@@ -441,7 +444,8 @@ function intern(result: unknown): number {
   return found;
 }
 
-const results = inputs.map((input) => contexts.map((context) => intern(handleCommand(input, context))));
+const kept = inputs.filter((input) => !/^\s*[/?]\s*reasoning\s+\S/iu.test(input));
+const results = kept.map((input) => contexts.map((context) => intern(handleCommand(input, context))));
 
 // The action names, read from the reference's `CommandAction` union.
 const handlerSource = await Bun.file(oracle("src/commands/handler.ts")).text();
@@ -452,7 +456,7 @@ writeGolden("cli", "commands_handler.json", {
   runtime: runtimeInfo(),
   actions,
   contexts,
-  inputs,
+  inputs: kept,
   results: resultTable,
   cases: results,
   writableRoots: ROOT_SETS.concat([[""], ["", ""], ["  spaced  "], ["a\nb"]]).map((roots) => ({

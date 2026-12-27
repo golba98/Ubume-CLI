@@ -13,6 +13,19 @@ use std::sync::OnceLock;
 /// The commit the port is measured against.
 const COMMIT: &str = include_str!("../../../parity/REFERENCE");
 
+/// The reasoning level the reference falls back to when nobody chose one. Ubume has none.
+pub const BUILT_IN_REASONING: &str = "high";
+
+/// `level` as the reference would have it: its built-in one where Ubume has none. A replay of
+/// something that shows the level puts it through this and compares all the rest as it is.
+pub fn reference_reasoning(level: &str) -> String {
+    if level.is_empty() {
+        BUILT_IN_REASONING.to_string()
+    } else {
+        level.to_string()
+    }
+}
+
 /// Whether a test that cannot run has to fail.
 pub fn strict() -> bool {
     std::env::var_os("UBUME_TEST_STRICT").is_some_and(|value| value == "1")

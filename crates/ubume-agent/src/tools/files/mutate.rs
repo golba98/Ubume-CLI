@@ -3,6 +3,7 @@
 
 use std::time::Instant;
 
+use ubume_core::session::tool_details::{ToolChange, ToolKind};
 use ubume_core::workspace::checkpoints::patch::create_two_files_patch;
 use ubume_json::{Object, Value, json};
 
@@ -191,10 +192,16 @@ impl Tool for Write {
         session
             .observations
             .observe(&target, Observation::Present(written.version));
-        let changes = written.before.map_or_else(
-            || json!([]),
-            |before| diffs(path, &before, &local::normalize_line_endings(content)),
-        );
+        let after = local::normalize_line_endings(content);
+        let change = match &written.before {
+            Some(before) => ToolChange::between(path, Some(before), Some(&after)),
+            None if written.created => ToolChange::between(path, None, Some(&after)),
+            // The file was there but too large to compare.
+            None => ToolChange::unknown(path, ToolKind::Edit),
+        };
+        let changes = written
+            .before
+            .map_or_else(|| json!([]), |before| diffs(path, &before, &after));
         let did = if written.created {
             "Created"
         } else {
@@ -205,6 +212,7 @@ impl Tool for Write {
             target.display_path
         ));
         output.meta = Some(json!({ "diffs": changes }));
+        output.details.changes = vec![change];
         Ok(output)
     }
 }
@@ -331,6 +339,11 @@ impl Tool for Edit {
             format!("The file {shown} has been updated successfully.")
         });
         output.meta = Some(json!({ "diffs": diffs(path, &edited.before, &edited.after) }));
+        output.details.changes = vec![ToolChange::between(
+            path,
+            Some(&edited.before),
+            Some(&edited.after),
+        )];
         Ok(output)
     }
 }

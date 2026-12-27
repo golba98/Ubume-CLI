@@ -327,6 +327,60 @@ impl WorkbenchState {
         self.working
     }
 
+    /// The turn the diff view shows, or -1 for the whole session.
+    pub fn turn(&self) -> i64 {
+        self.turn
+    }
+
+    /// The transcript search, once one was started.
+    pub fn query(&self) -> Option<&str> {
+        self.query.as_deref()
+    }
+
+    /// Whether a search is being typed.
+    pub fn searching(&self) -> bool {
+        self.searching
+    }
+
+    /// The ids of the unfolded transcript entries, sorted.
+    pub fn expanded(&self) -> Vec<&str> {
+        let mut ids: Vec<&str> = self.expanded.iter().map(String::as_str).collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    /// The patch shown instead of the list.
+    pub fn patch(&self) -> Option<&str> {
+        self.patch.as_deref()
+    }
+
+    /// The restore preview shown instead of the list: what it restores, the checkpoint's id
+    /// and how many file operations it has.
+    pub fn preview(&self) -> Option<(RecoveryMode, &str, usize)> {
+        self.preview.as_ref().map(|preview| {
+            let id = preview.checkpoint.id.as_str();
+            (preview.mode, id, preview.operations.len())
+        })
+    }
+
+    /// In a panel drawn with `props` and `layout`: the id (for the diff view the path) of the
+    /// highlighted item, the first row shown, and how many items are listed.
+    pub fn shown(
+        &self,
+        props: &WorkbenchProps<'_>,
+        layout: Option<&PanelLayout>,
+    ) -> (Option<String>, usize, usize) {
+        let derived = self.derive(props, layout);
+        let at = self.index;
+        let selected = match props.view {
+            WorkbenchView::Queue => props.queue.get(at).map(|item| item.id.clone()),
+            WorkbenchView::Rewind => props.checkpoints.get(at).map(|item| item.id.clone()),
+            WorkbenchView::Diff => derived.files.get(at).cloned(),
+            WorkbenchView::Transcript => derived.entries.get(at).map(|item| item.id.clone()),
+        };
+        (selected, derived.start, derived.count)
+    }
+
     fn token(&mut self) -> u64 {
         let token = self.next_token;
         self.next_token += 1;

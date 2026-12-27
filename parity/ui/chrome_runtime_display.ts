@@ -5,6 +5,9 @@
  * context metadata and token counts on both sides of every formatting boundary; then
  * `runtimeDisplayToSummary` and `getModeDisplaySpec` for every mode and theme.
  *
+ * Which reasoning level applies is Ubume's own rule since the redesign. So the inputs name only
+ * levels their model offers, and none where the two would show something else for it.
+ *
  * The Antigravity label lookup reads the cached model inventory in the isolated home: some
  * cases write a cache with discovered labels first, and record the models they wrote so the
  * replay can hand the same list to the port. `Date.now` is pinned so the model spec's
@@ -49,11 +52,8 @@ const MODELS: Record<string, string[]> = {
 };
 const HOSTILE_MODELS = ["", "雪-model", "👩🏽‍💻", "model (High)", "x".repeat(80), "Model (Low)"];
 
-const ROUTE_REASONING = [
-  undefined, undefined, undefined, "", "low", "medium", "high", "xhigh", "max", "none", "minimal",
-  "auto", "budget:1024", "budget:0", "budget:99999999", "custom-level_x", "ultra think", "雪",
-];
-const GLOBAL_REASONING = ["", "low", "medium", "high", "xhigh", "weird_level", "budget:2048"];
+/** Levels of a Codex model that nothing is known about, which are shown as they are. */
+const ANY_REASONING = ["low", "high", "xhigh", "none", "auto", "budget:0", "custom-level_x", "ultra think", "雪"];
 const MODES = ["suggest", "auto-edit", "full-auto", "plan", "", "weird", "straße"];
 const TOKENS = [
   0, 1, 512, 999, 1000, 1049, 1050, 1949, 9999, 99_949, 99_950, 99_999, 100_000, 100_499, 100_500,
@@ -113,6 +113,36 @@ function capability(model: string) {
   return result;
 }
 
+/** The levels the app can have settled on for a model. */
+function offered(providerId: string, model: Record<string, any> | null | undefined): string[] {
+  if (!model) return providerId === "openai" ? ANY_REASONING : [];
+  const control = model.reasoningControl;
+  if (!control) return (model.supportedReasoningLevels ?? []).map((entry: { id: string }) => entry.id);
+  if (control.kind === "levels") return control.levels.map((entry: { id: string }) => entry.id);
+  if (control.kind !== "budget") return [];
+  return ["budget:1024", "budget:4096", ...(control.auto ? ["auto"] : []), ...(control.canDisable ? ["budget:0"] : [])];
+}
+
+/** Hands the route a level its model offers, or none. */
+function settle(input: Record<string, any>) {
+  const { route: forRoute, modelCapability: model } = input;
+  const levels = offered(forRoute.providerId, model);
+  // The reference shows no default for Claude, nor for a model whose control is unknown.
+  const showsDefault = forRoute.providerId !== "anthropic";
+  if (levels.length > 0 && (!showsDefault || random() < 0.7)) forRoute.reasoning = pick(random, levels);
+  else if (random() < 0.3) forRoute.reasoning = "";
+  if (!model) return;
+  if (!showsDefault && !forRoute.reasoning) delete model.reasoningControl;
+  // For a default that is not among the levels the reference shows the first of them.
+  const control = model.reasoningControl;
+  if (control?.kind === "levels" && !levels.includes(control.default)) {
+    model.reasoningControl = { ...control, default: levels[0] ?? "" };
+  }
+  if (model.reasoningControl?.kind === "unknown" || (!showsDefault && !forRoute.reasoning)) {
+    model.defaultReasoningLevel = null;
+  }
+}
+
 function route(providerId: string) {
   const models = random() < 0.85 ? MODELS[providerId]! : HOSTILE_MODELS;
   const result: Record<string, unknown> = {
@@ -120,8 +150,6 @@ function route(providerId: string) {
     modelId: pick(random, models),
     backendKind: BACKENDS[providerId],
   };
-  const reasoning = pick(random, ROUTE_REASONING);
-  if (reasoning !== undefined) result.reasoning = reasoning;
   if (providerId === "local" ? random() < 0.7 : random() < 0.1) result.localBackend = pick(random, ["lm-studio", "unsloth"]);
   return result;
 }
@@ -167,11 +195,12 @@ for (let index = 0; index < 1800; index++) {
   const forRoute = route(providerId);
   const input: Record<string, unknown> = {
     route: forRoute,
-    reasoningLevel: pick(random, GLOBAL_REASONING),
+    reasoningLevel: "",
     mode: pick(random, MODES),
     tokensUsed: pick(random, TOKENS),
   };
   if (random() < 0.6) input.modelCapability = random() < 0.15 ? null : capability(String(forRoute.modelId));
+  settle(input);
   if (random() < 0.8) input.contextMetadata = context(forRoute);
   if (random() < 0.7) input.isLocalRuntime = random() < 0.6;
   if (random() < 0.4) input.connectionKey = pick(random, ["", "a", "b"]);
@@ -184,7 +213,7 @@ for (const tokensUsed of TOKENS) {
     const forRoute = { providerId: "local", modelId: "qwen/qwen3.8-27b", backendKind: "local-openai-compatible", localBackend: "lm-studio" };
     for (const confidence of ["known", "estimated"]) {
       record({
-        route: forRoute, reasoningLevel: "low", mode: "full-auto", tokensUsed, isLocalRuntime: true,
+        route: forRoute, reasoningLevel: "", mode: "full-auto", tokensUsed, isLocalRuntime: true,
         contextMetadata: { providerId: "local", modelId: forRoute.modelId, contextLength, source: "lmstudio-api", confidence },
       }, null);
     }

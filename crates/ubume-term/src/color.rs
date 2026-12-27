@@ -85,8 +85,9 @@ fn teamcity_supports_color(version: &str) -> bool {
         && minor[length..].starts_with('.')
 }
 
-/// `tty.WriteStream.prototype.getColorDepth(env)` on a non-Windows platform: 1, 4, 8 or 24.
-pub fn stream_color_bits(env: &impl EnvVars) -> u8 {
+/// `tty.WriteStream.prototype.getColorDepth(env)`: 1, 4, 8 or 24. On Windows it goes by the
+/// version of the system, as [`chalk_level`] does.
+pub fn stream_color_bits(env: &impl EnvVars, windows: bool) -> u8 {
     if let Some(forced) = env.var("FORCE_COLOR") {
         return match forced {
             "" | "1" | "true" => 4,
@@ -101,7 +102,7 @@ pub fn stream_color_bits(env: &impl EnvVars) -> u8 {
     {
         return 1;
     }
-    if env.truthy("TMUX") {
+    if windows || env.truthy("TMUX") {
         return 24;
     }
     if env.has("TF_BUILD") && env.has("AGENT_NAME") {
@@ -245,9 +246,13 @@ fn parse_int(text: &str) -> Option<i64> {
     Some(if negative { -value } else { value })
 }
 
-/// chalk 5.6.2's color level for stdout (its vendored supports-color), on a non-Windows
-/// platform. `argv` is the process's arguments after the program name.
-pub fn chalk_level(env: &impl EnvVars, argv: &[String], is_tty: bool) -> u8 {
+/// chalk 5.6.2's color level for stdout (its vendored supports-color). `argv` is the process's
+/// arguments after the program name.
+///
+/// On Windows the variables say nothing: PowerShell and Windows Terminal set none of them. chalk
+/// goes by the version there, which has 24-bit color since 2016. A console before that picks the
+/// nearest color it has.
+pub fn chalk_level(env: &impl EnvVars, argv: &[String], is_tty: bool, windows: bool) -> u8 {
     // `None` is "not forced"; `Some(None)` is a FORCE_COLOR that parses to NaN.
     let mut force: Option<Option<i64>> = if ["no-color", "no-colors", "color=false", "color=never"]
         .iter()
@@ -292,6 +297,9 @@ pub fn chalk_level(env: &impl EnvVars, argv: &[String], is_tty: bool) -> u8 {
     let term = env.var("TERM");
     if term == Some("dumb") {
         return minimum;
+    }
+    if windows {
+        return 3;
     }
     if env.has("CI") {
         if ["GITHUB_ACTIONS", "GITEA_ACTIONS", "CIRCLECI"]
@@ -459,12 +467,17 @@ pub struct ColorProfile {
 }
 
 impl ColorProfile {
-    /// Detects both depths from the environment and command line.
-    pub fn detect(env: &impl EnvVars, argv: &[String], stdout_is_tty: bool) -> ColorProfile {
-        let stream_bits = stdout_is_tty.then(|| stream_color_bits(env));
+    /// Detects both depths from the environment, the command line and the system.
+    pub fn detect(
+        env: &impl EnvVars,
+        argv: &[String],
+        stdout_is_tty: bool,
+        windows: bool,
+    ) -> ColorProfile {
+        let stream_bits = stdout_is_tty.then(|| stream_color_bits(env, windows));
         ColorProfile {
             measured: measured_color_depth(env, stdout_is_tty, stream_bits),
-            ink: ColorDepth::from_chalk_level(chalk_level(env, argv, stdout_is_tty)),
+            ink: ColorDepth::from_chalk_level(chalk_level(env, argv, stdout_is_tty, windows)),
         }
     }
 }

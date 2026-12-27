@@ -125,7 +125,13 @@ fn transcript_reading_matches_the_reference() {
         let mut parser = CodexTranscriptStreamParser::new();
         let mut events = Vec::new();
         for (position, op) in run.ops.iter().enumerate() {
-            let mut emit = |event| events.push((position, event));
+            // No golden knows the row details.
+            let mut emit = |mut event| {
+                if let TranscriptEvent::ToolActivity(activity) = &mut event {
+                    *activity.details = Default::default();
+                }
+                events.push((position, event));
+            };
             match op.op.as_str() {
                 "feed" => parser.feed(op.text.as_deref().unwrap(), &clock, &mut emit),
                 "advance" => {
@@ -169,7 +175,11 @@ impl Recorder {
         move |event| match event {
             TranscriptEvent::ThinkingLine(line) => self.thinking.push(line),
             TranscriptEvent::AssistantDelta(chunk) => self.assistant.push(chunk),
-            TranscriptEvent::ToolActivity(activity) => self.tools.push(activity),
+            // No golden knows the row details.
+            TranscriptEvent::ToolActivity(mut activity) => {
+                *activity.details = Default::default();
+                self.tools.push(activity);
+            }
         }
     }
 }

@@ -267,6 +267,8 @@ impl Bench {
                 tools: true,
                 vision: false,
                 reasoning_effort: None,
+                thinking:
+                    ubume_core::provider_runtime::local_harness::config::HarnessThinking::Adaptive,
             },
             max_rss_bytes: u64::MAX,
         };

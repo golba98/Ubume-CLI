@@ -192,6 +192,16 @@ fn normalized(value: &Value, fake_dir: &str, sandbox: &Sandbox) -> Value {
     }
 }
 
+/// The activity as the reference reports it: no golden knows the row details.
+fn plain(
+    activity: &ubume_core::session::types::RunToolActivity,
+) -> ubume_core::session::types::RunToolActivity {
+    ubume_core::session::types::RunToolActivity {
+        details: Default::default(),
+        ..activity.clone()
+    }
+}
+
 /// A value as the reference holds it: numbers as JavaScript numbers.
 fn js_value<T: serde::Serialize>(value: &T) -> Value {
     let mut value = ubume_json::to_value(value).unwrap();
@@ -219,7 +229,7 @@ fn recorded(event: &ProviderEvent) -> Option<Value> {
             raw_output,
             failure.as_ref().map(|failure| js_value(failure.as_ref()))
         ]),
-        ProviderEvent::ToolActivity(tool) => json!(["tool", js_value(tool)]),
+        ProviderEvent::ToolActivity(tool) => json!(["tool", js_value(&plain(tool))]),
         ProviderEvent::NativeSession(reference) => json!(["nativeSession", js_value(reference)]),
         ProviderEvent::ContextUsage(usage) => json!(["usage", js_value(usage)]),
         other => json!(["unexpected", format!("{other:?}")]),
@@ -449,7 +459,15 @@ fn the_google_runtime_matches_the_reference_end_to_end() {
                         .validate_route(&request, &CancelToken::new())
                         .unwrap()
                         .unwrap();
-                    outcome.insert("result".into(), js_value(&result));
+                    let mut result = js_value(&result);
+                    // The reference refused this route for its level (see the script).
+                    if want["result"].get("status").is_none() {
+                        let fields = result.as_object_mut().unwrap();
+                        assert_eq!(fields.remove("status"), Some(json!("ready")));
+                        fields.remove("message");
+                        assert_eq!(fields.remove("failure"), None);
+                    }
+                    outcome.insert("result".into(), result);
                 }
                 "validateDirect" => {
                     let shortened = action.get("shortened").and_then(Value::as_bool) == Some(true);
@@ -582,4 +600,112 @@ fn the_google_runtime_matches_the_reference_end_to_end() {
         );
     }
     report.finish("antigravity_e2e");
+}
+
+// ─── Reasoning levels ─────────────────────────────────────────────────────────
+
+/// What the runtime, as the app calls it, does with `level` picked for `model_id`: the
+/// arguments `agy` is started with and the line that says another level is used.
+fn run_with_level(model_id: &str, level: &str) -> (Vec<String>, Option<String>) {
+    let golden: Golden = load_golden("core", "antigravity_e2e.json");
+    let models = "gemini-9-flash-low  Gemini 9 Flash (Low)\ngemini-9-flash-medium  Gemini 9 Flash (Medium)\nclaude-sonnet-4-6  Claude Sonnet 4.6 (Thinking)\nclaude-opus-4-6-thinking  Claude Opus 4.6 (Thinking)\n";
+    let effort = |data: Value| {
+        let out = json!({ "command": { "name": "effort", "data": data } });
+        json!([{ "out": format!("{out}\n"), "exit": 0 }])
+    };
+    let answer = json!({ "event": "result", "result": { "status": "SUCCESS", "response": "done", "conversation_id": "c" } });
+    let scenario = json!({
+        "models": [{ "out": models, "exit": 0 }],
+        "effort": {
+            "claude-opus-4-6-thinking": effort(json!({ "adjustable": true, "current": "low", "available": ["low", "high"] })),
+            "claude-sonnet-4-6": effort(json!({ "adjustable": false })),
+        },
+        "runs": [{ "steps": [{ "out": format!("{answer}\n"), "exit": 0 }] }],
+    });
+    let sandbox = Sandbox::new();
+    let fake = FakeExecutable::new("agy", &golden.fake_source, &scenario);
+    let warmed = Command::new(fake.path())
+        .arg("--warm-up")
+        .env_clear()
+        .env("PATH", &sandbox.path)
+        .stdin(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(warmed.success(), "the fake starts");
+    let host = sandbox.host(Some(&text(fake.path())));
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let runtime = AntigravityRuntime::new(host, ModelCatalog::new(clock.clone()), clock);
+    let parts: RequestParts = serde_json::from_value(json!({
+        "prompt": "hi",
+        "route": {
+            "providerId": "google", "modelId": model_id,
+            "backendKind": "antigravity-cli-auth", "reasoning": level,
+        },
+        "runtime": { "mode": "auto-edit" },
+    }))
+    .unwrap();
+    let (events, _) = play_run(&runtime, chat_request(parts, &sandbox.project()), false);
+    let events = events.as_array().unwrap();
+    assert!(
+        events.iter().any(|event| event[0] == "response"),
+        "the run answers: {events:?}"
+    );
+    let args = fake
+        .read_log()
+        .into_iter()
+        .map(|entry| {
+            entry["argv"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|arg| arg.as_str().unwrap().to_string())
+                .collect::<Vec<_>>()
+        })
+        .rfind(|args| {
+            args.iter()
+                .any(|arg| arg == "--conversation" || arg == "--mode")
+        })
+        .expect("agy runs");
+    let notice = events
+        .iter()
+        .find(|event| event[1] == "reasoning-level")
+        .map(|event| event[3].as_str().unwrap().to_string());
+    (args, notice)
+}
+
+fn value_after<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
+    let at = args.iter().position(|arg| arg == flag)?;
+    args.get(at + 1).map(String::as_str)
+}
+
+#[test]
+fn a_level_in_the_name_becomes_the_nearest_one_through_the_runtime() {
+    // Asked for by the family's name: the first of the family is `low`, its default.
+    let (args, notice) = run_with_level("gemini-9-flash", "max");
+    assert_eq!(value_after(&args, "--model"), Some("gemini-9-flash-medium"));
+    assert_eq!(
+        notice.as_deref(),
+        Some("gemini-9-flash does not offer Max reasoning, so Medium is used.")
+    );
+}
+
+#[test]
+fn a_parameter_level_a_model_lacks_becomes_the_nearest_one_through_the_runtime() {
+    let (args, notice) = run_with_level("claude-opus-4-6-thinking", "max");
+    assert_eq!(value_after(&args, "--effort"), Some("high"));
+    assert_eq!(
+        notice.as_deref(),
+        Some("claude-opus-4-6-thinking does not offer Max reasoning, so High is used.")
+    );
+}
+
+#[test]
+fn a_level_for_a_fixed_model_does_not_stop_the_runtime() {
+    let (args, notice) = run_with_level("claude-sonnet-4-6", "high");
+    assert_eq!(value_after(&args, "--model"), Some("claude-sonnet-4-6"));
+    assert_eq!(value_after(&args, "--effort"), None);
+    assert_eq!(
+        notice.as_deref(),
+        Some("claude-sonnet-4-6 does not offer High reasoning, so its default is used.")
+    );
 }

@@ -14,7 +14,7 @@ use ubume_core::config::runtime_types::{
 };
 use ubume_core::path::Flavor;
 use ubume_core::provider_runtime::types::{ImageMediaType, ProviderImageAttachment, RunIntent};
-use ubume_testkit::{Report, load_golden};
+use ubume_testkit::{BUILT_IN_REASONING, Report, load_golden};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -81,9 +81,41 @@ fn argument_vectors_match_the_reference() {
             run_intent: case.options.run_intent,
         };
         let got = outcome(build_codex_exec_args(&options, &case.capabilities));
+        // The reference refuses to run without a level. Ubume leaves it to Codex, and nothing
+        // else may differ from a run with one.
+        let refused = case.result.error.as_deref() == Some("Invalid Codex reasoning effort.");
+        if options.runtime.reasoning_level.is_empty() && refused {
+            let runtime = &ResolvedRuntimeConfig {
+                reasoning_level: "high".to_string(),
+                ..options.runtime.clone()
+            };
+            let options = BuildCodexExecArgsOptions { runtime, ..options };
+            let with_level = outcome(build_codex_exec_args(&options, &case.capabilities));
+            let without = without_level(with_level);
+            report.check(|| format!("case {index} without a level"), &got, &without);
+            continue;
+        }
         report.check(|| format!("case {index}"), &got, &case.result);
     }
     report.finish("codex exec arguments");
+}
+
+/// What a run with the level `high` turns into when nobody chose a level.
+fn without_level(mut outcome: Outcome) -> Outcome {
+    if let Some(args) = &mut outcome.args {
+        let level = args
+            .iter()
+            .position(|arg| arg == "model_reasoning_effort=\"high\"")
+            .expect("the level");
+        args.drain(level - 1..=level);
+    }
+    outcome.error = outcome.error.map(|error| {
+        error.replace(
+            "the selected reasoning level \"high\".",
+            "Ubume's settings.",
+        )
+    });
+    outcome
 }
 
 // ─── The reference's own tests ───────────────────────────────────────────────────────────
@@ -118,7 +150,7 @@ fn runtime(
 ) -> ResolvedRuntimeConfig {
     let partial = PartialRuntimeConfig {
         model: Some(model.to_string()),
-        reasoning_level: reasoning.map(str::to_string),
+        reasoning_level: Some(reasoning.unwrap_or(BUILT_IN_REASONING).to_string()),
         policy,
         ..PartialRuntimeConfig::default()
     };

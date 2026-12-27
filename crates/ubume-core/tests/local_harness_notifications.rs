@@ -232,6 +232,9 @@ fn usage_json(
 }
 
 fn snapshot(state: &HarnessRunState) -> Value {
+    // The reference knows calls by their id alone; a recorded run has no subagent calls.
+    let calls = state.tool_arguments.iter();
+    let calls = calls.map(|(key, call)| (key.call.clone(), call)).collect();
     json!({
         "text": state.text,
         "runningSeen": state.running_seen,
@@ -240,7 +243,7 @@ fn snapshot(state: &HarnessRunState) -> Value {
         "turnFailure": state.turn_failure,
         "toolEventCount": state.tool_event_count,
         "reasoningEventCount": state.reasoning_event_count,
-        "toolArguments": sorted_entries(&state.tool_arguments, |call| json!({
+        "toolArguments": sorted_entries(&calls, |call| json!({
             "tool": call.tool,
             "arguments": Value::Object(call.arguments.clone()),
         })),

@@ -96,6 +96,11 @@ pub struct UpdatePromptPanelState {
 }
 
 impl UpdatePromptPanelState {
+    /// The label of the highlighted menu item.
+    pub fn selected_item(&self) -> &'static str {
+        MENU_ITEMS[self.selected_index]
+    }
+
     /// Records the horizontal arrow in a raw stdin chunk (or that there was none). Call with
     /// every raw chunk before its keys are handled.
     pub fn on_raw_chunk(&mut self, chunk: &str) {

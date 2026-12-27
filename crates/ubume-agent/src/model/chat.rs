@@ -209,9 +209,10 @@ fn body(model: &LocalModel, request: &ModelRequest) -> Result<Value, String> {
     // The harness gives a summary request no reasoning effort.
     if let Some(effort) = config
         .reasoning_effort
+        .as_deref()
         .filter(|_| request.purpose != Some(Purpose::Compaction))
     {
-        fields.push(("reasoning_effort", effort.id().into()));
+        fields.push(("reasoning_effort", effort.into()));
     }
     if config.streaming {
         fields.push(("stream_options", json!({ "include_usage": true })));

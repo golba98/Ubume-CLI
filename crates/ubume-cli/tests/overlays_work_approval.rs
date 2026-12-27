@@ -11,7 +11,7 @@ use overlays_work::world::{run, text, world};
 use overlays_work::{Action, act, keys, pace, press_text, say, screens, see};
 use ubume_cli::app::App;
 use ubume_core::providers::types::{ToolApprovalDecision, ToolApprovalResult};
-use ubume_core::session::types::Screen;
+use ubume_core::session::types::{Screen, TimelineEvent, ToolAuthorization, ToolStatus};
 
 fn notes(root: &str) -> Option<String> {
     std::fs::read_to_string(format!("{root}/project/notes.txt")).ok()
@@ -76,6 +76,33 @@ fn escape_denies_and_the_provider_gets_a_deny() {
     assert_eq!(
         given[0],
         r#"Answers: [{"requestId":"req-1","actionId":null}]"#
+    );
+}
+
+#[test]
+fn a_refused_call_stays_refused_whatever_the_provider_reports_for_it() {
+    let world = world(&[]);
+    let (ran, _) = run(&world, "refusing", || {
+        plan![asked(), keys("\x1b"), pace(500)]
+    });
+    let session = ran.app.session.latest();
+    let calls: Vec<_> = session
+        .static_events
+        .iter()
+        .filter_map(|event| match event {
+            TimelineEvent::Run(run) => Some(run.tool_activities.iter()),
+            _ => None,
+        })
+        .flatten()
+        .map(|call| (call.id.as_str(), call.authorization, call.status))
+        .collect();
+    assert_eq!(
+        calls,
+        [(
+            "call-1",
+            Some(ToolAuthorization::Denied),
+            ToolStatus::Failed
+        )]
     );
 }
 

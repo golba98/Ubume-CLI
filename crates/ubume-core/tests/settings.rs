@@ -6,7 +6,7 @@ use ubume_core::config::runtime_types::{
 };
 use ubume_core::config::settings::*;
 use ubume_json::Value;
-use ubume_testkit::{Report, load_golden};
+use ubume_testkit::{BUILT_IN_REASONING, Report, load_golden};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -137,9 +137,11 @@ fn settings_match_the_reference() {
         Mode::DEFAULT.id(),
         text("defaultMode").as_str(),
     );
+    // The reference falls back to `high`. Ubume leaves the level to the provider.
+    assert_eq!(DEFAULT_REASONING_LEVEL, "");
     report.check(
         || "default reasoning".into(),
-        DEFAULT_REASONING_LEVEL,
+        BUILT_IN_REASONING,
         text("defaultReasoningLevel").as_str(),
     );
     report.check(
@@ -303,7 +305,11 @@ fn settings_match_the_reference() {
     // Written in the reference's key order, the defaults are the same text.
     report.check(
         || "default runtime config".into(),
-        ubume_json::to_string(&RuntimeConfig::default()).unwrap(),
+        ubume_json::to_string(&RuntimeConfig {
+            reasoning_level: BUILT_IN_REASONING.to_string(),
+            ..RuntimeConfig::default()
+        })
+        .unwrap(),
         ubume_json::stringify(&constants["defaultRuntimeConfig"]),
     );
     report.check(
@@ -346,10 +352,15 @@ fn settings_match_the_reference() {
             format_backend_label(&case.text),
             case.backend_label.as_str(),
         );
+        // Only Ubume has a name for no level.
+        let label = match case.text.as_str() {
+            "" => "Default".to_string(),
+            _ => case.reasoning_label.clone(),
+        };
         report.check(
             || what("reasoning label"),
             format_reasoning_label(&case.text),
-            case.reasoning_label.clone(),
+            label,
         );
         report.check(
             || what("auth label"),

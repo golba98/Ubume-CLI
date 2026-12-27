@@ -1,103 +1,60 @@
-//! Replays the model picker goldens dumped by `parity/ui/panels_routing_model_picker_screen.ts`:
-//! every frame the reference's Ink drew, cell for cell, with the callbacks after every key,
-//! and the props changes made while the picker is open.
+//! Types the model picker's key recordings again, in `snapshots/ui/model_picker_screen`: what
+//! the picker asks the application to do after each key, and what is highlighted, drafted and
+//! scrolled, also when its props change while it is open. What it looks like is in
+//! `tests/reasoning_screens.rs`.
 
+#[path = "panels_routing_support/keys.rs"]
+// Only typing a recording again is used here.
+#[allow(dead_code)]
+mod keys;
 mod panel_support;
-mod panels_routing_support;
 
-use panel_support::{Driven, InkInput, check_frame, theme};
-use panels_routing_support::{ContextsJson, LayoutJson, picker_layout};
-use serde::Deserialize;
+use panel_support::Driven;
 use serde_json::{Value, json};
 use ubume_core::models::codex_model_capabilities::CodexModelCapability;
+use ubume_core::models::reasoning_control::ReasoningTool;
 use ubume_term::input::Key;
-use ubume_testkit::{Report, load_golden};
+use ubume_testkit::{KeyCase, rerun_keys};
+use ubume_ui::layout::{AppLayoutBudget, BottomChromeBudget, LayoutMode, PanelLayout};
 use ubume_ui::panels::model_picker_screen::{
     DEFAULT_MODEL_PICKER_PROVIDER_LABEL, ModelPickerAction, ModelPickerProps, ModelPickerState,
-    PickerLayout, view,
+    PickerLayout,
 };
 
-#[derive(Deserialize, Clone)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone)]
 struct PropsJson {
     models: Vec<CodexModelCapability>,
     current_model: String,
     current_reasoning: String,
     active_provider_label: Option<String>,
-    is_loading: Option<bool>,
-    empty_message: Option<String>,
-    route_text_override: Option<String>,
-    refresh: Option<bool>,
-    refresh_message: Option<String>,
+    refresh: bool,
 }
 
 impl PropsJson {
     fn props(&self, focused: bool) -> ModelPickerProps<'_> {
+        let label = self
+            .active_provider_label
+            .as_deref()
+            .unwrap_or(DEFAULT_MODEL_PICKER_PROVIDER_LABEL);
         ModelPickerProps {
             models: &self.models,
             current_model: &self.current_model,
             current_reasoning: &self.current_reasoning,
-            active_provider_label: self
-                .active_provider_label
-                .as_deref()
-                .unwrap_or(DEFAULT_MODEL_PICKER_PROVIDER_LABEL),
-            is_loading: self.is_loading.unwrap_or(false),
-            empty_message: self.empty_message.as_deref(),
-            route_text_override: self.route_text_override.as_deref(),
-            refresh: self.refresh.unwrap_or(false),
-            refresh_message: self.refresh_message.as_deref(),
+            tool: match label {
+                "Claude" | "Anthropic" => ReasoningTool::ClaudeCode,
+                "Google" => ReasoningTool::Antigravity,
+                "OpenAI" => ReasoningTool::Codex,
+                _ => ReasoningTool::LmStudio,
+            },
+            active_provider_label: label,
+            is_loading: false,
+            empty_message: None,
+            route_text_override: None,
+            refresh: self.refresh,
+            refresh_message: None,
             focused,
         }
     }
-}
-
-/// A frame: Ink's frame after a fresh layout, and the live frame when the live instance's
-/// cached layout drew something else.
-#[derive(Deserialize)]
-struct Recorded {
-    frame: String,
-    live: Option<String>,
-    calls: Vec<Value>,
-}
-
-/// New props given to the open picker, and whether its sync effect ran.
-#[derive(Deserialize)]
-struct Rerender {
-    columns: usize,
-    layout: LayoutJson,
-    contexts: Option<ContextsJson>,
-    props: PropsJson,
-    sync: bool,
-}
-
-#[derive(Deserialize)]
-struct StepFrame {
-    rerender: Option<Rerender>,
-    write: Option<String>,
-    wait: f64,
-    frame: String,
-    live: Option<String>,
-    calls: Vec<Value>,
-}
-
-#[derive(Deserialize)]
-struct Case {
-    name: String,
-    theme: String,
-    cols: usize,
-    rows: usize,
-    columns: usize,
-    shell: bool,
-    layout: LayoutJson,
-    contexts: Option<ContextsJson>,
-    props: PropsJson,
-    initial: Recorded,
-    frames: Vec<StepFrame>,
-}
-
-#[derive(Deserialize)]
-struct Golden {
-    cases: Vec<Case>,
 }
 
 #[derive(Clone)]
@@ -141,100 +98,181 @@ impl Driven for Picker {
     }
 }
 
-fn replay(file: &str, name: &str) {
-    let golden: Golden = load_golden("ui", file);
-    let mut report = Report::default();
-    let mut live_differs = 0;
-    for case in &golden.cases {
-        live_differs += usize::from(case.initial.live.is_some());
-        live_differs += case
-            .frames
-            .iter()
-            .filter(|step| step.live.is_some())
-            .count();
-        let theme = theme(&case.theme);
-        let what = |step: &str| {
-            format!(
-                "{} {} {}x{} shell={} {step}",
-                case.name, case.theme, case.cols, case.rows, case.shell
-            )
-        };
-        let layout = picker_layout(&case.layout, case.contexts.as_ref());
-        let props = case.props.clone();
-        let state = ModelPickerState::new(&props.props(true), &layout);
-        let mut picker = Picker {
-            state,
-            props,
-            layout,
-        };
-        let mut ink = InkInput::new();
-        let mut columns = case.columns;
-        report.check(
-            || what("initial calls"),
-            Vec::<Value>::new(),
-            case.initial.calls.clone(),
-        );
-        check_frame(
-            &mut report,
-            || what("initial"),
-            &view(
-                &picker.props.props(ink.focused),
-                &picker.state,
-                theme,
-                &picker.layout,
-            ),
-            columns,
-            &case.initial.frame,
-        );
-        for (index, step) in case.frames.iter().enumerate() {
-            let mut calls = Vec::new();
-            if let Some(rerender) = &step.rerender {
-                picker.props = rerender.props.clone();
-                picker.layout = picker_layout(&rerender.layout, rerender.contexts.as_ref());
-                columns = rerender.columns;
-                let props = picker.props.props(ink.focused);
-                if rerender.sync {
-                    picker.state.sync(&props, &picker.layout);
-                } else {
-                    picker.state.sync_effects(&props, &picker.layout);
+// ─── What the keys do ────────────────────────────────────────────────────────
+
+/// What a person could notice changing in the open picker.
+fn picker_state(picker: &Picker) -> Value {
+    let state = &picker.state;
+    let selection = &state.selection;
+    let value = json!({
+        "at": selection.cursor,
+        "of": state.models().len(),
+        "model": state.models().get(selection.cursor).map(|model| &model.id),
+        "reasoning": selection.reasoning,
+        "scroll": state.scroll_offset,
+    });
+    value
+}
+
+/// The model lists too long to write into every case, by name.
+fn named_models(name: &str) -> Vec<CodexModelCapability> {
+    let (kind, count) = name.rsplit_once('-').expect("a list name");
+    let count: usize = count.parse().expect("a count");
+    (0..count)
+        .map(|index| {
+            let mut model = json!({
+                "id": format!("model-{index}"),
+                "model": format!("model-{index}"),
+                "label": format!("Model {index}"),
+                "available": true,
+                "hidden": false,
+                "isDefault": false,
+                "defaultReasoningLevel": "",
+                "source": "fallback",
+                "raw": null,
+            });
+            if kind == "many" {
+                let levels: Vec<Value> = [
+                    ("low", "Low"),
+                    ("medium", "Medium"),
+                    ("high", "High"),
+                    ("xhigh", "XHigh"),
+                ]
+                .iter()
+                .take(1 + index % 4)
+                .map(|(id, label)| json!({ "id": id, "label": label }))
+                .collect();
+                model["available"] = json!(index % 7 != 3);
+                model["defaultReasoningLevel"] = json!("medium");
+                if index % 2 == 0 {
+                    model["source"] = json!("runtime");
+                }
+                if index % 5 != 0 {
+                    model["reasoningLevelCount"] = json!(levels.len());
+                    model["supportedReasoningLevels"] = json!(levels);
                 }
             }
-            calls.extend(ink.step(&mut picker, step.write.as_deref(), step.wait));
-            report.check(
-                || what(&format!("calls after step {index} {:?}", step.write)),
-                calls,
-                step.calls.clone(),
-            );
-            check_frame(
-                &mut report,
-                || what(&format!("frame after step {index} {:?}", step.write)),
-                &view(
-                    &picker.props.props(ink.focused),
-                    &picker.state,
-                    theme,
-                    &picker.layout,
-                ),
-                columns,
-                &step.frame,
-            );
-        }
+            serde_json::from_value(model).expect("a model")
+        })
+        .collect()
+}
+
+fn models_from(value: &Value) -> Vec<CodexModelCapability> {
+    if let Some(name) = value.as_str() {
+        return named_models(name);
     }
-    eprintln!("{name}: {live_differs} recorded frames differ in the live instance's cached layout");
-    report.finish(name);
+    value
+        .as_array()
+        .expect("a list of models")
+        .iter()
+        .map(|model| {
+            let mut model = model.clone();
+            if model.get("raw").is_none() {
+                model["raw"] = Value::Null;
+            }
+            serde_json::from_value(model).expect("a model")
+        })
+        .collect()
+}
+
+/// Surroundings that give the panel `rows` rows, with or without room for column headers.
+fn layout_of(rows: usize, headers: bool) -> PickerLayout {
+    let budget = AppLayoutBudget {
+        mode: LayoutMode::Regular,
+        rows: 0,
+        cols: 0,
+        header_rows: 0,
+        header_gap_rows: 0,
+        panel_stage_padding_y: 0,
+        active_panel_rows: 0,
+        active_panel_cols: 0,
+        bottom_chrome_budget: BottomChromeBudget {
+            runtime_metadata_rows: 0,
+            composer_rows: 0,
+            transient_status_rows: 0,
+            bottom_padding_rows: 0,
+            total_rows: 0,
+        },
+        composer_rows: 0,
+        show_normal_logo: false,
+        show_compact_header: false,
+        place_metadata_beside_logo: false,
+        place_metadata_below_logo: false,
+        transcript_rows: 0,
+        panel_rows: 0,
+        show_panel_column_headers: headers,
+    };
+    PickerLayout {
+        panel_layout: Some(PanelLayout {
+            mode: LayoutMode::Regular,
+            available_rows: rows,
+            available_cols: 80,
+        }),
+        app_layout_budget: Some(budget),
+        ..PickerLayout::default()
+    }
+}
+
+fn picker_from(value: &Value) -> (PropsJson, PickerLayout) {
+    let text = |value: &Value| value.as_str().expect("a text").to_string();
+    let props = PropsJson {
+        models: models_from(&value["models"]),
+        current_model: text(&value["current"][0]),
+        current_reasoning: text(&value["current"][1]),
+        active_provider_label: value["provider"].as_str().map(str::to_string),
+        refresh: value["refresh"].as_bool().unwrap_or(false),
+    };
+    let rows = value["rows"].as_u64().expect("rows") as usize;
+    let layout = layout_of(rows, value["headers"].as_bool().unwrap_or(true));
+    (props, layout)
+}
+
+fn apply(picker: &mut Picker, focused: bool, sync: bool) {
+    let props = picker.props.props(focused);
+    if sync {
+        picker.state.sync(&props, &picker.layout);
+    } else {
+        picker.state.sync_effects(&props, &picker.layout);
+    }
+}
+
+fn open(props: PropsJson, layout: PickerLayout) -> Picker {
+    let state = ModelPickerState::new(&props.props(true), &layout);
+    Picker {
+        state,
+        props,
+        layout,
+    }
+}
+
+fn type_again(case: &KeyCase) -> KeyCase {
+    let (props, layout) = picker_from(&case.props);
+    let changes = case.props["changes"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    keys::rerun(
+        case,
+        open(props, layout),
+        picker_state,
+        |picker, ink, step| {
+            for change in changes
+                .iter()
+                .filter(|change| change["step"] == json!(step))
+            {
+                (picker.props, picker.layout) = picker_from(change);
+                apply(picker, ink.focused, change["sync"] == json!(true));
+            }
+        },
+    )
 }
 
 #[test]
-fn model_picker_frames_match_the_reference() {
-    replay(
-        "panels_routing_model_picker_screen.json",
-        "panels_routing_model_picker_screen",
-    );
+fn the_keys_of_a_picker_just_opened_do_what_they_did() {
+    rerun_keys("ui/model_picker_screen/opening", "keys", type_again);
 }
 
 #[test]
-fn model_picker_keys_match_the_reference() {
-    replay(
-        "panels_routing_model_picker_keys.json",
-        "panels_routing_model_picker_keys",
-    );
+fn the_keys_of_the_model_picker_do_what_they_did() {
+    rerun_keys("ui/model_picker_screen", "keys", type_again);
 }

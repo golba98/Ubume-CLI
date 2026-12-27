@@ -1,18 +1,23 @@
 //! Replays the usage panel goldens dumped by `parity/ui/panels_work_usage_panel.ts`: every
 //! frame the reference's Ink drew, cell for cell, and the callbacks after every key.
+//!
+//! What the keys do is also recorded apart from the look, in `snapshots/ui/usage_panel`: how
+//! far the body is scrolled and whether the panel holds the focus.
 
 mod panel_support;
 
 use panel_support::{Driven, InkInput, Recorded, StepFrame, check_frame, theme};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use ubume_core::time::Zone;
 use ubume_core::usage::types::ProviderUsageSnapshot;
 use ubume_core::usage::usage_service::{UsageOrigin, UsageViewState};
 use ubume_term::input::Key;
-use ubume_testkit::{Report, load_golden};
+use ubume_testkit::{KeyCase, KeyStep, Report, Snapshots, load_golden, rerun_keys};
 use ubume_ui::layout::{LayoutMode, PanelLayout};
-use ubume_ui::panels::usage_panel::{UsagePanelAction, UsagePanelProps, UsagePanelState, view};
+use ubume_ui::panels::usage_panel::{
+    UsagePanelAction, UsagePanelProps, UsagePanelState, usage_panel_geometry, view,
+};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -38,7 +43,7 @@ impl ViewJson {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct PanelLayoutJson {
     mode: String,
@@ -58,6 +63,37 @@ fn panel_layout(json: &PanelLayoutJson) -> PanelLayout {
     }
 }
 
+/// What the panel is opened with.
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Opening {
+    view: Value,
+    panel_layout: Option<PanelLayoutJson>,
+    refresh_available_at: f64,
+    now: f64,
+    zone_minutes: i32,
+}
+
+fn open(opening: &Opening) -> Panel {
+    let shown = ViewJson::deserialize(&opening.view).expect("a usage view");
+    let mut panel = Panel {
+        state: UsagePanelState::default(),
+        view: shown.to_view(),
+        refresh_available_at: opening.refresh_available_at,
+        zone: Zone::fixed_minutes(opening.zone_minutes),
+        layout: opening.panel_layout.as_ref().map(panel_layout),
+        focused: true,
+    };
+    panel.state.mount(opening.now);
+    panel
+}
+
+/// What a person could notice changing.
+fn state(panel: &Panel) -> Value {
+    let shown = usage_panel_geometry(&panel.props(), &panel.state, panel.layout.as_ref());
+    json!({ "scroll": shown.visible_offset, "focused": panel.focused })
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Case {
@@ -67,7 +103,7 @@ struct Case {
     rows: usize,
     columns: usize,
     panel_layout: Option<PanelLayoutJson>,
-    view: ViewJson,
+    view: Value,
     refresh_available_at: f64,
     now: f64,
     offset: i32,
@@ -131,16 +167,16 @@ impl Driven for Panel {
 fn usage_panel_frames_match_the_reference() {
     let golden: Golden = load_golden("ui", "panels_work_usage_panel.json");
     let mut report = Report::default();
+    let mut recorded = Vec::new();
     for case in &golden.cases {
-        let mut panel = Panel {
-            state: UsagePanelState::default(),
-            view: case.view.to_view(),
+        let opening = Opening {
+            view: case.view.clone(),
+            panel_layout: case.panel_layout.clone(),
             refresh_available_at: case.refresh_available_at,
-            zone: Zone::fixed_minutes(case.offset),
-            layout: case.panel_layout.as_ref().map(panel_layout),
-            focused: true,
+            now: case.now,
+            zone_minutes: case.offset,
         };
-        panel.state.mount(case.now);
+        let mut panel = open(&opening);
         let theme = theme(&case.theme);
         let what = |step: &str| {
             format!(
@@ -161,6 +197,8 @@ fn usage_panel_frames_match_the_reference() {
             &case.initial.frame,
         );
         let mut ink = InkInput::new();
+        let opened = state(&panel);
+        let mut steps = Vec::new();
         for (index, step) in case.frames.iter().enumerate() {
             let calls = ink.step(&mut panel, step.write.as_deref(), step.wait);
             panel.focused = ink.focused;
@@ -176,9 +214,40 @@ fn usage_panel_frames_match_the_reference() {
                 case.columns,
                 &step.frame,
             );
+            steps.push(KeyStep {
+                keys: step.write.clone(),
+                wait: step.wait as u64,
+                calls: step.calls.clone(),
+                state: state(&panel),
+            });
         }
+        recorded.push(KeyCase {
+            case: what(""),
+            props: json!(opening),
+            calls: Vec::new(),
+            state: opened,
+            steps,
+        });
     }
     report.finish("panels_work_usage_panel");
+    let mut snapshots = Snapshots::new("ui/usage_panel");
+    snapshots.keys("keys", &recorded);
+    snapshots.finish();
+    type_the_recording_again();
+}
+
+/// Needs no golden, and stays when the frames go.
+fn type_the_recording_again() {
+    rerun_keys("ui/usage_panel", "keys", |case| {
+        let opening: Opening = serde_json::from_value(case.props.clone()).expect("an opening");
+        let mut panel = open(&opening);
+        let mut ink = InkInput::new();
+        case.rerun((Vec::new(), state(&panel)), |step| {
+            let calls = ink.step(&mut panel, step.keys.as_deref(), step.wait as f64);
+            panel.focused = ink.focused;
+            (calls, state(&panel))
+        })
+    });
 }
 
 // The colocated reference tests, `UsagePanel.test.tsx`.

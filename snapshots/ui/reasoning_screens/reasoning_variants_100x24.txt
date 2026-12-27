@@ -1,0 +1,33 @@
+100 columns, 24 rows
+|╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
+|│ Select reasoning level  Levels for gemini-pro-high · From the provider                           │
+|│   Low                                                                                            │
+|│   Medium                                                                                         │
+|│ > High  ✓                                                                                        │
+|│ ↑↓ move · Enter confirm · Esc close                                                              │
+|╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+|
+styles
+0: 0-99 #bb9af7
+1: 0 #bb9af7, 2-7 #bb9af7 bold, 9-17 #bb9af7 bold, 19-23 #bb9af7 bold, 26-31 #bb9af7 bold, 33-35 #bb9af7 bold, 37-51 #bb9af7 bold, 53 #bb9af7 bold, 55-58 #bb9af7 bold, 60-62 #bb9af7 bold, 64-71 #bb9af7 bold, 99 #bb9af7
+2: 0 #bb9af7, 4-6 #9aa5ce, 99 #bb9af7
+3: 0 #bb9af7, 4-9 #9aa5ce, 99 #bb9af7
+4: 0 #bb9af7, 2 #bb9af7 bold, 4-7 #bb9af7 bold, 10 #bb9af7 bold, 99 #bb9af7
+5: 0 #bb9af7, 2-3 #565f89, 5-8 #565f89, 10 #565f89, 12-16 #565f89, 18-24 #565f89, 26 #565f89, 28-30 #565f89, 32-36 #565f89, 99 #bb9af7
+6: 0-99 #bb9af7

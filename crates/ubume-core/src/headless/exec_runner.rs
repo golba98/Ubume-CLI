@@ -40,6 +40,7 @@ use crate::headless::exec_timing::{HeadlessExecTiming, TimingValue};
 use crate::provider_launcher::types::ProviderId;
 use crate::provider_runtime::registry::ProviderRegistry;
 use crate::provider_runtime::types::PromptPolicy as ProviderPromptPolicy;
+use crate::providers::codex_json_stream::is_file_change_row;
 use crate::providers::codex_transcript::is_noise_line;
 use crate::providers::types::{
     BackendProgressUpdate, BackendProvider, BackendRunOptions, BenchmarkEvent, ProviderEvent,
@@ -549,6 +550,11 @@ impl ExecHandlers {
         }
         if let Some(observer) = &self.observer {
             observer.tool_activity(activity);
+        }
+        // The row of a file change is Ubume's own: nothing is printed for it, and the
+        // progress line that says the same is not held back.
+        if is_file_change_row(activity) {
+            return;
         }
         state.tool_activity_ids.insert(activity.id.clone());
         write_diagnostic(&self.io.stderr, "tool", &format_tool_activity(activity));

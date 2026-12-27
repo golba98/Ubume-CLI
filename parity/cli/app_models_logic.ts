@@ -1,10 +1,10 @@
 /**
  * Goldens for the pure decisions of the model hooks: `selectionLogic` and `catalogLogic`.
  *
- * A corpus of capabilities (every kind of reasoning control, with and without advertised
- * levels), reasoning values and failure messages is run through the reference functions.
+ * A corpus of routes, failure messages and model lists is run through the reference functions.
+ * Which reasoning a model takes is Ubume's own rule and not part of it.
  */
-import { isolate, int, oracle, pick, rng, writeGolden } from "../lib.ts";
+import { isolate, oracle, pick, rng, writeGolden } from "../lib.ts";
 
 isolate();
 
@@ -12,56 +12,8 @@ const selection = await import(oracle("src/app/models/selectionLogic.ts"));
 const catalog = await import(oracle("src/app/models/catalogLogic.ts"));
 
 const random = rng(20260201);
-const level = (id: string) => ({ id, label: id, description: null });
 const levelIds = ["low", "medium", "high", "xhigh", "max", "minimal"];
 const reasonings = [...levelIds, "", "auto", "budget:0", "budget:512", "budget:2048", "budget:99999", "none"];
-
-function control() {
-  const kind = pick(random, ["none", "unknown", "unsupported", "fixed", "levels", "levels", "budget", "budget"]);
-  if (kind === "none") return undefined;
-  if (kind === "fixed") return { kind, label: "Always on" };
-  if (kind === "levels") {
-    const ids = levelIds.filter(() => random() < 0.6);
-    return { kind, levels: ids.map(level), default: pick(random, ids.length ? ids : ["low"]), transport: "parameter" };
-  }
-  if (kind === "budget") {
-    const min = pick(random, [0, 128, 1024]);
-    return { kind, min, max: min + int(random, 1, 8) * 1024, default: pick(random, [-1, min, 1024]), auto: random() < 0.5, canDisable: random() < 0.5 };
-  }
-  return { kind };
-}
-
-function capability(id: string) {
-  const advertised = random() < 0.5 ? levelIds.filter(() => random() < 0.5).map(level) : null;
-  const reasoningControl = control();
-  return {
-    id,
-    model: id,
-    label: id,
-    description: null,
-    available: true,
-    hidden: false,
-    isDefault: false,
-    defaultReasoningLevel: null,
-    supportedReasoningLevels: advertised,
-    reasoningLevelCount: advertised ? advertised.length : null,
-    ...(reasoningControl ? { reasoningControl } : {}),
-    source: "runtime",
-    raw: {},
-  };
-}
-
-const reasoning = [];
-for (let i = 0; i < 400; i += 1) {
-  const cap = random() < 0.1 ? null : capability(`model-${i}`);
-  const value = pick(random, reasonings);
-  reasoning.push({
-    capability: cap,
-    reasoning: value,
-    excluded: selection.reasoningExcludedByModel(cap, value),
-    notAdvertised: selection.reasoningNotAdvertised(cap, value),
-  });
-}
 
 const config = (backend: string | null) => ({
   providers: backend ? { local: { localBackend: backend } } : {},
@@ -132,4 +84,4 @@ for (const freshness of ["verified", "unverified", undefined]) {
   }
 }
 
-writeGolden("cli", "app_models_logic.json", { reasoning, routes, failures, google, capabilities });
+writeGolden("cli", "app_models_logic.json", { routes, failures, google, capabilities });

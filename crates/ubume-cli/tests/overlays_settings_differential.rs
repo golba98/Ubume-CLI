@@ -57,6 +57,7 @@ fn host_of(env: &IsolatedEnv, cwd: &Path) -> Host {
 /// Starts one program in a home of its own, which must outlive it.
 fn start(of_reference: bool, oracle: &Path, scenario: &Scenario) -> (PtySession, IsolatedEnv) {
     let mut env = IsolatedEnv::new();
+    env.pick_high_level();
     // The workspace is `~/work`, so the preview's path reads alike in both homes.
     let work = env.home().join("work");
     std::fs::create_dir_all(&work).expect("work folder");

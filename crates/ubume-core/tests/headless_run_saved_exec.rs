@@ -12,7 +12,7 @@ use std::thread;
 use std::time::Duration;
 
 use tempfile::TempDir;
-use ubume_core::config::launch_args::LaunchArgs;
+use ubume_core::config::launch_args::{LaunchArgs, parse_launch_args};
 use ubume_core::config::layered_config::{
     ConfigLayerReport, ConfigLayerStatus, FieldSources, LayeredConfigDiagnostics,
     LayeredConfigResult,
@@ -21,7 +21,10 @@ use ubume_core::config::runtime_config::resolve_runtime_config;
 use ubume_core::config::runtime_types::RuntimeConfig;
 use ubume_core::env::{Env, Platform};
 use ubume_core::headless::command_result::{CommandIo, OutputStream};
-use ubume_core::headless::context::{HeadlessExecutionContext, SavedProviderSessions};
+use ubume_core::headless::context::{
+    HeadlessExecutionContext, ResolveExecutionContextOptions, SavedProviderSessions,
+    resolve_execution_context,
+};
 use ubume_core::headless::saved_exec::{
     SavedExecOptions, SavedExecResult, append_crash_interrupted_answer, run_saved_exec,
     run_status_for_exit_code,
@@ -29,6 +32,7 @@ use ubume_core::headless::saved_exec::{
 use ubume_core::host::Host;
 use ubume_core::http::SystemHttp;
 use ubume_core::provider_launcher::types::{ProviderId, ProviderWorkspaceConfig};
+use ubume_core::provider_launcher::workspace_config::get_provider_workspace_config_file;
 use ubume_core::provider_runtime::registry::ProviderRegistry;
 use ubume_core::provider_runtime::types::{ProviderBackendKind, ProviderRoute};
 use ubume_core::providers::types::{
@@ -178,6 +182,7 @@ impl World {
                 reasoning: Some("medium".into()),
                 local_backend: None,
             },
+            picked_reasoning: None,
             runtime: resolved,
             provider: Arc::new(Mock { run: Box::new(run) }),
             saved_sessions: Arc::new(Mutex::new(SavedProviderSessions::default())),
@@ -629,4 +634,159 @@ fn a_failed_final_save_is_reported_to_the_caller_and_leaves_no_lock_behind() {
     assert!(!world.locked("execution"));
     let record = world.only_record();
     assert!(!world.locked(&record.metadata.id));
+}
+
+#[test]
+fn file_change_rows_are_saved_apart_from_the_commands() {
+    let world = World::new();
+    let context = world.context(|_, _, handlers| {
+        let tool = |id: String, command: &str, details: serde_json::Value| {
+            handlers.event(ProviderEvent::ToolActivity(
+                serde_json::from_value(serde_json::json!({
+                    "id": id, "command": command, "status": "completed", "startedAt": 0.0,
+                    "details": details
+                }))
+                .expect("a tool activity"),
+            ));
+        };
+        for n in 0..250 {
+            tool(
+                format!("f{n}"),
+                "Updated x",
+                serde_json::json!({"kind": "edit"}),
+            );
+        }
+        for n in 0..1001 {
+            tool(
+                format!("c{n}"),
+                "ls",
+                serde_json::json!({"kind": "command"}),
+            );
+        }
+        handlers.event(ProviderEvent::Response("done".into()));
+        idle()
+    });
+    let (result, _, _) = world.run(world.options(context));
+    result.expect("the run succeeds");
+    let record = world.only_record();
+    let run = record
+        .session
+        .as_ref()
+        .expect("a session")
+        .events
+        .iter()
+        .find_map(|event| match event {
+            TimelineEvent::Run(run) => Some(run),
+            _ => None,
+        })
+        .expect("a run");
+    let count = |command: &str| {
+        run.tool_activities
+            .iter()
+            .filter(|tool| tool.command == command)
+            .count()
+    };
+    assert_eq!((count("Updated x"), count("ls")), (200, 1000));
+    let summary = record.messages[1]
+        .activity_summary
+        .as_deref()
+        .expect("a summary");
+    assert!(summary.starts_with("completed: ls\n"));
+    assert!(!summary.contains("Updated x"));
+}
+
+#[test]
+fn a_saved_run_records_the_picked_level_and_not_an_inherited_one() {
+    let world = World::new();
+    // The mock context runs on `medium`, which nobody picked.
+    let context = world.context(|_, _, handlers| {
+        handlers.event(ProviderEvent::Response("done".into()));
+        idle()
+    });
+    let (result, _, _) = world.run(world.options(context));
+    result.expect("the run is saved");
+    assert_eq!(world.only_record().metadata.reasoning, None);
+}
+
+#[test]
+fn a_resumed_chat_without_a_level_does_not_take_the_one_saved_for_its_model() {
+    let world = World::new();
+    let context = world.context(|_, _, handlers| {
+        handlers.event(ProviderEvent::Response("done".into()));
+        idle()
+    });
+    let (result, _, _) = world.run(world.options(context));
+    result.expect("the run is saved");
+    let mut chat = world.only_record();
+    chat.metadata.provider_id = Some("anthropic".into());
+    chat.metadata.backend_kind = Some("claude-code-auth".into());
+    chat.metadata.model_id = "opus".into();
+    chat.metadata.reasoning = None;
+    let settings = get_provider_workspace_config_file(&world.host, &world.workspace, false);
+    fs::create_dir_all(Path::new(&settings).parent().expect("a folder")).expect("a folder");
+    fs::write(
+        &settings,
+        r#"{"providers":{"anthropic":{"models":{
+            "opus":{"reasoningPreference":"high"},
+            "sonnet":{"reasoningPreference":"low"}}}}}"#,
+    )
+    .expect("settings are written");
+    let level = |launch: &[&str], saved: Option<&ConversationRecord>| {
+        let launch = launch.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
+        resolve_execution_context(
+            &world.registry,
+            &world.workspace,
+            &parse_launch_args(&launch).expect("a command line"),
+            ResolveExecutionContextOptions {
+                provider_id: saved.is_none().then(|| "anthropic".to_string()),
+                saved,
+                inspect: true,
+            },
+        )
+        .expect("a context")
+        .route
+        .reasoning
+    };
+    assert_eq!(level(&[], Some(&chat)), None);
+    // A new chat, and another model, take what was saved for the model.
+    assert_eq!(level(&["--model", "opus"], None).as_deref(), Some("high"));
+    assert_eq!(
+        level(&["--model", "sonnet"], Some(&chat)).as_deref(),
+        Some("low")
+    );
+}
+
+#[test]
+fn a_later_report_of_a_tool_keeps_what_the_earlier_one_said() {
+    let world = World::new();
+    let context = world.context(|_, _, handlers| {
+        for report in [
+            r#"{"id":"t","command":"read a.rs","status":"running","startedAt":0.0,
+                "details":{"kind":"read","target":"a.rs"}}"#,
+            r#"{"id":"t","command":"read a.rs","status":"completed","startedAt":0.0,
+                "details":{"exitCode":0}}"#,
+        ] {
+            handlers.event(ProviderEvent::ToolActivity(
+                ubume_json::from_str(report).expect("a tool activity"),
+            ));
+        }
+        handlers.event(ProviderEvent::Response("done".into()));
+        idle()
+    });
+    let (result, _, _) = world.run(world.options(context));
+    result.expect("the run is saved");
+    let record = world.only_record();
+    let session = record.session.expect("a workbench");
+    let details = session
+        .events
+        .iter()
+        .find_map(|event| match event {
+            TimelineEvent::Run(run) => run.tool_activities.first(),
+            _ => None,
+        })
+        .map(|activity| activity.details.clone())
+        .expect("the tool");
+    assert_eq!(details.target.as_deref(), Some("a.rs"));
+    assert!(details.kind.is_some());
+    assert_eq!(details.exit_code, Some(0));
 }

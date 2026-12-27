@@ -16,7 +16,7 @@ use ubume_core::config::settings::{
     StartupLogoStyle, WorkspaceDisplayMode,
 };
 use ubume_json::{Object, Value, json};
-use ubume_testkit::{Report, load_golden};
+use ubume_testkit::{Report, load_golden, reference_reasoning};
 
 #[derive(Deserialize)]
 struct Case {
@@ -72,8 +72,12 @@ fn settings_are_read_and_serialized_as_the_reference_does() {
         // The settings deserialize from their own JSON unchanged.
         let again: AppSettings = ubume_json::from_str(&case.parsed).unwrap();
         report.check(|| format!("case {index} read back"), &again, &settings);
-        let legacy = extract_legacy_runtime(&data, Platform::Darwin)
-            .map(|runtime| runtime.map(|config| ubume_json::to_value(&config).unwrap()));
+        let legacy = extract_legacy_runtime(&data, Platform::Darwin).map(|runtime| {
+            runtime.map(|mut config| {
+                config.reasoning_level = reference_reasoning(&config.reasoning_level);
+                ubume_json::to_value(&config).unwrap()
+            })
+        });
         let want = match case.legacy.get("runtime") {
             Some(Value::Null) => Ok(None),
             Some(runtime) => Ok(Some(runtime.clone())),

@@ -104,6 +104,7 @@ fn tool(id: &str, command: &str, status: ToolStatus, completed_at: Option<f64>) 
         output: None,
         output_truncated: None,
         stream_seq: None,
+        details: Default::default(),
     }
 }
 
@@ -280,6 +281,7 @@ fn clear_transcript_removes_all_rendered_transcript_event_state_and_preserves_pr
         command: "echo stale".into(),
         lines: vec!["stale shell output".into()],
         stderr_lines: Vec::new(),
+        earlier_lines: 0,
         summary: Tri::Value("Executed shell".into()),
         status: ToolStatus::Completed,
         exit_code: Some(0),

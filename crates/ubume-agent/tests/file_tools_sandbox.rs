@@ -78,10 +78,7 @@ impl Place {
             id: "s".into(),
             host: Host::new(Platform::current(), env, &folder("home"), &ws),
             cwd: ws.clone(),
-            policy: SandboxPolicy {
-                mode,
-                workspace_root: ws.clone(),
-            },
+            policy: SandboxPolicy::new(mode, ws.clone()),
             observations: Observations::default(),
             vision: false,
             approver: Arc::new(Refuse),

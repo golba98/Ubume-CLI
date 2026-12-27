@@ -7,7 +7,7 @@ use panel_support::{Driven, InkInput, check_frame, theme};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use ubume_term::input::Key;
-use ubume_testkit::{Report, load_golden};
+use ubume_testkit::{KeyCase, KeyStep, Report, Snapshots, load_golden, rerun_keys};
 use ubume_ui::panels::text_entry_panel::{
     DEFAULT_FOOTER_HINT, DEFAULT_INPUT_LABEL, TextEntryPanelAction, TextEntryPanelProps,
     TextEntryPanelState, measure_text_entry_panel_rows, view,
@@ -90,6 +90,69 @@ impl Panel {
     }
 }
 
+/// Code units as text, or as numbers where editing split a surrogate pair.
+fn readable(units: &[u16]) -> Value {
+    match String::from_utf16(units) {
+        Ok(text) => json!(text),
+        Err(_) => json!(units),
+    }
+}
+
+impl Panel {
+    /// Only the initial value matters to the keys; the rest of the props is drawn.
+    fn opened(initial_value: &str) -> Panel {
+        Panel {
+            state: TextEntryPanelState::new(initial_value),
+            props: PropsJson {
+                title: String::new(),
+                subtitle: String::new(),
+                placeholder: None,
+                initial_value: Some(initial_value.to_string()),
+                input_label: None,
+                footer_hint: None,
+            },
+        }
+    }
+
+    fn recorded_state(&self, focused: bool) -> Value {
+        json!({
+            "value": readable(self.state.value_units()),
+            "cursor": self.state.cursor(),
+            "focused": focused,
+        })
+    }
+}
+
+/// The calls as a recording holds them: a submitted value as text.
+fn recorded_calls(calls: Vec<Value>) -> Vec<Value> {
+    calls
+        .into_iter()
+        .map(|call| match call.get("submit") {
+            Some(units) => {
+                let units: Vec<u16> = serde_json::from_value(units.clone()).expect("code units");
+                json!({ "submit": readable(&units) })
+            }
+            None => call,
+        })
+        .collect()
+}
+
+/// Records what `cases` did, then types it all again from the recording alone.
+fn record(folder: &str, cases: &[KeyCase]) {
+    let mut snapshots = Snapshots::new(folder);
+    snapshots.keys("keys", cases);
+    snapshots.finish();
+    rerun_keys(folder, "keys", |case| {
+        let initial_value = case.props["initialValue"].as_str().expect("initial value");
+        let mut panel = Panel::opened(initial_value);
+        let mut ink = InkInput::new();
+        case.rerun((Vec::new(), panel.recorded_state(ink.focused)), |step| {
+            let calls = ink.step(&mut panel, step.keys.as_deref(), step.wait as f64);
+            (recorded_calls(calls), panel.recorded_state(ink.focused))
+        })
+    });
+}
+
 /// JavaScript's `trim()` on code units.
 fn trimmed(units: &[u16]) -> Vec<u16> {
     let space =
@@ -136,9 +199,10 @@ impl Driven for Panel {
 }
 
 /// Replays `cases` and returns how many recorded frames the live instance drew differently
-/// from a fresh layout.
-fn replay(report: &mut Report, cases: &[Case]) -> usize {
+/// from a fresh layout, and what the keys did.
+fn replay(report: &mut Report, cases: &[Case]) -> (usize, Vec<KeyCase>) {
     let mut live_differs = 0;
+    let mut recorded = Vec::new();
     for case in cases {
         live_differs += usize::from(case.initial.live.is_some());
         live_differs += case
@@ -163,6 +227,14 @@ fn replay(report: &mut Report, cases: &[Case]) -> usize {
             Vec::<Value>::new(),
             case.initial.calls.clone(),
         );
+        let initial_value = case.props.initial_value.as_deref().unwrap_or("");
+        let mut keys = KeyCase {
+            case: case.name.clone(),
+            props: json!({ "initialValue": initial_value }),
+            calls: Vec::new(),
+            state: panel.recorded_state(ink.focused),
+            steps: Vec::new(),
+        };
         check_frame(
             report,
             || what("initial"),
@@ -174,7 +246,7 @@ fn replay(report: &mut Report, cases: &[Case]) -> usize {
             let got = ink.step(&mut panel, step.write.as_deref(), step.wait);
             report.check(
                 || what(&format!("calls after step {index} {:?}", step.write)),
-                got,
+                got.clone(),
                 step.calls.clone(),
             );
             check_frame(
@@ -184,9 +256,16 @@ fn replay(report: &mut Report, cases: &[Case]) -> usize {
                 case.columns,
                 &step.frame,
             );
+            keys.steps.push(KeyStep {
+                keys: step.write.clone(),
+                wait: step.wait as u64,
+                calls: recorded_calls(got),
+                state: panel.recorded_state(ink.focused),
+            });
         }
+        recorded.push(keys);
     }
-    live_differs
+    (live_differs, recorded)
 }
 
 #[test]
@@ -198,15 +277,17 @@ fn text_entry_panel_frames_match_the_reference() {
         measure_text_entry_panel_rows(),
         golden.measured_rows,
     );
-    let live_differs = replay(&mut report, &golden.cases);
+    let (live_differs, recorded) = replay(&mut report, &golden.cases);
     eprintln!("{live_differs} recorded frames differ in the live instance's cached layout");
     report.finish("panels_generic_text_entry_panel");
+    record("ui/text_entry_panel", &recorded);
 }
 
 #[test]
 fn text_entry_panel_surrogate_halves_match_the_reference() {
     let golden: Golden = load_golden("ui", "panels_generic_text_entry_panel.json");
     let mut report = Report::default();
-    replay(&mut report, &golden.surrogates);
+    let (_, recorded) = replay(&mut report, &golden.surrogates);
     report.finish("panels_generic_text_entry_panel surrogates");
+    record("ui/text_entry_panel/surrogates", &recorded);
 }

@@ -25,6 +25,7 @@ struct Scenario {
 
 fn start(of_reference: bool, oracle: &std::path::Path, scenario: &Scenario) -> PtySession {
     let env = IsolatedEnv::new();
+    env.pick_high_level();
     let mut session = if of_reference {
         let node = env.root().join("bin").join("node");
         assert!(node.exists(), "node is needed to run the reference");

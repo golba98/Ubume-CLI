@@ -11,6 +11,9 @@ use super::claude_permissions::{classify_claude_tool_denial, js_string};
 use super::json_lines::{DEFAULT_MAX_RECORD_CHARS, JsonLines};
 use crate::clock::{Clock, Millis};
 use crate::providers::types::{BackendProgressUpdate, ProviderEvent, SharedRunHandlers};
+use crate::session::tool_details::{
+    Changes, ToolChange, ToolDetails, ToolKind, search_target, target_text,
+};
 use crate::session::types::{RunProgressSource, RunToolActivity, ToolAuthorization, ToolStatus};
 use ubume_json::Tri;
 
@@ -80,12 +83,132 @@ fn join_element(value: &Value) -> String {
     }
 }
 
+/// A tool call whose result is still to come.
+#[derive(Clone)]
+struct ClaudeTool {
+    command: String,
+    started_at: Millis,
+    name: String,
+    /// The row's details, with the changes the call makes if it succeeds.
+    details: ToolDetails,
+}
+
+/// What the row of a call shows, taken from the tool's name and input.
+fn tool_details(name: &str, input: Option<&Object>, command: &str) -> ToolDetails {
+    let text = |key: &str| input?.get(key)?.as_str();
+    let (kind, target) = match name {
+        "Bash" | "PowerShell" => match text("command") {
+            Some(line) => return ToolDetails::running(line, command),
+            None => (ToolKind::Command, None),
+        },
+        "Read" => (ToolKind::Read, text("file_path").map(str::to_string)),
+        "NotebookRead" => (ToolKind::Read, text("notebook_path").map(str::to_string)),
+        "Write" => (ToolKind::Write, text("file_path").map(str::to_string)),
+        "Edit" | "MultiEdit" => (ToolKind::Edit, text("file_path").map(str::to_string)),
+        "NotebookEdit" => (ToolKind::Edit, text("notebook_path").map(str::to_string)),
+        "LS" => (ToolKind::List, text("path").map(str::to_string)),
+        "Glob" | "Grep" => (
+            ToolKind::Search,
+            search_target(text("pattern"), text("path")),
+        ),
+        "WebFetch" => (ToolKind::Fetch, text("url").map(str::to_string)),
+        "WebSearch" => (ToolKind::WebSearch, text("query").map(str::to_string)),
+        "Task" | "Agent" => (ToolKind::Agent, text("description").map(str::to_string)),
+        "AskUserQuestion" => (
+            ToolKind::Question,
+            input
+                .and_then(|input| input.get("questions")?.as_array()?.first())
+                .and_then(|question| question.get("question")?.as_str())
+                .map(str::to_string),
+        ),
+        _ => {
+            let mcp = name
+                .strip_prefix("mcp__")
+                .and_then(|rest| rest.split_once("__"))
+                .map(|(server, tool)| format!("{server}: {tool}"));
+            return ToolDetails::new(ToolKind::Tool, target_text(mcp.as_deref().unwrap_or(name)));
+        }
+    };
+    let mut details = ToolDetails::acting_on(kind, target.as_deref(), name);
+    if let Some(input) = input {
+        details.changes = changes_of(name, input);
+    }
+    details
+}
+
+/// What a call changes if it succeeds, as far as its input says.
+fn changes_of(name: &str, input: &Object) -> Vec<ToolChange> {
+    fn text<'a>(record: &'a Object, key: &str) -> Option<&'a str> {
+        record.get(key).and_then(Value::as_str)
+    }
+    let path_key = if name == "NotebookEdit" {
+        "notebook_path"
+    } else {
+        "file_path"
+    };
+    let Some(path) = text(input, path_key) else {
+        return Vec::new();
+    };
+    let mut changes = Changes::default();
+    let edit = |changes: &mut Changes, edit: &Object| {
+        let (Some(old), Some(new)) = (text(edit, "old_string"), text(edit, "new_string")) else {
+            return;
+        };
+        // How often it is replaced is not said, so neither is how many lines change.
+        let change = if truthy(edit.get("replace_all")) {
+            ToolChange::unknown(path, ToolKind::Edit)
+        } else {
+            changes.compare(path, Some(old), new)
+        };
+        changes.add(change);
+    };
+    match name {
+        "Edit" => edit(&mut changes, input),
+        "MultiEdit" => {
+            let edits = input.get("edits").and_then(Value::as_array);
+            for entry in edits.into_iter().flatten().filter_map(Value::as_object) {
+                edit(&mut changes, entry);
+            }
+        }
+        "Write" => {
+            if let Some(content) = text(input, "content") {
+                let mut change = changes.compare(path, None, content);
+                change.kind = ToolKind::Write;
+                // The file may have been there, with lines nobody reports.
+                change.removed = None;
+                changes.add(change);
+            }
+        }
+        "NotebookEdit" => {
+            // Only an inserted cell says which lines are new: a replaced or deleted cell's
+            // old lines are not in the input.
+            let change = match text(input, "new_source") {
+                Some(source) if text(input, "edit_mode") == Some("insert") => {
+                    let mut change = changes.compare(path, None, source).without_numbers();
+                    change.kind = ToolKind::Edit;
+                    change
+                }
+                _ => ToolChange::unknown(path, ToolKind::Edit),
+            };
+            changes.add(change);
+        }
+        _ => {}
+    }
+    changes.into_list()
+}
+
+/// The number a failed command's result starts with: `Exit code N`.
+fn exit_code(output: &str) -> Option<i64> {
+    let first = output.strip_prefix("Exit code ")?.split('\n').next()?;
+    first.trim_end().parse().ok()
+}
+
 /// Tracks Claude's tool calls in one stream and reports their start and end as tool
 /// activity.
 pub struct ClaudeToolParser {
     handlers: SharedRunHandlers,
     clock: Arc<dyn Clock>,
-    tools: HashMap<String, (String, Millis)>,
+    tools: HashMap<String, ClaudeTool>,
 }
 
 impl ClaudeToolParser {
@@ -131,16 +254,14 @@ impl ClaudeToolParser {
                 && let Some(Value::String(id)) = block.get("id")
             {
                 let input = block.get("input");
-                let command = match input
-                    .and_then(Value::as_object)
-                    .and_then(|input| input.get("command"))
-                {
+                let name = match block.get("name") {
+                    None | Some(Value::Null) => "tool".to_string(),
+                    Some(name) => js_string(name),
+                };
+                let record = input.and_then(Value::as_object);
+                let command = match record.and_then(|input| input.get("command")) {
                     Some(Value::String(command)) => command.clone(),
                     _ => {
-                        let name = match block.get("name") {
-                            None | Some(Value::Null) => "tool".to_string(),
-                            Some(name) => js_string(name),
-                        };
                         let input = match input {
                             None | Some(Value::Null) => "{}".to_string(),
                             Some(input) => ubume_json::stringify(input),
@@ -151,8 +272,22 @@ impl ClaudeToolParser {
                 let started_at = self
                     .tools
                     .get(id)
-                    .map_or_else(|| self.clock.now_ms(), |(_, started)| *started);
-                self.tools.insert(id.clone(), (command.clone(), started_at));
+                    .map_or_else(|| self.clock.now_ms(), |tool| tool.started_at);
+                let details = tool_details(&name, record, &command);
+                // The changes are shown once the call is known to have made them.
+                let requested = ToolDetails {
+                    changes: Vec::new(),
+                    ..details.clone()
+                };
+                self.tools.insert(
+                    id.clone(),
+                    ClaudeTool {
+                        command: command.clone(),
+                        started_at,
+                        name,
+                        details,
+                    },
+                );
                 self.handlers
                     .event(ProviderEvent::ToolActivity(RunToolActivity {
                         authorization: Some(ToolAuthorization::Requested),
@@ -165,15 +300,22 @@ impl ClaudeToolParser {
                         output: None,
                         output_truncated: None,
                         stream_seq: None,
+                        details: requested.into(),
                     }));
             } else if kind == Some("tool_result")
                 && let Some(Value::String(id)) = block.get("tool_use_id")
             {
-                let (command, started_at) = self
-                    .tools
-                    .get(id)
-                    .cloned()
-                    .unwrap_or_else(|| ("Claude tool".to_string(), self.clock.now_ms()));
+                let ClaudeTool {
+                    command,
+                    started_at,
+                    name,
+                    mut details,
+                } = self.tools.get(id).cloned().unwrap_or_else(|| ClaudeTool {
+                    command: "Claude tool".to_string(),
+                    started_at: self.clock.now_ms(),
+                    name: String::new(),
+                    details: ToolDetails::default(),
+                });
                 let output = match block.get("content") {
                     Some(Value::String(text)) => text.clone(),
                     Some(Value::Array(entries)) => entries
@@ -189,6 +331,12 @@ impl ClaudeToolParser {
                     _ => String::new(),
                 };
                 let failed = truthy(block.get("is_error"));
+                if failed {
+                    details.changes.clear();
+                    if name == "Bash" {
+                        details.exit_code = exit_code(&output);
+                    }
+                }
                 let denial = if failed {
                     classify_claude_tool_denial(&output)
                 } else {
@@ -214,6 +362,7 @@ impl ClaudeToolParser {
                         output: Some(output),
                         output_truncated: None,
                         stream_seq: None,
+                        details: details.into(),
                     }));
                 self.tools.remove(id);
             }

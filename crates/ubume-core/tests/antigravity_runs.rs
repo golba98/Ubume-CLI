@@ -343,6 +343,16 @@ fn request(parts: &RequestParts) -> ProviderChatRequest {
     }
 }
 
+/// The activity as the reference reports it: no golden knows the row details.
+fn plain(
+    activity: &ubume_core::session::types::RunToolActivity,
+) -> ubume_core::session::types::RunToolActivity {
+    ubume_core::session::types::RunToolActivity {
+        details: Default::default(),
+        ..activity.clone()
+    }
+}
+
 /// A value as the reference holds it: numbers as JavaScript numbers.
 fn js_value<T: serde::Serialize>(value: &T) -> Value {
     let mut value = ubume_json::to_value(value).unwrap();
@@ -370,7 +380,7 @@ fn recorded(event: &ProviderEvent) -> Option<Value> {
             raw_output,
             failure.as_ref().map(|failure| js_value(failure.as_ref()))
         ]),
-        ProviderEvent::ToolActivity(tool) => json!(["tool", js_value(tool)]),
+        ProviderEvent::ToolActivity(tool) => json!(["tool", js_value(&plain(tool))]),
         ProviderEvent::NativeSession(reference) => json!(["nativeSession", js_value(reference)]),
         ProviderEvent::ContextUsage(usage) => json!(["usage", js_value(usage)]),
         other => json!(["unexpected", format!("{other:?}")]),
@@ -407,6 +417,25 @@ fn agy_runs_match_the_reference() {
             [("PATH", "/usr/bin:/bin"), ("HOME", "/home/agy")],
         );
         let host = Host::new(Platform::Linux, env.clone(), "/home/agy", "/tmp");
+        // The reference refused these two for their reasoning level. Ubume drops a level
+        // the model does not take, says so and starts `agy` with the model's selector.
+        let now_runs = match scenario.name.as_str() {
+            "unknown reasoning has no selector" => Some((
+                "gemini-3.7-flash-high",
+                Some("gemini-3.7-flash does not offer Max reasoning, so High is used."),
+            )),
+            // Nothing is known about this model's reasoning, so there is nothing to say.
+            "reasoning on a fixed model has no selector" => Some(("claude-sonnet-4-6", None)),
+            _ => None,
+        };
+        // The recorded scenarios have no attempt for them.
+        let attempts = match now_runs {
+            Some(_) => vec![
+                serde_json::from_value(json!({ "launchError": "no attempt 1" }))
+                    .expect("an attempt"),
+            ],
+            None => scenario.attempts.clone(),
+        };
         let script = Arc::new(Script::default());
         let clock = Arc::new(SteppingClock {
             now: Mutex::new(golden.clock_start),
@@ -419,7 +448,7 @@ fn agy_runs_match_the_reference() {
             Platform::Linux
         };
         let options = AgyRunOptions {
-            launcher: launcher(&script, &scenario.attempts, &env, scenario.cancel_after),
+            launcher: launcher(&script, &attempts, &env, scenario.cancel_after),
             executable: scenario.executable.clone(),
             platform,
             models: scenario.models.clone(),
@@ -450,11 +479,36 @@ fn agy_runs_match_the_reference() {
 
         let name = &scenario.name;
         let events: Vec<Value> = handlers.events().iter().filter_map(recorded).collect();
-        report.check(
-            || format!("events of {name}"),
-            events,
-            scenario.events.clone(),
-        );
+        match now_runs {
+            // The attempt given above is refused, so the run stops at starting `agy`.
+            Some((selector, notice)) => {
+                let mut want = vec![
+                    json!([
+                        "progress",
+                        "google-model",
+                        "stdout",
+                        format!("Using Google / {selector}")
+                    ]),
+                    json!(["runControl"]),
+                    json!([
+                        "progress",
+                        "agy-permissions",
+                        "stdout",
+                        "Antigravity permissions: accept-edits. Antigravity cannot send approval prompts to Ubume; actions its policy would ask about are denied."
+                    ]),
+                    json!(["error", "no attempt 1", null, null]),
+                ];
+                if let Some(notice) = notice {
+                    want.insert(0, json!(["progress", "reasoning-level", "stderr", notice]));
+                }
+                report.check(|| format!("events of {name}"), events, want);
+            }
+            None => report.check(
+                || format!("events of {name}"),
+                events,
+                scenario.events.clone(),
+            ),
+        }
         let specs: Vec<Value> = script
             .specs
             .lock()
@@ -467,14 +521,35 @@ fn agy_runs_match_the_reference() {
                 entry
             })
             .collect();
-        report.check(|| format!("specs of {name}"), specs, scenario.specs.clone());
+        match now_runs {
+            Some((selector, _)) => {
+                let args: Vec<&str> = specs[0]["args"]
+                    .as_array()
+                    .expect("arguments")
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect();
+                let after = |flag: &str| {
+                    args.iter()
+                        .position(|arg| *arg == flag)
+                        .map(|at| args[at + 1])
+                };
+                report.check(
+                    || format!("command of {name}"),
+                    (specs.len(), after("--model"), after("--effort")),
+                    (1, Some(selector), None),
+                );
+            }
+            None => report.check(|| format!("specs of {name}"), specs, scenario.specs.clone()),
+        }
         report.check(
             || format!("refused command line of {name}"),
             thrown,
             scenario.thrown.clone(),
         );
         let stopped = handlers.stopped().map(|stopped| stopped.is_set());
-        report.check(|| format!("stopped of {name}"), stopped, scenario.stopped);
+        let expected_stopped = now_runs.map_or(scenario.stopped, |_| Some(true));
+        report.check(|| format!("stopped of {name}"), stopped, expected_stopped);
         report.check(
             || format!("clock readings of {name}"),
             *clock.now.lock().unwrap(),

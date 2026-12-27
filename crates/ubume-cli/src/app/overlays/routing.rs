@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use ubume_core::config::settings::AuthPreference;
 use ubume_core::models::codex_model_capabilities::CodexModelCapability;
+use ubume_core::models::reasoning_control::KnownReasoning;
 use ubume_core::provider_launcher::local_backend::resolve_local_backend;
 use ubume_core::provider_launcher::registry::find_provider;
 use ubume_core::provider_launcher::types::{
@@ -52,9 +53,7 @@ use ubume_ui::panels::simple_pickers::{
 use super::panel::Panel;
 use crate::app::App;
 use crate::app::lifecycle::use_focus_routing::return_to_chat_mode;
-use crate::app::models::use_active_model_metadata::{
-    current_reasoning_capabilities, current_reasoning_source_label,
-};
+use crate::app::models::use_active_model_metadata::current_reasoning_source_label;
 use crate::app::models::use_model_catalog::refresh_auth_status;
 use crate::app::models::use_model_picker_model::{ModelPicker, model_picker};
 use crate::app::models::use_model_selection::{
@@ -445,6 +444,7 @@ fn model_props(inputs: &ModelInputs, focused: bool) -> ModelPickerProps<'_> {
         models: &picker.models,
         current_model: &picker.current_model,
         current_reasoning: &picker.current_reasoning,
+        tool: picker.tool,
         active_provider_label: &picker.provider_label,
         is_loading: inputs.is_loading,
         empty_message: Some(&picker.empty_message),
@@ -588,19 +588,13 @@ impl Panel for ModelPickerPanel {
 /// Works `f` out for the reasoning picker's props as `OverlayPanels` gives them.
 fn reasoning_inputs<T>(app: &App, f: impl FnOnce(&ReasoningPickerInputs<'_>) -> T) -> T {
     let route = &app.derived.active_route;
-    let capability = app.derived.model_capability();
-    let current = route
-        .reasoning
-        .clone()
-        .unwrap_or_else(|| app.derived.runtime().reasoning_level.clone());
+    let source = current_reasoning_source_label(app);
     f(&ReasoningPickerInputs {
-        control: capability.and_then(|capability| capability.reasoning_control.as_ref()),
-        current_reasoning: &current,
+        known: KnownReasoning::from(app.derived.model_capability()),
+        tool: app.derived.reasoning_tool,
+        picked: &app.derived.picked_reasoning,
         current_model: &route.model_id,
-        reasoning_levels: current_reasoning_capabilities(app),
-        default_reasoning: capability
-            .and_then(|capability| capability.default_reasoning_level.as_deref()),
-        source_label: current_reasoning_source_label(app),
+        source_label: &source,
     })
 }
 
@@ -681,7 +675,7 @@ impl Panel for ReasoningLevelsPanel {
 
 /// The control of the active model when it is a token budget.
 fn budget_control(app: &App) -> Option<ReasoningControl> {
-    reasoning_inputs(app, |inputs| inputs.control.cloned())
+    reasoning_inputs(app, |inputs| inputs.known.control().cloned())
         .filter(|control| matches!(control, ReasoningControl::Budget { .. }))
 }
 

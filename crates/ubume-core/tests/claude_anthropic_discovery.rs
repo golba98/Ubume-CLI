@@ -9,8 +9,10 @@ use ubume_core::host::Host;
 use ubume_core::http::SystemHttp;
 use ubume_core::provider_launcher::types::ProviderWorkspaceOverride;
 use ubume_core::provider_runtime::anthropic_discovery::{
-    anthropic_api_base, fetch_anthropic_models, parse_anthropic_models,
+    anthropic_api_base, anthropic_output_limit, anthropic_thinking, fetch_anthropic_models,
+    parse_anthropic_models,
 };
+use ubume_core::provider_runtime::local_harness::config::{HarnessThinking, is_level_name};
 use ubume_core::provider_runtime::types::{ProviderId, ProviderModel};
 use ubume_json::{Value, json};
 use ubume_testkit::{LoopbackResponse, LoopbackServer, Report, load_golden};
@@ -73,6 +75,46 @@ fn expect_whole_context_windows(want: &mut Value) -> usize {
     rewritten
 }
 
+/// The second deliberate difference: the reference claims `high`, or else the first level, as
+/// a model's default, and lists levels in the order of the reply. The API names no default, so
+/// none is claimed, the levels are listed from the lowest to the highest, and a name that
+/// could not be sent (the golden holds `Low`) is no level. Rewrites just that in `want`; `levels_are_listed_from_low_to_max_without_a_default` asserts it.
+fn expect_no_default_and_ranked_levels(want: &mut Value) -> usize {
+    let Some(models) = want.get_mut("models").and_then(Value::as_array_mut) else {
+        return 0;
+    };
+    let rank = |level: &Value| {
+        ["low", "medium", "high", "xhigh", "max"]
+            .iter()
+            .position(|id| level["id"] == *id)
+            .unwrap_or(5)
+    };
+    let mut rewritten = 0;
+    for model in models {
+        if model["reasoningControl"]["kind"] != "levels" {
+            continue;
+        }
+        rewritten += 1;
+        model["defaultReasoningLevel"] = Value::Null;
+        model["reasoningControl"]["default"] = "".into();
+        let usable = |level: &Value| is_level_name(level["id"].as_str().unwrap_or_default());
+        for pointer in ["/reasoningControl/levels", "/supportedReasoningLevels"] {
+            if let Some(levels) = model.pointer_mut(pointer).and_then(Value::as_array_mut) {
+                levels.retain(usable);
+                levels.sort_by_key(rank);
+            }
+        }
+        if model["supportedReasoningLevels"]
+            .as_array()
+            .is_some_and(Vec::is_empty)
+        {
+            model["supportedReasoningLevels"] = Value::Null;
+            model["reasoningControl"] = json!({ "kind": "unknown" });
+        }
+    }
+    rewritten
+}
+
 fn config(value: &Value) -> ProviderWorkspaceOverride {
     ProviderWorkspaceOverride {
         api_key: value["apiKey"].as_str().map(str::to_string),
@@ -94,6 +136,7 @@ fn inventory_parsing_matches_the_reference() {
         let mut want = case.clone();
         want.as_object_mut().unwrap().shift_remove("body");
         divergent += expect_whole_context_windows(&mut want);
+        expect_no_default_and_ranked_levels(&mut want);
         report.check(
             || format!("parse {index}: {}", ubume_json::stringify(&case["body"])),
             text(&got),
@@ -180,6 +223,7 @@ fn paginated_fetches_match_the_reference() {
         );
         let mut want = case["result"].clone();
         divergent += expect_whole_context_windows(&mut want);
+        expect_no_default_and_ranked_levels(&mut want);
         report.check(
             || format!("{name}: result"),
             text(&serde_json::to_value(&result).unwrap()),
@@ -444,6 +488,7 @@ fn published_models_are_written_in_the_reference_key_order() {
             "models": ubume_json::from_str::<Value>(case["text"].as_str().unwrap()).unwrap()
         });
         expect_whole_context_windows(&mut want);
+        expect_no_default_and_ranked_levels(&mut want);
         report.check(
             || {
                 format!(
@@ -456,4 +501,119 @@ fn published_models_are_written_in_the_reference_key_order() {
         );
     }
     report.finish("anthropic listings");
+}
+
+/// One model of the API's list with `capabilities`.
+fn with_capabilities(capabilities: Value) -> ProviderModel {
+    parse_anthropic_models(&json!({
+        "data": [{ "id": "claude-x", "max_tokens": 64000, "capabilities": capabilities }],
+    }))
+    .unwrap()
+    .remove(0)
+}
+
+fn control(model: &ProviderModel) -> Value {
+    serde_json::to_value(model.reasoning_control.as_ref().unwrap()).unwrap()
+}
+
+fn level_ids(model: &ProviderModel) -> Vec<String> {
+    let levels = model.supported_reasoning_levels.iter().flatten();
+    levels.map(|level| level.id.clone()).collect()
+}
+
+#[test]
+fn levels_are_listed_from_low_to_max_without_a_default() {
+    let yes = json!({ "supported": true });
+    let model = with_capabilities(json!({ "effort": {
+        "max": yes, "xhigh": yes, "high": yes, "supported": true, "medium": yes, "low": yes,
+    } }));
+    assert_eq!(level_ids(&model), ["low", "medium", "high", "xhigh", "max"]);
+    assert_eq!(control(&model)["default"], "");
+    assert_eq!(model.default_reasoning_level, None);
+}
+
+#[test]
+fn partial_missing_and_damaged_capabilities_never_guess_a_level() {
+    let yes = json!({ "supported": true });
+    // Partial: only what is reported as supported, and a later level after the known ones.
+    let model = with_capabilities(json!({ "effort": {
+        "supported": true, "turbo": yes, "high": yes, "low": { "supported": false },
+        "xhigh": null, "Not A Level": yes,
+    } }));
+    assert_eq!(level_ids(&model), ["high", "turbo"]);
+    assert_eq!(
+        control(&with_capabilities(
+            json!({ "effort": { "supported": false, "low": yes } })
+        )),
+        json!({ "kind": "unsupported" })
+    );
+    for damaged in [
+        json!({}),
+        json!(null),
+        json!("all"),
+        json!({ "effort": null }),
+        json!({ "effort": [] }),
+        json!({ "effort": { "supported": "yes", "low": yes } }),
+        json!({ "effort": { "supported": true } }),
+        json!({ "effort": { "supported": true, "low": "yes" } }),
+    ] {
+        let model = with_capabilities(damaged.clone());
+        assert_eq!(control(&model), json!({ "kind": "unknown" }), "{damaged}");
+        assert_eq!(model.default_reasoning_level, None, "{damaged}");
+    }
+}
+
+#[test]
+fn the_form_of_thinking_and_the_output_limit_are_what_the_api_reports() {
+    let types = |adaptive: Value, enabled: Value| {
+        with_capabilities(json!({ "thinking": { "types": {
+            "adaptive": { "supported": adaptive }, "enabled": { "supported": enabled },
+        } } }))
+    };
+    let form = |model: &ProviderModel| anthropic_thinking(model);
+    assert_eq!(
+        form(&types(json!(true), json!(true))),
+        HarnessThinking::Adaptive
+    );
+    assert_eq!(
+        form(&types(json!(false), json!(true))),
+        HarnessThinking::Budget
+    );
+    assert_eq!(
+        form(&types(json!(false), json!(false))),
+        HarnessThinking::Unsupported
+    );
+    assert_eq!(
+        form(&types(json!("no"), json!(true))),
+        HarnessThinking::Adaptive
+    );
+    assert_eq!(
+        form(&with_capabilities(json!({}))),
+        HarnessThinking::Adaptive
+    );
+    assert_eq!(
+        anthropic_output_limit(&with_capabilities(json!({}))),
+        Some(64000)
+    );
+    for limit in [json!(null), json!(0), json!(1.5), json!("9000")] {
+        let models =
+            parse_anthropic_models(&json!({ "data": [{ "id": "m", "max_tokens": limit }] }));
+        assert_eq!(anthropic_output_limit(&models.unwrap()[0]), None, "{limit}");
+    }
+}
+
+#[test]
+fn a_model_whose_thinking_cannot_be_switched_off_is_told_apart() {
+    let with = |adaptive: bool, disabled: Value| {
+        anthropic_thinking(&with_capabilities(json!({ "thinking": { "types": {
+            "adaptive": { "supported": adaptive },
+            "enabled": { "supported": false },
+            "disabled": { "supported": disabled },
+        } } })))
+    };
+    assert_eq!(with(true, json!(false)), HarnessThinking::AlwaysOn);
+    assert_eq!(with(true, json!(true)), HarnessThinking::Adaptive);
+    // Only the API's own word counts: nothing extra is sent on a guess.
+    assert_eq!(with(true, json!("no")), HarnessThinking::Adaptive);
+    assert_eq!(with(false, json!(false)), HarnessThinking::Unsupported);
 }

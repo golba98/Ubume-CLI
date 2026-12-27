@@ -269,6 +269,10 @@ pub(crate) fn plain_model(id: &str, label: &str, description: Option<String>) ->
     }
 }
 
+/// The levels of an entry that lists none: the ones Vibe takes then, without `max`, which
+/// Vibe before 2.7.6 refuses.
+const VIBE_UNLISTED_LEVELS: [&str; 4] = ["off", "low", "medium", "high"];
+
 fn vibe_entry_to_provider_model(entry: &VibeConfigModelEntry) -> ProviderModel {
     let class = match entry.provider.as_deref() {
         Some("llamacpp") => MistralExecutionClass::LocalVibe,
@@ -279,7 +283,7 @@ fn vibe_entry_to_provider_model(entry: &VibeConfigModelEntry) -> ProviderModel {
         Some(provider) => format!("{} via {provider}", entry.name),
         None => entry.name.clone(),
     };
-    ProviderModel {
+    let model = ProviderModel {
         available: Tri::Value(true),
         mistral_execution_class: Some(class),
         execution_verified: Some(false),
@@ -290,6 +294,38 @@ fn vibe_entry_to_provider_model(entry: &VibeConfigModelEntry) -> ProviderModel {
             entry.display_name.as_deref().unwrap_or(&entry.alias),
             Some(description),
         )
+    };
+    let listed = entry.thinking_levels.clone().unwrap_or_else(|| {
+        VIBE_UNLISTED_LEVELS
+            .iter()
+            .map(|id| id.to_string())
+            .collect()
+    });
+    let levels: Vec<ReasoningEffortCapability> = listed
+        .iter()
+        .map(|id| ReasoningEffortCapability {
+            id: id.clone(),
+            label: id.clone(),
+            description: None,
+        })
+        .collect();
+    if levels.is_empty() {
+        return model;
+    }
+    // Versions of Vibe differ in what else they start on, so nothing else is claimed.
+    let default = match &entry.thinking {
+        Some(thinking) => Some(thinking.clone()).filter(|level| listed.contains(level)),
+        None => entry.thinking_levels.is_none().then(|| "off".to_string()),
+    };
+    ProviderModel {
+        default_reasoning_level: default.clone(),
+        reasoning_control: Some(ReasoningControl::Levels {
+            r#default: default.unwrap_or_default(),
+            levels: levels.clone(),
+            transport: ReasoningTransport::Parameter,
+        }),
+        supported_reasoning_levels: Some(levels),
+        ..model
     }
 }
 
@@ -552,6 +588,20 @@ pub fn merge_mistral_vibe_models(
                 execution_verified: Some(false),
                 source: Some(ProviderModelSource::Config),
                 raw: Tri::Value(Value::Object(merged_raw)),
+                // The levels Vibe was given for this entry beat the API's.
+                default_reasoning_level: if model.reasoning_control.is_some() {
+                    model.default_reasoning_level.clone()
+                } else {
+                    matched.default_reasoning_level.clone()
+                },
+                reasoning_control: model
+                    .reasoning_control
+                    .clone()
+                    .or_else(|| matched.reasoning_control.clone()),
+                supported_reasoning_levels: model
+                    .supported_reasoning_levels
+                    .clone()
+                    .or_else(|| matched.supported_reasoning_levels.clone()),
                 ..matched.clone()
             }
         })
@@ -626,35 +676,9 @@ pub fn parse_vibe_effective_models(
         .iter()
         .map(|entry| {
             let model = vibe_entry_to_provider_model(entry);
-            let levels: Vec<ReasoningEffortCapability> = entry
-                .thinking_levels
-                .iter()
-                .flatten()
-                .map(|id| ReasoningEffortCapability {
-                    id: id.clone(),
-                    label: id.clone(),
-                    description: None,
-                })
-                .collect();
-            if levels.is_empty() {
-                return ProviderModel {
-                    default_reasoning_level: None,
-                    supported_reasoning_levels: None,
-                    reasoning_control: Some(ReasoningControl::Unknown),
-                    ..model
-                };
-            }
+            // The installed Vibe reported this entry: without levels, none are known.
             ProviderModel {
-                default_reasoning_level: entry.thinking.clone(),
-                reasoning_control: Some(ReasoningControl::Levels {
-                    r#default: entry
-                        .thinking
-                        .clone()
-                        .unwrap_or_else(|| levels[0].id.clone()),
-                    levels: levels.clone(),
-                    transport: ReasoningTransport::Parameter,
-                }),
-                supported_reasoning_levels: Some(levels),
+                reasoning_control: model.reasoning_control.or(Some(ReasoningControl::Unknown)),
                 ..model
             }
         })

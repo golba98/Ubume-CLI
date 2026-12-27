@@ -243,23 +243,12 @@ pub fn prepare_prompt_run(
     {
         for_turn.codex_command_path = Some(path);
     }
-    let mut runtime_for_turn = resolve_runtime_config(&for_turn, platform);
+    let runtime_for_turn = resolve_runtime_config(&for_turn, platform);
 
     let fast_cleanup_run = !codexa
         && is_clearly_safe_generated_cleanup_request(safe_provider_prompt)
         && effective_mode != Mode::Suggest
         && runtime_for_turn.policy.sandbox_mode != ResolvedSandboxMode::ReadOnly;
-    if fast_cleanup_run
-        && ["medium", "high", "xhigh"].contains(&runtime_for_turn.reasoning_level.as_str())
-    {
-        runtime_for_turn = resolve_runtime_config(
-            &RuntimeConfig {
-                reasoning_level: "low".to_string(),
-                ..for_turn
-            },
-            platform,
-        );
-    }
     PreparedRun {
         runtime_for_turn,
         fast_cleanup_run,

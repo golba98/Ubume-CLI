@@ -7,6 +7,7 @@
 //! in [`AppState::model_picker_open`](crate::app::state::app_state::AppState), so late work
 //! never infers it.
 
+use ubume_core::models::reasoning_control::KnownReasoning;
 use ubume_core::provider_launcher::types::ProviderId;
 use ubume_core::session::types::Screen;
 use ubume_json::Value;
@@ -87,29 +88,31 @@ pub fn open_mode_picker(app: &mut App, _cx: &mut Cx<App>) {
     app.state.screen.set(Screen::ModePicker);
 }
 
-/// Opens the reasoning picker, but only when the model reports its reasoning levels: Ubume
-/// never shows guessed levels. Otherwise it says so and discovers the models again.
+/// Opens the reasoning picker, but only when there is something to choose: Ubume never shows
+/// guessed levels. Otherwise it says why, and asks for the models again when the provider has
+/// not described this one.
 pub fn open_reasoning_picker(app: &mut App, cx: &mut Cx<App>) {
-    let known = app
-        .derived
-        .model_capability()
-        .and_then(|capability| capability.supported_reasoning_levels.as_ref())
-        .is_some_and(|levels| !levels.is_empty());
-    if !known {
-        if !*app.state.model_capabilities_busy.get() {
+    let route = &app.derived.active_route;
+    let provider = route.provider_id;
+    let known = KnownReasoning::from(app.derived.model_capability());
+    let tool = app.derived.reasoning_tool;
+    let sent = route.reasoning.as_deref().unwrap_or_default();
+    let Some(mut why) = known.no_choice(tool, &route.model_id, sent) else {
+        app.state.screen.set(Screen::ReasoningPicker);
+        return;
+    };
+    // A level that goes out unasked about is the one the user can take back.
+    if known.is_unknown() && !sent.is_empty() && !app.derived.picked_reasoning.is_empty() {
+        why.push_str(" /reasoning default takes it back.");
+    }
+    if known.is_unknown() {
+        if provider != ProviderId::Openai {
+            let _ = ensure_provider_models(app, cx, provider, true);
+        } else if !*app.state.model_capabilities_busy.get() {
             let _ = refresh_model_capabilities(app, cx, true, true);
         }
-        let model = app.derived.runtime().model.clone();
-        app.append_event(
-            Notice::System,
-            "Reasoning unavailable",
-            &format!(
-                "Codex has not provided reasoning metadata for {model}. No guessed reasoning levels will be shown."
-            ),
-        );
-        return;
     }
-    app.state.screen.set(Screen::ReasoningPicker);
+    app.append_event(Notice::System, "Reasoning unavailable", &why);
 }
 
 /// Opens the theme picker. Opened directly (command or shortcut) it returns to the main

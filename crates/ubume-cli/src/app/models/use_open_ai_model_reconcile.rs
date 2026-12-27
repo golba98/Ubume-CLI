@@ -1,30 +1,25 @@
 //! Port of `src/app/models/useOpenAiModelReconcile.ts`: keeps the OpenAI route consistent with
 //! a verified Codex model inventory.
 //!
-//! - When the configured model is missing, unavailable or hidden, prompts are blocked
-//!   (`route_choice_required`) until the user selects a model; Ubume never silently switches
-//!   to another model.
-//! - When the model is available, its reasoning level is normalized to one the model
-//!   supports.
+//! When the configured model is missing, unavailable or hidden, prompts are blocked
+//! (`route_choice_required`) until the user selects a model; Ubume never silently switches to
+//! another model. Only a verified inventory is trusted, and a resumed conversation keeping its
+//! saved route is left alone.
 //!
-//! Only a verified inventory is trusted, and a resumed conversation keeping its saved route
-//! is left alone.
+//! The reference also moves the reasoning level here. That is worked out for every provider in
+//! [`Derived`](crate::app::state::derived::Derived).
 
-use ubume_core::config::settings::format_reasoning_label;
-use ubume_core::models::codex_model_capabilities::{
-    ModelCapabilityStatus, find_model_capability, normalize_reasoning_for_model_capabilities,
-};
+use ubume_core::models::codex_model_capabilities::{ModelCapabilityStatus, find_model_capability};
 use ubume_core::provider_launcher::types::ProviderId;
 use ubume_core::provider_runtime::types::InventoryFreshness;
 
-use crate::app::settings::use_runtime_settings::update_runtime_config;
 use crate::app::{App, Notice};
 use crate::runtime::effects::Effect;
 use crate::runtime::event_loop::Cx;
 
-/// What the effect last ran for: the provider, the model and reasoning, and which snapshot of
-/// the model list was drawn.
-type Dependencies = (ProviderId, String, String, u64);
+/// What the effect last ran for: the provider, the model, and which snapshot of the model list
+/// was drawn.
+type Dependencies = (ProviderId, String, u64);
 
 /// What only this module remembers: what its effects last ran for, and work under way.
 #[derive(Default)]
@@ -48,21 +43,18 @@ pub fn unavailable_configured_model_message(model: &str) -> String {
 pub fn effects(app: &mut App, _cx: &mut Cx<App>) {
     let route_provider = app.derived.active_route.provider_id;
     let model = app.derived.runtime().model.clone();
-    let reasoning = app.derived.runtime().reasoning_level.clone();
     let known = app.state.model_capabilities.version();
-    let due = app.hooks.open_ai_model_reconcile.reconcile.due((
-        route_provider,
-        model.clone(),
-        reasoning.clone(),
-        known,
-    ));
-    if !due {
-        return;
+    let due =
+        app.hooks
+            .open_ai_model_reconcile
+            .reconcile
+            .due((route_provider, model.clone(), known));
+    if due {
+        reconcile(app, &model);
     }
-    reconcile(app, &model, &reasoning);
 }
 
-fn reconcile(app: &mut App, model: &str, reasoning: &str) {
+fn reconcile(app: &mut App, model: &str) {
     let Some(capabilities) = app.state.model_capabilities.get().clone() else {
         return;
     };
@@ -93,18 +85,4 @@ fn reconcile(app: &mut App, model: &str, reasoning: &str) {
     if app.state.route_choice_required.as_deref() == Some(message.as_str()) {
         app.state.route_choice_required = None;
     }
-
-    let next = normalize_reasoning_for_model_capabilities(model, reasoning, Some(&capabilities));
-    if next == reasoning {
-        return;
-    }
-    update_runtime_config(app, |runtime| runtime.reasoning_level.clone_from(&next));
-    app.append_event(
-        Notice::System,
-        "Reasoning updated",
-        &format!(
-            "Reasoning level is now {} for {model}.",
-            format_reasoning_label(&next)
-        ),
-    );
 }

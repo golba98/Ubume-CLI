@@ -47,6 +47,12 @@ impl Clock for Ticks {
     }
 }
 
+/// The activity as the reference reports it: no golden knows the row details.
+fn recorded_tool(mut activity: ubume_core::session::types::RunToolActivity) -> Value {
+    *activity.details = Default::default();
+    serde_json::to_value(&activity).unwrap()
+}
+
 /// The events the reference's handlers recorded, in its shape.
 fn recorded(events: &[ProviderEvent]) -> Value {
     Value::Array(
@@ -57,7 +63,7 @@ fn recorded(events: &[ProviderEvent]) -> Value {
                     Some(json!(["progress", serde_json::to_value(update).unwrap()]))
                 }
                 ProviderEvent::ToolActivity(activity) => {
-                    Some(json!(["tool", serde_json::to_value(activity).unwrap()]))
+                    Some(json!(["tool", recorded_tool(activity.clone())]))
                 }
                 ProviderEvent::AssistantDelta(delta) => Some(json!(["delta", delta])),
                 _ => None,

@@ -16,16 +16,16 @@ use ubume_core::provider_launcher::types::{
 };
 use ubume_core::provider_runtime::registry::{ProviderRegistry, ResolveActiveRouteOptions};
 use ubume_core::provider_runtime::types::{
-    ProviderBackendKind, ProviderChatRequest, ProviderModel, ProviderModelDiscoveryResult,
-    ProviderRoute, ProviderRouteValidationRequest, ProviderRouteValidationResult, ProviderRuntime,
-    RefreshModelsOptions, RouteReadiness,
+    ApprovalSurface, ProviderBackendKind, ProviderChatRequest, ProviderModel,
+    ProviderModelDiscoveryResult, ProviderRoute, ProviderRouteValidationRequest,
+    ProviderRouteValidationResult, ProviderRuntime, RefreshModelsOptions, RouteReadiness,
 };
 use ubume_core::providers::types::{
     BackendAuthState, BackendProvider, BackendRunOptions, ProviderEvent, RecordingHandlers,
     SharedRunHandlers,
 };
 use ubume_core::{Env, Host, Platform};
-use ubume_testkit::IsolatedEnv;
+use ubume_testkit::{IsolatedEnv, LoopbackResponse, LoopbackServer};
 
 /// A runtime whose answers a test sets and whose calls it can count.
 struct Fake {
@@ -37,6 +37,8 @@ struct Fake {
     refreshes: AtomicUsize,
     handlers: Mutex<Option<SharedRunHandlers>>,
     requests: Mutex<Vec<(ProviderRoute, Option<ProviderModel>)>>,
+    /// The level in each run's runtime configuration.
+    runtime_levels: Mutex<Vec<String>>,
 }
 
 impl Fake {
@@ -50,6 +52,7 @@ impl Fake {
             refreshes: AtomicUsize::new(0),
             handlers: Mutex::new(None),
             requests: Mutex::new(Vec::new()),
+            runtime_levels: Mutex::new(Vec::new()),
         })
     }
 
@@ -135,6 +138,10 @@ impl ProviderRuntime for Fake {
             .lock()
             .expect("lock")
             .push((request.route, request.model_descriptor));
+        self.runtime_levels
+            .lock()
+            .expect("lock")
+            .push(request.runtime.reasoning_level);
         Some(CancelToken::new())
     }
 }
@@ -712,7 +719,7 @@ fn stale_anthropic_selection_is_preserved_for_explicit_reconciliation() {
 }
 
 #[test]
-fn anthropic_routing_preserves_selected_effort_and_rejects_stale_preferences() {
+fn anthropic_routing_brings_a_level_to_what_the_model_offers_now() {
     let (_sandbox, _host, registry) = setup();
     let levels: Vec<Json> = ["high", "xhigh", "max"]
         .iter()
@@ -733,8 +740,12 @@ fn anthropic_routing_preserves_selected_effort_and_rejects_stale_preferences() {
     );
     registry.catalog().invalidate(ProviderId::Anthropic);
     registry.replace_runtime(fake.clone());
-    let failures = RecordingHandlers::new();
-    let send = |reasoning: &str| {
+    let send = |reasoning: &str, approval_surface| {
+        let handlers = RecordingHandlers::new();
+        let options = BackendRunOptions {
+            approval_surface,
+            ..run_options()
+        };
         registry
             .create_routed_provider(
                 ProviderRoute {
@@ -750,34 +761,135 @@ fn anthropic_routing_preserves_selected_effort_and_rejects_stale_preferences() {
                 None,
                 None,
             )
-            .run("Task", run_options(), failures.clone());
+            .run("Task", options, handlers.clone());
+        let notices = handlers
+            .events()
+            .into_iter()
+            .filter_map(|event| match event {
+                ProviderEvent::Progress(update) if update.id == "reasoning-level" => {
+                    Some(update.text)
+                }
+                _ => None,
+            });
+        (errors(&handlers), notices.collect::<Vec<_>>())
     };
-    send("max");
-    send("xhigh");
-    let efforts: Vec<_> = fake
-        .sent()
-        .iter()
-        .map(|sent| sent.0.reasoning.clone())
-        .collect();
-    assert_eq!(
-        efforts,
-        [Some("max".to_string()), Some("xhigh".to_string())]
-    );
-    send("ultra");
-    assert_eq!(fake.sent().len(), 2);
-    assert!(errors(&failures)[0].contains("does not advertise effort"));
-    for control in [
-        json!({ "kind": "fixed", "label": "Provider managed" }),
-        json!({ "kind": "unsupported" }),
-        json!({ "kind": "unknown" }),
+    let sent = || {
+        let sent = fake.sent();
+        (
+            sent.len(),
+            sent.last().and_then(|sent| sent.0.reasoning.clone()),
+        )
+    };
+    let quiet = (Vec::new(), Vec::new());
+    let moved = |text: &str| {
+        (
+            Vec::new(),
+            vec![format!("claude-test does not offer {text}")],
+        )
+    };
+
+    assert_eq!(send("max", None), quiet);
+    assert_eq!(sent(), (1, Some("max".to_string())));
+    assert_eq!(send("xhigh", None), quiet);
+    assert_eq!(sent(), (2, Some("xhigh".to_string())));
+    // What it does not offer becomes the nearest level.
+    let max_instead = moved("Ultra reasoning, so Max is used.");
+    assert_eq!(send("ultra", None), max_instead);
+    assert_eq!(sent(), (3, Some("max".to_string())));
+    let high_instead = moved("Low reasoning, so High is used.");
+    assert_eq!(send("low", None), high_instead);
+    assert_eq!(sent(), (4, Some("high".to_string())));
+    // The app has its own notice.
+    assert_eq!(send("low", Some(ApprovalSurface::Interactive)), quiet);
+    assert_eq!(sent(), (5, Some("high".to_string())));
+
+    // A name no provider uses is a mistake.
+    let (refused, _) = send("ludicrous", None);
+    assert!(refused[0].contains("does not advertise effort \"ludicrous\""));
+    assert_eq!(sent().0, 5);
+
+    let without = moved("Max reasoning, so its default is used.");
+    for (control, answer, level) in [
+        (
+            json!({ "kind": "fixed", "label": "Provider managed" }),
+            &without,
+            None,
+        ),
+        (json!({ "kind": "unsupported" }), &without, None),
+        // The levels it lists still count.
+        (json!({ "kind": "unknown" }), &quiet, Some("max")),
     ] {
         fake.discovery.lock().expect("lock").models = vec![claude(control)];
-        send("max");
-        assert_eq!(fake.sent().len(), 2);
+        assert_eq!(&send("max", None), answer);
+        assert_eq!(sent().1.as_deref(), level);
     }
-    send("");
-    assert_eq!(fake.sent().len(), 3);
-    assert_eq!(fake.sent()[2].0.reasoning, None);
+    assert_eq!(send("", None), quiet);
+    assert_eq!(sent(), (9, None));
+}
+
+/// The level a local run gets in its route and in its runtime configuration, on a model
+/// with the levels `low` and `medium`, while Codex's own configuration says `high`.
+fn local_run_levels(picked: Option<&str>) -> (Option<String>, String) {
+    let (_sandbox, host, registry) = setup();
+    let levels: Vec<Json> = ["low", "medium"]
+        .iter()
+        .map(|id| json!({ "id": id, "label": id, "description": null }))
+        .collect();
+    let fake = Fake::new(
+        ProviderId::Local,
+        ProviderBackendKind::LocalOpenaiCompatible,
+        vec![model(json!({
+            "id": "local-test", "modelId": "local-test", "label": "Local Test",
+            "reasoningControl": { "kind": "levels", "levels": levels, "default": "low", "transport": "parameter" }
+        }))],
+    );
+    let mut options = run_options();
+    options.runtime.reasoning_level = "high".into();
+    registry.catalog().invalidate(ProviderId::Local);
+    registry.replace_runtime(fake.clone());
+    registry.catalog().refresh(
+        fake.clone(),
+        &host,
+        &CatalogContext {
+            cwd: options.workspace_root.clone(),
+            local_backend: Some(LocalBackendId::LmStudio),
+            ..CatalogContext::default()
+        },
+    );
+    registry
+        .create_routed_provider(
+            ProviderRoute {
+                reasoning: picked.map(str::to_string),
+                ..ProviderRoute {
+                    local_backend: Some(LocalBackendId::LmStudio),
+                    ..route(
+                        ProviderId::Local,
+                        "local-test",
+                        ProviderBackendKind::LocalOpenaiCompatible,
+                    )
+                }
+            },
+            Arc::new(Fixture),
+            ProviderWorkspaceConfig::default(),
+            None,
+            None,
+        )
+        .run("Task", options, RecordingHandlers::new());
+    let route = fake.sent()[0].0.reasoning.clone();
+    let runtime = fake.runtime_levels.lock().expect("lock")[0].clone();
+    (route, runtime)
+}
+
+#[test]
+fn a_local_run_is_configured_with_the_settled_level_not_the_requested_one() {
+    let (route, runtime) = local_run_levels(Some("max"));
+    assert_eq!(route.as_deref(), Some("medium"));
+    assert_eq!(runtime, "medium");
+}
+
+#[test]
+fn a_local_run_without_a_level_does_not_take_codex_s_own() {
+    assert_eq!(local_run_levels(None), (None, String::new()));
 }
 
 fn verified_empty(
@@ -1077,4 +1189,255 @@ fn an_ambiguous_historical_vibe_alias_requires_explicit_reselection() {
         .run("hello", options, handlers.clone());
     assert!(fake.sent().is_empty());
     assert!(errors(&handlers)[0].contains("ambiguous"));
+}
+
+/// The notices about reasoning among the events of a run.
+fn reasoning_notices(handlers: &RecordingHandlers) -> Vec<String> {
+    handlers
+        .events()
+        .into_iter()
+        .filter_map(|event| match event {
+            ProviderEvent::Progress(update) if update.id == "reasoning-level" => Some(update.text),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn exec_says_that_the_claude_api_gets_no_level_for_a_model_nobody_described() {
+    let (_sandbox, _host, registry) = setup();
+    let fake = Fake::new(
+        ProviderId::Anthropic,
+        ProviderBackendKind::ClaudeCodeAuth,
+        vec![plain("claude-custom")],
+    );
+    registry.catalog().invalidate(ProviderId::Anthropic);
+    registry.replace_runtime(fake.clone());
+    let key = ProviderWorkspaceOverride {
+        api_key: Some("test-key".into()),
+        ..ProviderWorkspaceOverride::default()
+    };
+    let provider = registry.create_routed_provider(
+        ProviderRoute {
+            reasoning: Some("high".into()),
+            ..route(
+                ProviderId::Anthropic,
+                "claude-custom",
+                ProviderBackendKind::ClaudeCodeAuth,
+            )
+        },
+        Arc::new(Fixture),
+        ProviderWorkspaceConfig {
+            providers: Some([(ProviderId::Anthropic, key)].into_iter().collect()),
+            ..ProviderWorkspaceConfig::default()
+        },
+        None,
+        None,
+    );
+    let handlers = RecordingHandlers::new();
+    provider.run("task", run_options(), handlers.clone());
+    assert_eq!(
+        reasoning_notices(&handlers),
+        [
+            "Anthropic's API has not said which reasoning levels claude-custom offers, so its default is used."
+        ]
+    );
+    assert_eq!(fake.sent()[0].0.reasoning, None);
+}
+
+/// Codex, keeping the level of each run it is given.
+#[derive(Default)]
+struct Levels(Mutex<Vec<String>>);
+
+impl BackendProvider for Levels {
+    fn id(&self) -> &'static str {
+        "codex-subprocess"
+    }
+    fn label(&self) -> String {
+        "Levels".into()
+    }
+    fn description(&self) -> String {
+        "Levels".into()
+    }
+    fn auth_state(&self) -> BackendAuthState {
+        BackendAuthState::Delegated
+    }
+    fn auth_label(&self) -> String {
+        "Levels".into()
+    }
+    fn status_message(&self) -> String {
+        "Levels".into()
+    }
+    fn supports_models(&self, _model: &str) -> bool {
+        true
+    }
+    fn run(
+        &self,
+        _prompt: &str,
+        options: BackendRunOptions,
+        _handlers: SharedRunHandlers,
+    ) -> Option<CancelToken> {
+        self.0
+            .lock()
+            .expect("lock")
+            .push(options.runtime.reasoning_level);
+        None
+    }
+}
+
+#[test]
+fn a_codex_run_gets_a_level_the_model_offers_and_exec_says_so() {
+    let (_sandbox, _host, registry) = setup();
+    let levels = json!([{ "id": "low", "label": "Low" }, { "id": "high", "label": "High" }]);
+    let offered = model(json!({
+        "id": "gpt-test", "modelId": "gpt-test", "label": "gpt-test",
+        "reasoningControl": { "kind": "levels", "levels": levels, "default": "low", "transport": "parameter" }
+    }));
+    let fake = Fake::new(
+        ProviderId::Openai,
+        ProviderBackendKind::CodexCliAuth,
+        vec![offered],
+    );
+    registry.catalog().invalidate(ProviderId::Openai);
+    registry.replace_runtime(fake);
+    let codex = Arc::new(Levels::default());
+    let provider = registry.create_routed_provider(
+        ProviderRoute {
+            reasoning: Some("xhigh".into()),
+            ..route(
+                ProviderId::Openai,
+                "gpt-test",
+                ProviderBackendKind::CodexCliAuth,
+            )
+        },
+        codex.clone(),
+        ProviderWorkspaceConfig::default(),
+        None,
+        None,
+    );
+    let notices = |approval_surface| {
+        let mut options = run_options();
+        options.approval_surface = approval_surface;
+        options.runtime.reasoning_level = "xhigh".into();
+        let handlers = RecordingHandlers::new();
+        provider.run("task", options, handlers.clone());
+        reasoning_notices(&handlers)
+    };
+    assert_eq!(
+        notices(None),
+        ["gpt-test does not offer XHigh reasoning, so High is used."]
+    );
+    // The app says it itself.
+    assert!(notices(Some(ApprovalSurface::Interactive)).is_empty());
+    assert_eq!(*codex.0.lock().expect("lock"), ["high", "high"]);
+}
+
+/// What `exec` says and sends for `model` when only Claude Code's table knows it.
+#[test]
+fn exec_lowers_a_level_for_a_claude_model_that_only_the_table_knows() {
+    let (_sandbox, _host, registry) = setup();
+    let fake = Fake::new(
+        ProviderId::Anthropic,
+        ProviderBackendKind::ClaudeCodeAuth,
+        vec![plain("claude-opus-5-6")],
+    );
+    registry.catalog().invalidate(ProviderId::Anthropic);
+    registry.replace_runtime(fake.clone());
+    let provider = registry.create_routed_provider(
+        ProviderRoute {
+            reasoning: Some("xhigh".into()),
+            ..route(
+                ProviderId::Anthropic,
+                "claude-sonnet-4-6",
+                ProviderBackendKind::ClaudeCodeAuth,
+            )
+        },
+        Arc::new(Fixture),
+        ProviderWorkspaceConfig::default(),
+        None,
+        None,
+    );
+    let handlers = RecordingHandlers::new();
+    provider.run("task", run_options(), handlers.clone());
+    assert_eq!(
+        reasoning_notices(&handlers),
+        ["claude-sonnet-4-6 does not offer XHigh reasoning, so High is used."]
+    );
+    assert_eq!(fake.sent()[0].0.reasoning.as_deref(), Some("high"));
+}
+
+/// `ubume exec` with an API key: it asks for the list, then sends.
+#[test]
+fn exec_sends_the_claude_api_a_level_only_for_a_model_in_its_list() {
+    for (list, level) in [
+        (None, None),
+        (Some("claude-opus-5-6"), None),
+        (Some("claude-sonnet-4-6-20250929"), None),
+        (Some("claude-sonnet-4-6"), Some("high")),
+    ] {
+        let server = LoopbackServer::start(move |request| {
+            if request.path.starts_with("/v1/messages") {
+                let reply = json!({"content": [{"type": "text", "text": "Fine."}]});
+                return LoopbackResponse::json(200, &reply);
+            }
+            let Some(id) = list else {
+                return LoopbackResponse::text(500, "no list");
+            };
+            let effort = json!({"supported": true, "high": {"supported": true}});
+            LoopbackResponse::json(
+                200,
+                &json!({"data": [{"id": id, "capabilities": {"effort": effort}}], "has_more": false}),
+            )
+        });
+        let (_sandbox, mut host, _) = setup();
+        host.env.set("ANTHROPIC_API_KEY", "test-key");
+        host.env.set("ANTHROPIC_BASE_URL", server.url());
+        let registry = ProviderRegistry::new(host, Arc::new(SystemHttp), Arc::new(SystemClock));
+        registry.refresh_provider_models(ProviderId::Anthropic, CatalogContext::new("/tmp"));
+        let provider = registry.create_routed_provider(
+            ProviderRoute {
+                reasoning: Some("high".into()),
+                ..route(
+                    ProviderId::Anthropic,
+                    "claude-sonnet-4-6",
+                    ProviderBackendKind::ClaudeCodeAuth,
+                )
+            },
+            Arc::new(Fixture),
+            ProviderWorkspaceConfig::default(),
+            None,
+            None,
+        );
+        let handlers = RecordingHandlers::new();
+        provider.run("task", run_options(), handlers.clone());
+        let ended = |events: &[ProviderEvent]| {
+            !errors(&handlers).is_empty()
+                || events
+                    .iter()
+                    .any(|event| matches!(event, ProviderEvent::Response(_)))
+        };
+        for _ in 0..1000 {
+            if ended(&handlers.events()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(ended(&handlers.events()), "{list:?}");
+        let sent: Vec<Option<String>> = server
+            .requests()
+            .into_iter()
+            .filter(|request| request.path.starts_with("/v1/messages"))
+            .map(|request| {
+                request.json()["output_config"]["effort"]
+                    .as_str()
+                    .map(str::to_string)
+            })
+            .collect();
+        if level.is_some() {
+            assert_eq!(sent.len(), 1, "{list:?}: {:?}", errors(&handlers));
+        }
+        for effort in sent {
+            assert_eq!(effort.as_deref(), level, "{list:?}");
+        }
+    }
 }

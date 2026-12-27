@@ -5,6 +5,7 @@ pub mod schema;
 use std::sync::Arc;
 use std::time::Duration;
 
+use ubume_core::session::tool_details::ToolDetails;
 use ubume_core::{CancelToken, Host};
 use ubume_json::{Object, Value};
 
@@ -81,6 +82,8 @@ pub struct ToolOutput {
     pub content: Vec<ContentBlock>,
     /// What only the interface and the log get, such as the lines a write changed.
     pub meta: Option<Value>,
+    /// What only the tool knows of what its row shows: how it ended and what it changed.
+    pub details: ToolDetails,
     /// Messages the model gets with its next step.
     pub contexts: Vec<Message>,
     /// Whether the turn ends with this step.
@@ -149,36 +152,58 @@ impl From<String> for ToolError {
 
 /// The tools one agent has.
 #[derive(Clone, Default)]
-pub struct ToolSet(Vec<Arc<dyn Tool>>);
+pub struct ToolSet {
+    tools: Vec<Arc<dyn Tool>>,
+    /// Whether calls are logged with what their rows show, which Ubume has to ask for.
+    details: bool,
+}
 
 impl ToolSet {
     /// The given tools, in the order a model is told about them: by name.
     pub fn new(mut tools: Vec<Arc<dyn Tool>>) -> ToolSet {
         tools.sort_by(|left, right| left.schema().name.cmp(&right.schema().name));
-        ToolSet(tools)
+        ToolSet {
+            tools,
+            details: false,
+        }
+    }
+
+    /// These tools, with their calls logged with details or without.
+    pub fn with_details(mut self, details: bool) -> ToolSet {
+        self.details = details;
+        self
+    }
+
+    pub fn logs_details(&self) -> bool {
+        self.details
     }
 
     /// These tools and `tool`.
     pub fn with(&self, tool: Arc<dyn Tool>) -> ToolSet {
-        ToolSet::new(self.0.iter().cloned().chain([tool]).collect())
+        ToolSet::new(self.tools.iter().cloned().chain([tool]).collect()).with_details(self.details)
     }
 
     pub fn get(&self, name: &str) -> Option<&Arc<dyn Tool>> {
-        self.0.iter().find(|tool| tool.schema().name == name)
+        self.tools.iter().find(|tool| tool.schema().name == name)
     }
 
     pub fn schemas(&self) -> Vec<ToolSchema> {
-        self.0.iter().map(|tool| tool.schema().clone()).collect()
+        self.tools
+            .iter()
+            .map(|tool| tool.schema().clone())
+            .collect()
     }
 
     /// Only the tools `keep` accepts by name.
     pub fn restricted(&self, keep: impl Fn(&str) -> bool) -> ToolSet {
-        ToolSet(
-            self.0
+        ToolSet {
+            tools: self
+                .tools
                 .iter()
                 .filter(|tool| keep(&tool.schema().name))
                 .cloned()
                 .collect(),
-        )
+            details: self.details,
+        }
     }
 }

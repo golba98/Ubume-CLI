@@ -4,6 +4,9 @@
  * "default", catalogs that list aliases, odd casing, characters that fold to ASCII letters in
  * some case mappings, line separators, and diagnostics of the wrong type.
  *
+ * A saved level belongs to a model since the redesign, and without one there is none. So a level
+ * is only saved here together with the model that is being activated.
+ *
  * Run: bun parity/cli/app_providers_actions.ts
  */
 import { int, isolate, load, pick, rng, writeGolden } from "../lib.ts";
@@ -80,8 +83,10 @@ for (let index = 0; index < 1500; index += 1) {
   const config: Record<string, unknown> = {};
   if (maybe(0.7)) {
     const entry: Record<string, unknown> = {};
-    if (maybe(0.7)) entry.currentModel = pick(random, MODEL_IDS);
-    if (maybe(0.5)) entry.currentReasoning = pick(random, REASONING);
+    if (maybe(0.7)) {
+      entry.currentModel = pick(random, MODEL_IDS);
+      if (maybe(0.6)) entry.currentReasoning = pick(random, REASONING);
+    }
     config.providers = maybe(0.8) ? { [chosen.id]: entry } : { [pick(random, PROVIDERS)]: entry };
   }
   if (maybe(0.5)) {
@@ -90,7 +95,12 @@ for (let index = 0; index < 1500; index += 1) {
       modelId: pick(random, MODEL_IDS),
       backendKind: "unavailable",
     };
-    if (maybe(0.7)) route.reasoning = pick(random, REASONING);
+    const saved = (config.providers as Record<string, { currentModel?: string }> | undefined)?.[chosen.id];
+    const itsModel = saved?.currentModel ?? chosen.currentModel;
+    if (maybe(0.7) && (route.providerId !== chosen.id || maybe(0.8))) {
+      route.reasoning = pick(random, REASONING);
+      if (route.providerId === chosen.id) route.modelId = itsModel;
+    }
     config.activeRoute = route;
   }
   const discovery: Record<string, unknown> = { models: catalog() };
@@ -102,7 +112,7 @@ for (let index = 0; index < 1500; index += 1) {
     discovery,
     rejected: maybe(0.15),
     catalogMarksUnavailable: maybe(0.15),
-    sessionReasoningLevel: pick(random, REASONING),
+    sessionReasoningLevel: "",
   };
   activation.push({ input, output: actions.resolveProviderActivation(input) });
 }

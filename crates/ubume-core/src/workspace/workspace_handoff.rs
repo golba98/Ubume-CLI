@@ -3,6 +3,7 @@
 use std::process::{Command, ExitStatus, Stdio};
 
 use crate::process::command_runner::sys::{Signal, send_signal};
+use crate::process::start;
 use crate::workspace::launch_context::WorkspaceRelaunchPlan;
 use crate::workspace::workspace_files::node_fs_error;
 
@@ -70,8 +71,7 @@ pub fn run_workspace_handoff(
     for (name, value) in plan.env.iter() {
         command.env(name, value);
     }
-    let mut child = command
-        .spawn()
+    let mut child = start::spawn(&mut command)
         .map_err(|error| spawn_error_message(&error, &plan.executable))?;
     started(child.id());
     let status = child.wait().map_err(|error| error.to_string())?;

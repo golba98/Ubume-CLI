@@ -113,10 +113,7 @@ fn session(vision: bool) -> SessionContext {
             home: "/".into(),
         },
         cwd: "/".into(),
-        policy: SandboxPolicy {
-            mode: SandboxMode::ReadOnly,
-            workspace_root: "/".into(),
-        },
+        policy: SandboxPolicy::new(SandboxMode::ReadOnly, "/".into()),
         observations: Observations::default(),
         vision,
         approver: Arc::new(Nothing),

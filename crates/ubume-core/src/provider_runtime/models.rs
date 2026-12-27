@@ -2,15 +2,22 @@
 //! when discovery is unavailable, and the conversion to the Codex-style capability list
 //! older consumers read.
 
+use std::borrow::Cow;
+
 use ubume_json::Tri;
 
-use super::types::{ProviderModel, ProviderModelSource, ReasoningControl, ReasoningEffortSource};
+use super::claude_code_discovery::find_claude_model;
+use super::types::{
+    ProviderId, ProviderModel, ProviderModelSource, ReasoningControl, ReasoningEffortSource,
+    ReasoningTransport,
+};
 use crate::clock::Clock;
 use crate::config::settings::format_reasoning_label;
 use crate::models::codex_model_capabilities::{
     CodexModelCapabilities, CodexModelCapability, ModelCapabilitySource, ModelCapabilityStatus,
     ReasoningEffortCapability,
 };
+use crate::models::reasoning_control::ReasoningTool;
 
 const EFFORT_LEVELS: [(&str, &str, &str); 5] = [
     ("low", "Low", "Claude Code low effort."),
@@ -103,7 +110,7 @@ fn claude_family_and_version(lower: &str) -> Option<(&'static str, &str)> {
     None
 }
 
-/// The effort levels Claude Code documents for a model (as of 2026-10): a constraint of the
+/// The effort levels Claude Code documents for a model (as of 2026-12): a constraint of the
 /// model, not proof that the installed tool accepts the flag. Unknown versions return `None`
 /// instead of inheriting the newest model's levels, so native metadata is required.
 pub fn get_known_claude_code_effort(model_id: &str) -> Option<KnownClaudeCodeEffort> {
@@ -124,13 +131,13 @@ pub fn get_known_claude_code_effort(model_id: &str) -> Option<KnownClaudeCodeEff
         .collect();
     let version = version.as_str();
     let current = match family {
-        "fable" => matches!(version, "5" | "5.1"),
-        "opus" => matches!(version, "4.7" | "4.8" | "5" | "5.5"),
-        "sonnet" => matches!(version, "5" | "5.5"),
+        "fable" => matches!(version, "5" | "5.1" | "5.2"),
+        "opus" => matches!(version, "4.7" | "4.8" | "5" | "5.5" | "5.6"),
+        "sonnet" => matches!(version, "5" | "5.5" | "5.6"),
         _ => version == "5.5",
     };
     if current {
-        let default = if version == "5.5" {
+        let default = if matches!(version, "5.5" | "5.6") || (family, version) == ("fable", "5.2") {
             "medium"
         } else if family == "opus" && version == "4.7" {
             "xhigh"
@@ -215,24 +222,167 @@ fn is_runtime_source(source: Option<ProviderModelSource>) -> bool {
     )
 }
 
+/// Whether these are the models of a Claude route: the API names its provider, Claude Code's
+/// lists name a Claude family. No other provider does either.
+fn are_claude_models(models: &[ProviderModel]) -> bool {
+    models.iter().any(|model| {
+        model.provider_id == Some(ProviderId::Anthropic)
+            || (is_runtime_source(model.source)
+                || model.source == Some(ProviderModelSource::Fallback))
+                && model
+                    .family
+                    .as_deref()
+                    .is_some_and(|family| FAMILIES.contains(&family))
+    })
+}
+
+/// The entry of the list that is the Claude model `current`, under that name or another.
+fn listed_claude_model<'a>(
+    models: &'a [ProviderModel],
+    current: &str,
+) -> Option<&'a ProviderModel> {
+    let lower = current.to_lowercase();
+    let base = lower.strip_suffix("[1m]").unwrap_or(&lower);
+    find_claude_model(current, models).or_else(|| find_claude_model(base, models))
+}
+
+/// An entry for `current` from the table of what Claude Code offers, when it knows the model.
+fn table_claude_model(current: &str) -> Option<ProviderModel> {
+    let lower = current.to_lowercase();
+    let (family, version) = claude_family_and_version(&lower)?;
+    let known = get_known_claude_code_effort(current)?;
+    let version: Vec<&str> = version.split('-').filter(|part| part.len() < 8).collect();
+    let family_label = family[..1].to_uppercase() + &family[1..];
+    let mut entry = unnamed_claude_model(current);
+    entry.label = format!("Claude {family_label} {}", version.join("."));
+    let levels = get_claude_code_effort_levels(&known.levels);
+    entry.reasoning_control = Some(if levels.is_empty() {
+        ReasoningControl::Unsupported
+    } else {
+        entry.default_reasoning_level = Some(known.default.clone());
+        entry.supported_reasoning_levels = Some(levels.clone());
+        ReasoningControl::Levels {
+            levels,
+            r#default: known.default,
+            transport: ReasoningTransport::Parameter,
+        }
+    });
+    Some(entry)
+}
+
+/// An entry that says nothing about `current` but its name.
+fn unnamed_claude_model(current: &str) -> ProviderModel {
+    ProviderModel {
+        label: current.to_string(),
+        description: None,
+        canonical_id: None,
+        family: None,
+        ..fallback_model(current, "")
+    }
+}
+
+/// How the Claude model in use is known, for what is shown of it and for what a run of it is
+/// sent: the list's own entry, else, for Claude Code, the table. About a model its list does
+/// not have, the Claude API is told nothing.
+pub fn known_claude_model<'a>(
+    models: &'a [ProviderModel],
+    current: &str,
+    tool: ReasoningTool,
+) -> Option<Cow<'a, ProviderModel>> {
+    match listed_claude_model(models, current) {
+        Some(listed) => Some(Cow::Borrowed(listed)),
+        None if tool == ReasoningTool::ClaudeCode => table_claude_model(current).map(Cow::Owned),
+        None => None,
+    }
+}
+
+/// An entry for a Claude model in use that the list does not name, and whether to hide it
+/// because the list shows the same model under another name. `None` when nothing is missing.
+/// A saved choice outlives the lists it came from, and must stay described.
+fn claude_model_in_use(
+    models: &[ProviderModel],
+    current: &str,
+    tool: ReasoningTool,
+) -> Option<(ProviderModel, bool)> {
+    let claude = matches!(
+        tool,
+        ReasoningTool::ClaudeCode | ReasoningTool::AnthropicApi
+    );
+    if current.is_empty()
+        || !claude
+        || !(models.is_empty() || are_claude_models(models))
+        || models
+            .iter()
+            .any(|model| model.id == current || model.model_id == current)
+    {
+        return None;
+    }
+    let lower = current.to_lowercase();
+    let base = lower.strip_suffix("[1m]").unwrap_or(&lower);
+    let alias = base == "default" || FAMILIES.contains(&base);
+    if let Some(found) = listed_claude_model(models, current) {
+        let mut entry = found.clone();
+        entry.id = current.to_string();
+        entry.model_id = current.to_string();
+        return Some((entry, alias));
+    }
+    let mut entry = table_claude_model(current).unwrap_or_else(|| unnamed_claude_model(current));
+    if tool == ReasoningTool::AnthropicApi {
+        // The table is Claude Code's: its name for the model holds, its levels do not.
+        entry.reasoning_control = Some(ReasoningControl::Unknown);
+        entry.default_reasoning_level = None;
+        entry.supported_reasoning_levels = None;
+    }
+    Some((entry, false))
+}
+
 /// Presents provider models in the Codex capability shape older consumers read, without
 /// claiming that Codex discovered them. The model named `current_model`, or the first one
-/// when none is named, is the default.
+/// when none is named, is the default. Nothing is added to the list.
+///
+/// Use this for the list of a provider other than the one in use, where `current_model`
+/// belongs elsewhere. For the list of the provider whose model is in use, use
+/// [`route_models_to_codex_capabilities`].
 pub fn provider_models_to_codex_capabilities(
     models: &[ProviderModel],
     current_model: &str,
     clock: &dyn Clock,
 ) -> CodexModelCapabilities {
+    capabilities_of(models, None, current_model, clock)
+}
+
+/// [`provider_models_to_codex_capabilities`] for the provider whose model `model_in_use`
+/// is: a Claude model that the list does not name is added, so that it stays described.
+/// `tool` is what the model's prompts go to.
+/// Never pass another provider's model here: it would be listed as one of Claude's.
+pub fn route_models_to_codex_capabilities(
+    models: &[ProviderModel],
+    model_in_use: &str,
+    tool: ReasoningTool,
+    clock: &dyn Clock,
+) -> CodexModelCapabilities {
+    let added = claude_model_in_use(models, model_in_use, tool);
+    capabilities_of(models, added, model_in_use, clock)
+}
+
+fn capabilities_of(
+    models: &[ProviderModel],
+    added: Option<(ProviderModel, bool)>,
+    current_model: &str,
+    clock: &dyn Clock,
+) -> CodexModelCapabilities {
     let capabilities = models
         .iter()
+        .map(|model| (model, false))
+        .chain(added.iter().map(|(model, hidden)| (model, *hidden)))
         .enumerate()
-        .map(|(index, model)| CodexModelCapability {
+        .map(|(index, (model, hidden))| CodexModelCapability {
             id: model.id.clone(),
             model: model.model_id.clone(),
             label: model.label.clone(),
             description: model.description.clone(),
             available: model.available != Tri::Value(false),
-            hidden: false,
+            hidden,
             is_default: model.model_id == current_model || (current_model.is_empty() && index == 0),
             default_reasoning_level: model.default_reasoning_level.clone(),
             supported_reasoning_levels: model.supported_reasoning_levels.clone(),

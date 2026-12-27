@@ -5,6 +5,19 @@
  * Each case sets up a pending provider, an active route, saved settings, OpenAI capabilities,
  * provider errors, rejected models and (for Local) a server transaction, then reads what the
  * hook returns. The catalogs of the other providers are the built-in ones of an isolated home.
+ *
+ * Since the redesign a level belongs to the model it was picked for, and the level the picker
+ * starts from is Ubume's own rule. So every level saved here is saved with its model, and
+ * `modelPickerCurrentReasoning` is not recorded.
+ *
+ * For Codex (`openai`) `modelPickerCurrentModel` is not recorded either: the reference looks for
+ * it in a short list built into the program, not in the list it shows. Ubume looks in the shown
+ * list (tests in `reasoning_pickers.rs`). So where Codex has rejected a model this session,
+ * which decides the message about the picker, that message is not recorded either.
+ *
+ * Ubume also lists the Claude model in use when no list names it, which the reference does not.
+ * So an active Anthropic route here always names a built-in model; what Ubume adds has tests of
+ * its own.
  */
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
@@ -67,7 +80,6 @@ function scenario() {
   const activeRoute: Record<string, unknown> = {
     providerId: activeProvider,
     modelId: pick(random, poolFor(activeProvider)),
-    reasoning: pick(random, efforts),
     backendKind: backendKinds[activeProvider],
   };
   if (activeProvider === "local") activeRoute.localBackend = backend;
@@ -76,7 +88,6 @@ function scenario() {
     if (random() < 0.5) continue;
     const entry: Record<string, unknown> = {};
     if (random() < 0.7) entry.currentModel = pick(random, poolFor(id));
-    if (random() < 0.5) entry.currentReasoning = pick(random, efforts);
     if (random() < 0.6) {
       entry.models = Object.fromEntries(
         poolFor(id)
@@ -84,6 +95,8 @@ function scenario() {
           .map((model) => [model, { reasoningPreference: pick(random, efforts) }]),
       );
     }
+    const itsLevel = (entry.models as Record<string, { reasoningPreference: string }> | undefined)?.[entry.currentModel as string];
+    if (itsLevel) entry.currentReasoning = itsLevel.reasoningPreference;
     if (id === "local") {
       entry.localBackend = pick(random, ["lm-studio", "unsloth"]);
       if (random() < 0.6) entry.backends = { unsloth: { currentModel: "unsloth-saved", models: { "unsloth-saved": { reasoningPreference: "low" } } } };
@@ -177,6 +190,11 @@ function Harness(props: { context: Record<string, unknown> }) {
 const cases = [];
 for (let index = 0; index < 400; index++) {
   const input = scenario();
+  // After the scenario is drawn, so that every other case stays as it was.
+  const active = input.config.activeRoute as { providerId: string; modelId: string };
+  if (active.providerId === "anthropic" && !builtIn.anthropic!.includes(active.modelId)) {
+    active.modelId = builtIn.anthropic![0]!;
+  }
   const coordinator = new SelectionCoordinator();
   const route = input.config.activeRoute as { providerId: string; localBackend?: string };
   const connectionOf = (providerId: string) =>
@@ -229,7 +247,12 @@ for (let index = 0; index < 400; index++) {
   await settle();
   app.unmount();
   await settle();
-  cases.push({ input, output: JSON.parse(JSON.stringify(result)) });
+  const { modelPickerCurrentReasoning: _, ...output } = JSON.parse(JSON.stringify(result));
+  if ((input.pending ?? route.providerId) === "openai") {
+    delete output.modelPickerCurrentModel;
+    if (input.rejected.some((entry) => entry.providerId === "openai")) delete output.modelPickerEmptyMessage;
+  }
+  cases.push({ input, output });
 }
 
 writeGolden("cli", "app_models_picker.json", { cases });

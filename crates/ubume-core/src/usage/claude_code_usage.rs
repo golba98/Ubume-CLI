@@ -18,6 +18,9 @@ use crate::process::command_runner::{
 };
 use crate::process::output_capture::OutputCapture;
 use crate::process::process_validation::RealFiles;
+use crate::provider_runtime::claude_code_control::{
+    CLAUDE_CONTROL_ARGS, control_line, control_response, initialize_line,
+};
 use crate::provider_runtime::failures::pattern::JsRegex;
 use crate::time::Zone;
 use crate::usage::normalize::{
@@ -28,6 +31,9 @@ use crate::usage::types::{
     ProviderUsageSnapshot, UsageAccount, UsageAdapter, UsageBillingMode, UsageFact, UsageFactTone,
     UsageFreshness, UsageLimit, UsageLink, UsageRequestContext, UsageStatus, UsageUnit,
 };
+
+/// The arguments of the usage host.
+pub use crate::provider_runtime::claude_code_control::CLAUDE_CONTROL_ARGS as CLAUDE_USAGE_ARGS;
 
 /// How long the usage host may take to answer.
 const CLAUDE_USAGE_TIMEOUT_MS: f64 = 15_000.0;
@@ -47,23 +53,6 @@ pub fn claude_usage_link() -> UsageLink {
         url: CLAUDE_USAGE_LINK_URL.to_string(),
     }
 }
-
-/// The arguments that start Claude Code as an SDK host that never receives a user message: no
-/// tools, no MCP servers, no hooks and no saved session. Only control requests are sent.
-pub const CLAUDE_USAGE_ARGS: [&str; 12] = [
-    "-p",
-    "--input-format",
-    "stream-json",
-    "--output-format",
-    "stream-json",
-    "--verbose",
-    "--no-session-persistence",
-    "--strict-mcp-config",
-    "--tools",
-    "",
-    "--settings",
-    r#"{"disableAllHooks":true}"#,
-];
 
 /// The windows Claude Code reports, in the order they are shown: key, label and length in
 /// minutes.
@@ -380,13 +369,6 @@ pub struct ClaudeUsageRequestOptions {
     pub timeout_ms: Option<f64>,
 }
 
-/// One control request as a stream-json line.
-fn control_line(request_id: &str, request: Value) -> String {
-    let message =
-        json!({ "type": "control_request", "request_id": request_id, "request": request });
-    format!("{}\n", ubume_json::stringify(&message))
-}
-
 /// The exchange with the usage host, as its standard output arrives.
 #[derive(Default)]
 struct Exchange {
@@ -411,13 +393,7 @@ impl Exchange {
     }
 
     fn on_line(&mut self, raw: &str) {
-        let Ok(Value::Object(message)) = ubume_json::parse(raw) else {
-            return;
-        };
-        if message.get("type").and_then(Value::as_str) != Some("control_response") {
-            return;
-        }
-        let Some(response) = message.get("response").and_then(Value::as_object) else {
+        let Some(response) = control_response(raw) else {
             return;
         };
         let success = response.get("subtype").and_then(Value::as_str) == Some("success");
@@ -482,7 +458,7 @@ pub fn request_claude_get_usage(
     options: &ClaudeUsageRequestOptions,
     host: &Host,
 ) -> Result<ClaudeUsageOutcome, String> {
-    let args: Vec<String> = CLAUDE_USAGE_ARGS
+    let args: Vec<String> = CLAUDE_CONTROL_ARGS
         .iter()
         .map(|arg| arg.to_string())
         .collect();
@@ -504,10 +480,7 @@ pub fn request_claude_get_usage(
             cwd: options.cwd.clone(),
             timeout_ms: Some(options.timeout_ms.unwrap_or(CLAUDE_USAGE_TIMEOUT_MS)),
             signal: options.signal.clone(),
-            stdin_data: Some(control_line(
-                "ubume-init",
-                json!({ "subtype": "initialize" }),
-            )),
+            stdin_data: Some(initialize_line()),
             keep_stdin_open: true,
             // The control protocol is read from the stream; only a short stderr is reported.
             capture: OutputCapture::Bounded {
@@ -701,21 +674,6 @@ mod tests {
         ] {
             assert!(!UNSUPPORTED_PATTERN.is_match(error), "{error}");
         }
-    }
-
-    #[test]
-    fn control_requests_are_written_as_the_reference_writes_them() {
-        assert_eq!(
-            control_line("ubume-init", json!({ "subtype": "initialize" })),
-            "{\"type\":\"control_request\",\"request_id\":\"ubume-init\",\"request\":{\"subtype\":\"initialize\"}}\n"
-        );
-        assert_eq!(
-            control_line(
-                "ubume-usage",
-                json!({ "subtype": "get_usage", "skip_behaviors": true })
-            ),
-            "{\"type\":\"control_request\",\"request_id\":\"ubume-usage\",\"request\":{\"subtype\":\"get_usage\",\"skip_behaviors\":true}}\n"
-        );
     }
 
     #[test]
