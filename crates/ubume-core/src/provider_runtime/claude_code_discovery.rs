@@ -803,6 +803,23 @@ fn read_claude_settings(path: Option<&str>) -> Option<ClaudeSettingsInfo> {
     })
 }
 
+/// Whether the user's, the project's or the local settings file of the folder `cwd` sets the
+/// effort level in its `env`. Claude Code writes that over its environment, where it beats
+/// `--effort`.
+pub(super) fn claude_settings_force_effort(host: &Host, cwd: &str) -> bool {
+    [
+        default_claude_settings_path(host),
+        Some(host.join(&[cwd, ".claude", "settings.json"])),
+        Some(host.join(&[cwd, ".claude", "settings.local.json"])),
+    ]
+    .into_iter()
+    .any(|path| {
+        read_claude_settings(path.as_deref())
+            .and_then(|settings| settings.env)
+            .is_some_and(|env| env.contains_key("CLAUDE_CODE_EFFORT_LEVEL"))
+    })
+}
+
 /// The managed settings file Claude Code reads on `platform`.
 pub fn managed_claude_settings_path(host: &Host) -> String {
     if host.platform.is_windows() {

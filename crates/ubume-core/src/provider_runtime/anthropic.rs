@@ -20,8 +20,9 @@ use super::anthropic_discovery::{
 };
 use super::claude_code_discovery::{
     ClaudeCodeCapabilityDiscovery, ClaudeCodeModelSource, DiscoverClaudeCodeOptions,
-    claude_code_models_to_provider_models, discover_claude_code_capabilities, find_claude_model,
-    find_claude_model_index, has_whitespace_or_control,
+    claude_code_models_to_provider_models, claude_settings_force_effort,
+    discover_claude_code_capabilities, find_claude_model, find_claude_model_index,
+    has_whitespace_or_control,
 };
 use super::claude_permissions::{
     ClaudeApprovalBridge, ClaudeApprovalBridgeOptions, ClaudePermissionModeResolution, WriteLine,
@@ -47,6 +48,7 @@ use super::types::{
 };
 use crate::cancel::CancelToken;
 use crate::clock::{Clock, SystemClock};
+use crate::env::Platform;
 use crate::executables::executable_resolver::{
     build_claude_spawn_spec, default_run_command, reset_claude_executable_cache_for_tests,
 };
@@ -660,6 +662,20 @@ impl AnthropicRuntime {
             args.extend(["--model".to_string(), model]);
         }
         if let Some(effort) = effort_arg {
+            // Only `--settings` is applied above the settings files.
+            if claude_settings_force_effort(&self.inner.host, &request.workspace_root) {
+                let mut env = Object::new();
+                env.insert(
+                    "CLAUDE_CODE_EFFORT_LEVEL".into(),
+                    Value::String(effort.clone()),
+                );
+                let mut settings = Object::new();
+                settings.insert("env".into(), Value::Object(env));
+                args.extend([
+                    "--settings".to_string(),
+                    ubume_json::stringify(&Value::Object(settings)),
+                ]);
+            }
             args.extend(["--effort".to_string(), effort]);
         }
         args.extend([
@@ -1703,6 +1719,7 @@ impl ClaudeRun {
                 runtime.build_claude_code_plain_text_args(&attempt_request)?
             }
         };
+        let args = without_forced_effort_for_batch(args, &run.executable, host.platform);
         let spawn = build_claude_spawn_spec(&run.executable, &args, host)?;
         let host_approvals =
             mode == AttemptMode::StreamJson && runtime.claude_uses_host_approvals(&attempt_request);
@@ -2181,6 +2198,23 @@ impl ProviderRuntime for AnthropicRuntime {
     }
 }
 
+/// `args` without `--settings` where Claude Code is a Windows batch file: `cmd.exe` cannot be
+/// handed the quotes of its JSON, and the whole run would be refused.
+fn without_forced_effort_for_batch(
+    mut args: Vec<String>,
+    executable: &str,
+    platform: Platform,
+) -> Vec<String> {
+    let lower = executable.to_lowercase();
+    if platform.is_windows()
+        && (lower.ends_with(".cmd") || lower.ends_with(".bat"))
+        && let Some(at) = args.iter().position(|arg| arg == "--settings")
+    {
+        args.drain(at..(at + 2).min(args.len()));
+    }
+    args
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2212,5 +2246,22 @@ mod tests {
             ),
             r#"Claude Code command args: ["claude","-p","<prompt redacted: 8 chars>"]"#
         );
+    }
+
+    #[test]
+    fn a_windows_batch_file_is_not_handed_json() {
+        let args = || {
+            ["-p", "--settings", "{}", "--effort", "high"]
+                .map(String::from)
+                .to_vec()
+        };
+        let kept =
+            |executable, platform| without_forced_effort_for_batch(args(), executable, platform);
+        assert_eq!(
+            kept("claude.CMD", Platform::Win32),
+            ["-p", "--effort", "high"]
+        );
+        assert_eq!(kept("claude.exe", Platform::Win32), args());
+        assert_eq!(kept("claude.cmd", Platform::Linux), args());
     }
 }

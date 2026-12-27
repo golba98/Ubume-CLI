@@ -3238,3 +3238,58 @@ fn a_refused_level_is_the_one_that_was_sent() {
     assert!(error.contains("rejected effort \"high\""), "{error}");
     assert_eq!(effort_levels(&runtime.discover_models().models[0]), ["low"]);
 }
+
+#[test]
+fn a_picked_level_beats_the_one_in_claude_codes_settings() {
+    let sandbox = Sandbox::new();
+    let runtime = sandbox.runtime(sandbox.host(None), 0.0);
+    let picked = request(
+        &sandbox,
+        &json!({ "route": {
+            "providerId": "anthropic", "modelId": "claude-sonnet-4-20250514",
+            "backendKind": "claude-code-auth", "reasoning": "high",
+        }}),
+    );
+    let unpicked = request(
+        &sandbox,
+        &json!({ "route": {
+            "providerId": "anthropic", "modelId": "claude-sonnet-4-20250514",
+            "backendKind": "claude-code-auth",
+        }}),
+    );
+    let settings_of = |args: Vec<String>| {
+        let at = args.iter().position(|arg| arg == "--settings")?;
+        // In front of the `--` that ends the options.
+        let end = args
+            .iter()
+            .position(|arg| arg == "--")
+            .unwrap_or(args.len());
+        assert!(at + 1 < end, "{args:?}");
+        Some(args[at + 1].clone())
+    };
+    let command_lines = |request: &ProviderChatRequest| {
+        [
+            runtime.build_claude_code_args(request).unwrap(),
+            runtime.build_claude_code_plain_text_args(request).unwrap(),
+        ]
+        .map(&settings_of)
+    };
+    assert_eq!(command_lines(&picked), [None, None]);
+    let env = r#"{"env":{"CLAUDE_CODE_EFFORT_LEVEL":"low"}}"#;
+    let forced = Some(r#"{"env":{"CLAUDE_CODE_EFFORT_LEVEL":"high"}}"#.to_string());
+    for file in [
+        format!("{}/home/.claude/settings.json", sandbox.root),
+        format!("{}/.claude/settings.json", sandbox.project()),
+        format!("{}/.claude/settings.local.json", sandbox.project()),
+    ] {
+        std::fs::create_dir_all(std::path::Path::new(&file).parent().unwrap()).unwrap();
+        std::fs::write(&file, env).unwrap();
+        assert_eq!(
+            command_lines(&picked),
+            [forced.clone(), forced.clone()],
+            "{file}"
+        );
+        assert_eq!(command_lines(&unpicked), [None, None], "{file}");
+        std::fs::remove_file(&file).unwrap();
+    }
+}
