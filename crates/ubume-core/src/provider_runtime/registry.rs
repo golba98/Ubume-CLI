@@ -1468,7 +1468,10 @@ impl RoutedProvider {
             .moved_notice(&route.model_id, &requested, &level)
             .or_else(|| {
                 // `ubume exec` has just asked for the list, so nothing more is on its way.
-                let unsent = known.is_unknown() && !requested.is_empty() && level.is_empty();
+                // Only the Claude API: the others are as silent as before.
+                let unsent = tool == ReasoningTool::AnthropicApi
+                    && known.is_unknown()
+                    && !requested.is_empty();
                 unsent
                     .then(|| known.no_choice(tool, &route.model_id, ""))
                     .flatten()
