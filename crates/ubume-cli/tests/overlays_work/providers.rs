@@ -37,14 +37,36 @@ fn allowed(answer: &ToolApprovalResult) -> bool {
     }
 }
 
-/// The provider a scenario names: `writer`, `gated`, `approving` or `approving-twice`. The
-/// gate is the file a gated run waits for.
+/// A report about a call: running, or finished with a summary and an output.
+fn activity(id: &str, command: &str, finished: Option<(&str, &str)>) -> RunToolActivity {
+    RunToolActivity {
+        authorization: None,
+        id: id.to_string(),
+        command: command.to_string(),
+        status: if finished.is_some() {
+            ToolStatus::Completed
+        } else {
+            ToolStatus::Running
+        },
+        started_at: START,
+        completed_at: finished.map_or(Tri::Absent, |_| Tri::Value(START)),
+        summary: finished.map_or(Tri::Absent, |(summary, _)| Tri::Value(summary.to_string())),
+        output: finished.map(|(_, output)| output.to_string()),
+        output_truncated: None,
+        stream_seq: None,
+        details: Default::default(),
+    }
+}
+
+/// The provider a scenario names: `writer`, `gated`, `approving`, `approving-twice`, or
+/// `refusing`, which asks about a call and reports any answer as that call's ordinary result.
+/// The gate is the file a gated run waits for.
 pub fn provider(kind: &str, gate: PathBuf) -> Option<Arc<Scripted>> {
     let runs = Arc::new(AtomicUsize::new(0));
     let kind = kind.to_string();
     match kind.as_str() {
         "none" => None,
-        "writer" | "gated" | "approving" | "approving-twice" => {
+        "writer" | "gated" | "approving" | "approving-twice" | "refusing" => {
             Some(Scripted::new(move |_, options, handlers, token| {
                 let run = runs.fetch_add(1, Ordering::SeqCst) + 1;
                 let notes = PathBuf::from(&options.workspace_root).join("notes.txt");
@@ -75,31 +97,25 @@ pub fn provider(kind: &str, gate: PathBuf) -> Option<Arc<Scripted>> {
                             stringify(&Value::Array(listed))
                         )));
                     }
-                    _ => {
-                        let activity = |status, finished: bool| RunToolActivity {
-                            authorization: None,
-                            id: "tool-1".to_string(),
-                            command: "cat keep.txt".to_string(),
-                            status,
-                            started_at: START,
-                            completed_at: if finished {
-                                Tri::Value(START)
-                            } else {
-                                Tri::Absent
-                            },
-                            summary: if finished {
-                                Tri::Value("Read keep.txt".to_string())
-                            } else {
-                                Tri::Absent
-                            },
-                            output: finished.then(|| "keep\n".to_string()),
-                            output_truncated: None,
-                            stream_seq: None,
-                            details: Default::default(),
+                    "refusing" => {
+                        let mut request = approval_request(1);
+                        request.tool_use_id = Some("call-1".to_string());
+                        let report = |finished| {
+                            let call = activity("call-1", "write notes.txt", finished);
+                            handlers.event(ProviderEvent::ToolActivity(call));
                         };
+                        report(None);
+                        handlers.tool_approval(request, token);
+                        // Some report the end of a call more than once.
+                        report(Some(("Not allowed", "The user said no.")));
+                        report(Some(("Not allowed", "The user said no.")));
+                        handlers.event(ProviderEvent::Response("I may not.".to_string()));
+                    }
+                    _ => {
                         handlers.event(ProviderEvent::ToolActivity(activity(
-                            ToolStatus::Running,
-                            false,
+                            "tool-1",
+                            "cat keep.txt",
+                            None,
                         )));
                         let text = if run == 1 {
                             "line one\nline two\nline three\n".to_string()
@@ -108,8 +124,9 @@ pub fn provider(kind: &str, gate: PathBuf) -> Option<Arc<Scripted>> {
                         };
                         let _ = std::fs::write(&notes, text);
                         handlers.event(ProviderEvent::ToolActivity(activity(
-                            ToolStatus::Completed,
-                            true,
+                            "tool-1",
+                            "cat keep.txt",
+                            Some(("Read keep.txt", "keep\n")),
                         )));
                         handlers
                             .event(ProviderEvent::AssistantDelta("Working on it. ".to_string()));

@@ -833,6 +833,17 @@ fn on_tool_activity(app: &mut App, cx: &mut Cx<App>, run_id: i64, mut activity: 
         return;
     };
     mark_external_cli_ready(app);
+    // A no is final: what comes after it for the call is the refusal, which some providers
+    // report as an ordinary result.
+    let refused = session
+        .borrow()
+        .observed_tools
+        .get(&activity.id)
+        .is_some_and(|earlier| earlier.authorization == Some(ToolAuthorization::Denied));
+    if refused && activity.authorization.is_none() {
+        activity.authorization = Some(ToolAuthorization::Denied);
+        activity.status = ToolStatus::Failed;
+    }
     if let Some(capture) = app
         .state
         .active_run_capture
