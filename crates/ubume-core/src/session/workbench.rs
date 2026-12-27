@@ -6,6 +6,7 @@
 //! transcript inspection view.
 
 use std::collections::HashMap;
+use ubume_text::js;
 
 use ubume_text::sanitize::sanitize_terminal_output;
 
@@ -157,17 +158,26 @@ pub fn inspection_entries(events: &[TimelineEvent], zone: Zone) -> Vec<Inspectio
                     }
                 }));
             }
-            TimelineEvent::Shell(shell) => entries.push(InspectionEntry {
-                id: format!("shell-{}", shell.id),
-                title: format!("{time} · {} · {}", shell.status, shell.command),
-                details: joined(
-                    shell
-                        .lines
-                        .iter()
-                        .chain(&shell.stderr_lines)
-                        .map(String::as_str),
-                ),
-            }),
+            TimelineEvent::Shell(shell) => {
+                let lost = match shell.earlier_lines {
+                    0 => None,
+                    1 => Some("[1 earlier line was not kept]".to_string()),
+                    lines => Some(format!(
+                        "[{} earlier lines were not kept]",
+                        js::to_locale_string_en_us(lines as f64)
+                    )),
+                };
+                entries.push(InspectionEntry {
+                    id: format!("shell-{}", shell.id),
+                    title: format!("{time} · {} · {}", shell.status, shell.command),
+                    details: joined(
+                        lost.iter()
+                            .chain(&shell.lines)
+                            .chain(&shell.stderr_lines)
+                            .map(String::as_str),
+                    ),
+                });
+            }
             TimelineEvent::System(notice) => entries.push(InspectionEntry {
                 id: format!("system-{}", notice.id),
                 title: format!("{time} · {}", notice.title),
