@@ -813,12 +813,12 @@ pub(super) fn claude_settings_forced_effort(host: &Host, cwd: &str) -> Option<St
         Some(host.join(&[cwd, ".claude", "settings.local.json"])),
     ]
     .into_iter()
-    .filter_map(|path| {
+    .rev()
+    .find_map(|path| {
         let env = read_claude_settings(path.as_deref())?.env?;
         let level = env.get("CLAUDE_CODE_EFFORT_LEVEL")?;
         Some(level.as_str().unwrap_or_default().to_string())
     })
-    .last()
 }
 
 /// The managed settings file Claude Code reads on `platform`.
