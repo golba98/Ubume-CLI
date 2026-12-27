@@ -191,10 +191,27 @@ fn chat_ids(sandbox: &Sandbox) -> Vec<String> {
     found.into_iter().map(|(_, id)| id).collect()
 }
 
+/// The reference saves the level of Codex's `config.toml` with a chat, and lists it; Ubume saves only a level
+/// somebody picked, and no Codex chat here has one. Takes that one key out of what the
+/// reference wrote.
+fn without_inherited_level(saved: &str) -> String {
+    Regex::new(
+        r#"("providerId":\s*"openai",\s*"modelId":\s*"[^"]*",\s*"backendKind":\s*"codex-cli-auth",)\s*"reasoning":\s*"high",(\s*"messageCount")"#,
+    )
+    .expect("a pattern")
+    .replace_all(saved, "$1$2")
+    .into_owned()
+}
+
 /// The scenario whose model has no level anyone could pick.
 const NO_LEVELS: &str = "agy provider failure";
 
-fn tree(sandbox: &Sandbox, names: &Names, no_levels: bool) -> BTreeMap<String, String> {
+fn tree(
+    sandbox: &Sandbox,
+    names: &Names,
+    no_levels: bool,
+    reference: bool,
+) -> BTreeMap<String, String> {
     fn walk(dir: &Path, root: &Path, out: &mut Vec<std::path::PathBuf>) {
         let Ok(entries) = fs::read_dir(dir) else {
             return;
@@ -243,6 +260,9 @@ fn tree(sandbox: &Sandbox, names: &Names, no_levels: bool) -> BTreeMap<String, S
                     &format!(r#""reasoningLevel": "{level}""#),
                 );
             }
+            if reference {
+                text = without_inherited_level(&text);
+            }
             settle_events(text)
         };
         tree.entry(relative)
@@ -287,9 +307,16 @@ fn execute(program: Program, scenario: &Scenario) -> Outcome {
         (scenario.script)(&mut run)
     };
     let names = Names::of(&sandbox, &url);
+    let reference = matches!(program, Program::Reference(_));
     let runs = finished
         .iter()
-        .map(|run| (run.code, names.apply(&run.stdout), names.apply(&run.stderr)))
+        .map(|run| {
+            let mut stdout = names.apply(&run.stdout);
+            if reference {
+                stdout = without_inherited_level(&stdout);
+            }
+            (run.code, stdout, names.apply(&run.stderr))
+        })
         .collect();
     let requests = server
         .iter()
@@ -305,7 +332,7 @@ fn execute(program: Program, scenario: &Scenario) -> Outcome {
         .collect();
     Outcome {
         runs,
-        files: tree(&sandbox, &names, scenario.name == NO_LEVELS),
+        files: tree(&sandbox, &names, scenario.name == NO_LEVELS, reference),
         requests,
     }
 }
