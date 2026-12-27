@@ -285,6 +285,19 @@ fn loosen(path: &str, content: &str) -> String {
     }
 }
 
+/// The reference saves the level of Codex's `config.toml`, here `high`, with a chat; Ubume saves
+/// only a level somebody picked, and no Codex chat of these scenarios had one. Takes that one key
+/// out of what the reference recorded, in a saved chat's metadata only: a route is followed by no
+/// message count.
+fn without_inherited_level(want: &str) -> String {
+    Regex::new(
+        r#"("providerId":\s*"openai",\s*"modelId":\s*"[^"]*",\s*"backendKind":\s*"codex-cli-auth",)\s*"reasoning":\s*"high",(\s*"messageCount")"#,
+    )
+    .expect("a valid pattern")
+    .replace_all(want, "$1$2")
+    .into_owned()
+}
+
 struct Context<'a> {
     root: &'a Path,
     bin: &'a Path,
@@ -564,7 +577,9 @@ fn run_scenario(
             report.check(
                 || label(&format!("stdout of {argv:?}")),
                 stdout,
-                owners_of_this_system(&expected.stdout.clone().unwrap_or_default()),
+                without_inherited_level(&owners_of_this_system(
+                    &expected.stdout.clone().unwrap_or_default(),
+                )),
             );
             report.check(
                 || label(&format!("stderr of {argv:?}")),
@@ -587,7 +602,7 @@ fn run_scenario(
                     report.check(
                         || label(&format!("content of {path}")),
                         loosen(path, content),
-                        loosen(path, want),
+                        loosen(path, &without_inherited_level(want)),
                     );
                 }
             }
