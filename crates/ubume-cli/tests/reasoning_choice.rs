@@ -24,10 +24,11 @@ use ubume_core::Host;
 use ubume_core::models::reasoning_control::KnownReasoning;
 use ubume_core::provider_launcher::types::{ProviderId, ProviderPickerAction};
 use ubume_core::provider_launcher::workspace_config::get_provider_workspace_config_file;
+use ubume_core::provider_runtime::antigravity::parse_agy_models_output;
 use ubume_core::provider_runtime::types::{ProviderBackendKind, ProviderModel};
 use ubume_core::workspace::conversation_store::{ConversationMessage, ConversationMessageRole};
 use ubume_core::workspace::workspace_root::resolve_workspace_root;
-use ubume_testkit::IsolatedEnv;
+use ubume_testkit::{IsolatedEnv, LoopbackResponse, LoopbackServer};
 
 /// A home whose saved provider settings are `providers`.
 fn home(providers: &str) -> (IsolatedEnv, Host) {
@@ -365,4 +366,124 @@ fn a_chat_saves_the_level_that_was_picked_and_no_other() {
     pick(&mut app, "low");
     save_active_conversation(&mut app);
     assert_eq!(saved_level(&app).as_deref(), Some("low"));
+}
+
+/// An LM Studio with one loaded model. It is a server rather than a `FakeRuntime`, because
+/// "Use in Ubume" asks the server itself and no runtime.
+fn lm_studio() -> LoopbackServer {
+    let listed = ubume_json::json!({"models": [{
+        "type": "llm",
+        "key": "gpt-oss",
+        "max_context_length": 8192,
+        "loaded_instances": [{"id": "gpt-oss", "config": {"context_length": 8192}}]
+    }]});
+    let served = ubume_json::json!({"data": [{"id": "gpt-oss"}]});
+    LoopbackServer::start(move |request| match request.path.as_str() {
+        "/api/v1/models" => LoopbackResponse::json(200, &listed),
+        "/v1/models" => LoopbackResponse::json(200, &served),
+        _ => LoopbackResponse::text(404, "not found"),
+    })
+}
+
+/// The app with every provider reporting levels of its own. Codexa Native reports none.
+fn every_provider(host: &Host) -> App {
+    let mut app = usual(host, &[]);
+    let antigravity = parse_agy_models_output(
+        "gemini-3-pro-low    Gemini 3 Pro (Low)\ngemini-3-pro-high   Gemini 3 Pro (High)\n",
+    );
+    let others = [
+        (
+            ProviderId::Google,
+            ProviderBackendKind::AntigravityCliAuth,
+            antigravity,
+        ),
+        (
+            ProviderId::Mistral,
+            ProviderBackendKind::MistralVibeCliAuth,
+            vec![with_levels(
+                "devstral",
+                &["off", "low", "high"],
+                Some("high"),
+            )],
+        ),
+        (
+            ProviderId::CodexaNative,
+            ProviderBackendKind::CodexaNativePytorch,
+            vec![app_models::model("codexa-small")],
+        ),
+    ];
+    for (provider, kind, models) in others {
+        FakeRuntime::new(provider, kind, models, move |_| Ok(ready(provider, kind)))
+            .install(&app.services.registry);
+    }
+    app.state.registry_nonce.update(|nonce| nonce + 1);
+    app.commit();
+    app
+}
+
+#[test]
+fn every_provider_keeps_its_own_level_there_and_back() {
+    use ProviderId::{Anthropic, CodexaNative, Google, Local, Mistral, Openai};
+    let server = lm_studio();
+    let (_sandbox, host) = home(&format!(
+        r#"{{"providers":{{"local":{{"localBackend":"lm-studio","baseUrl":"{}/v1",
+            "models":{{"gpt-oss":{{"supportsReasoningEffort":true}}}}}}}}}}"#,
+        server.url()
+    ));
+    // Without it Codex starts on a model the fake list does not have, and says so.
+    write(
+        &format!("{}/config.toml", host.env.get("CODEX_HOME").expect("set")),
+        "model = \"gpt-5\"\n",
+    );
+    // Each provider with the model chosen there, the level then picked and the model that
+    // runs after that. Codexa Native offers none to pick. Antigravity's level is part of the
+    // model's name: the first run goes to the chosen name with nothing beside it, and picking
+    // another level changes the model.
+    let providers = [
+        (Openai, "gpt-5", Some("high"), "gpt-5"),
+        (Anthropic, "opus", Some("max"), "opus"),
+        (Google, "gemini-3-pro-high", Some("low"), "gemini-3-pro-low"),
+        (Mistral, "devstral", Some("off"), "devstral"),
+        (Local, "gpt-oss", Some("medium"), "gpt-oss"),
+        (CodexaNative, "codexa-small", None, "codexa-small"),
+    ];
+
+    let mut app = every_provider(&host);
+    for (provider, model, level, picked_model) in providers {
+        switch_provider(&mut app, provider);
+        // Chosen, not only started with, so that it is the provider's saved model.
+        switch_model(&mut app, model);
+        assert_eq!(app.derived.active_route.provider_id, provider);
+        // Nothing is carried over from the provider before.
+        assert_eq!(next_run(&app), runs(model, ""), "{provider:?}");
+        if let Some(level) = level {
+            pick(&mut app, level);
+        }
+        assert_eq!(
+            next_run(&app),
+            runs(picked_model, level.unwrap_or_default()),
+            "{provider:?}"
+        );
+    }
+
+    let there_and_back = |app: &mut App| {
+        for (provider, _, level, model) in providers.iter().rev().chain(&providers) {
+            switch_provider(app, *provider);
+            assert_eq!(app.derived.active_route.provider_id, *provider);
+            assert_eq!(
+                next_run(app),
+                runs(model, level.unwrap_or_default()),
+                "{provider:?}"
+            );
+        }
+        let said = contents(app, "system");
+        assert!(
+            !said.iter().any(|text| text.contains("does not offer")),
+            "{said:?}"
+        );
+        assert_eq!(contents(app, "error"), Vec::<String>::new());
+    };
+    there_and_back(&mut app);
+    drop(app);
+    there_and_back(&mut every_provider(&host));
 }
