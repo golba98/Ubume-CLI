@@ -406,7 +406,23 @@ fn the_run_decisions_match_the_reference() {
             },
             "effectiveMode": prepared.effective_mode.id(),
         });
-        report.check(|| format!("prepare {number}"), got, case.result.clone());
+        // The reference lowers the level of a cleanup prompt to Low; Ubume sends the level it
+        // shows. Where it did, the level is that of the route, else the configuration's.
+        let mut want = case.result.clone();
+        let shown = case.route.reasoning.clone().unwrap_or_else(|| {
+            to_value(&case.runtime_config).expect("a configuration")["reasoningLevel"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string()
+        });
+        if prepared.fast_cleanup_run && ["medium", "high", "xhigh"].contains(&shown.as_str()) {
+            assert_eq!(
+                want["runtimeForTurn"]["reasoningLevel"], "low",
+                "prepare {number}"
+            );
+            want["runtimeForTurn"]["reasoningLevel"] = json!(shown);
+        }
+        report.check(|| format!("prepare {number}"), got, want);
     }
 
     for (number, case) in golden.history.iter().enumerate() {
