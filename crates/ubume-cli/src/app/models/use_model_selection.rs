@@ -150,7 +150,7 @@ pub fn set_reasoning_with_notice(app: &mut App, _cx: &mut Cx<App>, level: &str) 
     let route = app.derived.active_route.clone();
     let known = KnownReasoning::from(app.derived.model_capability());
     let label = known.label(level);
-    if let Some(refusal) = known.refusal(route.provider_id, &route.model_id, level) {
+    if let Some(refusal) = known.refusal(app.derived.reasoning_tool, &route.model_id, level) {
         app.append_event(Notice::Error, "Reasoning unavailable", &refusal);
         return;
     }
@@ -476,6 +476,7 @@ fn start(app: &mut App, cx: &mut Cx<App>, mut selection: Selection) {
     let provider = selection.provider;
     let model = selection.model.clone();
     // Step 2: what the model makes of the picked reasoning.
+    let mut backend_kind = selection.route.backend_kind;
     let route_capabilities: Option<CodexModelCapabilities> = if provider == ProviderId::Openai {
         app.state.model_capabilities.get().clone()
     } else {
@@ -492,6 +493,7 @@ fn start(app: &mut App, cx: &mut Cx<App>, mut selection: Selection) {
                 .discover_provider_models(provider, None)
                 .into_result()
         };
+        backend_kind = discovery.backend_kind;
         Some(route_models_to_codex_capabilities(
             &discovery.models,
             &model,
@@ -499,7 +501,14 @@ fn start(app: &mut App, cx: &mut Cx<App>, mut selection: Selection) {
         ))
     };
     let capability = find_model_capability(route_capabilities.as_ref(), &model);
-    let level = KnownReasoning::from(capability).settle(provider, &selection.picked);
+    let tool = app.services.registry.reasoning_tool(
+        &ProviderRoute {
+            backend_kind,
+            ..selection.route.clone()
+        },
+        selection.provider_config.as_ref(),
+    );
+    let level = KnownReasoning::from(capability).settle(tool, &selection.picked);
     selection.route.reasoning = Some(level);
 
     // Step 3: validate with the provider.

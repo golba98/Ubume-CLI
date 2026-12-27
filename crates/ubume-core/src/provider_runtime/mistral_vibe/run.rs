@@ -39,13 +39,12 @@ use crate::host::Host;
 use crate::latch::Latch;
 use crate::models::codex_model_capabilities::ReasoningEffortCapability;
 use crate::models::model_selection::resolve_catalog_model;
-use crate::models::reasoning_control::KnownReasoning;
+use crate::models::reasoning_control::{KnownReasoning, ReasoningTool};
 use crate::process::command_runner::{
     CommandResult, CommandSpec, CommandStatus, CommandStreamHandlers, RunningCommand, StdinHandle,
     run_command,
 };
 use crate::process::process_validation::RealFiles;
-use crate::provider_launcher::types::ProviderId;
 use crate::providers::run_control::RunControl;
 use crate::providers::types::{BackendProgressUpdate, ProviderEvent, SharedRunHandlers};
 use crate::session::conversation::format_conversation_history;
@@ -268,7 +267,7 @@ fn vibe_spawn(
     let used = if picked.is_empty() {
         String::new()
     } else {
-        known.settle(ProviderId::Mistral, picked)
+        known.settle(ReasoningTool::MistralVibe, picked)
     };
     let notice = known.moved_notice(model_id, picked, &used);
     let selected = Some(used).filter(|level| !level.is_empty());

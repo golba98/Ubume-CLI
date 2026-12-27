@@ -11,6 +11,7 @@ use ubume_core::models::codex_model_capabilities::{
     get_selectable_model_capabilities,
 };
 use ubume_core::models::model_catalog::{CatalogContext, provider_connection_key};
+use ubume_core::models::reasoning_control::ReasoningTool;
 use ubume_core::models::selection_coordinator::SelectedModelStatus;
 use ubume_core::provider_launcher::local_connection::local_backend_settings;
 use ubume_core::provider_launcher::registry::find_provider;
@@ -24,7 +25,7 @@ use ubume_core::provider_runtime::models::{
     provider_models_to_codex_capabilities, route_models_to_codex_capabilities,
 };
 use ubume_core::provider_runtime::types::{
-    ProviderBackendKind, ProviderModelDiscoveryResult, RouteReadiness,
+    ProviderBackendKind, ProviderModelDiscoveryResult, ProviderRoute, RouteReadiness,
 };
 
 use crate::app::App;
@@ -34,6 +35,8 @@ use crate::app::App;
 pub struct ModelPicker {
     /// The provider the picker is acting on.
     pub provider_id: ProviderId,
+    /// What its prompts would go to.
+    pub tool: ReasoningTool,
     /// The models it offers, each with the reasoning picked for it.
     pub models: Vec<CodexModelCapability>,
     /// The model it highlights.
@@ -320,8 +323,25 @@ pub fn model_picker(app: &App) -> ModelPicker {
             .unwrap_or_else(|| "No models available.".to_string())
     };
 
+    // Another provider than the active one goes the way its list of models says.
+    let backend_kind = discovery
+        .as_ref()
+        .filter(|_| route.provider_id != provider)
+        .map_or(route.backend_kind, |found| found.backend_kind);
+    let tool = services.registry.reasoning_tool(
+        &ProviderRoute {
+            provider_id: provider,
+            model_id: current_model.clone(),
+            backend_kind,
+            reasoning: None,
+            local_backend: backend,
+        },
+        saved_config,
+    );
+
     ModelPicker {
         provider_id: provider,
+        tool,
         models,
         current_model,
         current_reasoning,

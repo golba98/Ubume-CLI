@@ -444,7 +444,7 @@ fn model_props(inputs: &ModelInputs, focused: bool) -> ModelPickerProps<'_> {
         models: &picker.models,
         current_model: &picker.current_model,
         current_reasoning: &picker.current_reasoning,
-        provider_id: picker.provider_id,
+        tool: picker.tool,
         active_provider_label: &picker.provider_label,
         is_loading: inputs.is_loading,
         empty_message: Some(&picker.empty_message),
@@ -591,7 +591,7 @@ fn reasoning_inputs<T>(app: &App, f: impl FnOnce(&ReasoningPickerInputs<'_>) -> 
     let source = current_reasoning_source_label(app);
     f(&ReasoningPickerInputs {
         known: KnownReasoning::from(app.derived.model_capability()),
-        provider_id: route.provider_id,
+        tool: app.derived.reasoning_tool,
         picked: &app.derived.picked_reasoning,
         current_model: &route.model_id,
         source_label: &source,

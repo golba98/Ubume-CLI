@@ -7,11 +7,13 @@ mod app_support;
 use app_models::{FakeRuntime, contents, ready, with_levels};
 use app_support::{app, host, run_app, saved_config, write};
 use ubume_cli::app::App;
+use ubume_cli::app::models::use_active_model_metadata::current_reasoning_source_label;
 use ubume_cli::app::models::use_model_catalog::refresh_model_capabilities;
 use ubume_cli::app::models::use_model_picker_model::model_picker;
 use ubume_cli::app::models::use_model_selection::{
     set_model_with_notice, set_reasoning_with_notice,
 };
+use ubume_cli::app::overlays::use_overlay_routing::open_reasoning_picker;
 use ubume_cli::app::providers::use_provider_route::handle_provider_action;
 use ubume_cli::app::run::prompt_run_prep::{PromptRunLifecycle, prepare_prompt_run};
 use ubume_cli::runtime::event_loop::Application;
@@ -291,4 +293,26 @@ fn default_is_named_after_the_level_in_codexs_own_configuration() {
     switch_model(&mut app, "gpt-5-mini");
     assert_eq!(next_run(&app), runs("gpt-5-mini", "medium"));
     assert!(contents(&app, "error").is_empty());
+}
+
+#[test]
+fn a_level_the_claude_api_would_not_be_sent_is_not_shown() {
+    let (_sandbox, mut host) = home(
+        r#"{"activeRoute":{"providerId":"anthropic","modelId":"claude-custom","backendKind":"claude-code-auth"},
+            "providers":{"anthropic":{"models":{"claude-custom":{"reasoningPreference":"high"}}}}}"#,
+    );
+    host.env.set("ANTHROPIC_API_KEY", "test-key");
+    let mut app = usual(&host, &[]);
+    assert_eq!(app.derived.picked_reasoning, "high");
+    assert_eq!(next_run(&app), runs("claude-custom", ""));
+    assert_eq!(current_reasoning_source_label(&app), "From Anthropic's API");
+    // Nothing is said while nothing is known: the list may still be on its way.
+    assert!(contents(&app, "system").is_empty());
+    run_app(&mut app, open_reasoning_picker);
+    assert_eq!(
+        contents(&app, "system").last().map(String::as_str),
+        Some(
+            "Anthropic's API has not said which reasoning levels claude-custom offers, so its default is used."
+        )
+    );
 }

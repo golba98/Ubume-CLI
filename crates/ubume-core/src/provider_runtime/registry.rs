@@ -49,11 +49,11 @@ use crate::models::model_cache::{
 };
 use crate::models::model_catalog::{CatalogContext, CatalogSnapshot, ModelCatalog};
 use crate::models::model_selection::{is_catalog_model_unavailable, resolve_catalog_model};
-use crate::models::reasoning_control::{KnownReasoning, is_common_reasoning_level};
+use crate::models::reasoning_control::{KnownReasoning, ReasoningTool, is_common_reasoning_level};
 use crate::process::process_validation::RealFiles;
 use crate::provider_launcher::provider_identity::LEGACY_GOOGLE_MESSAGE;
 use crate::provider_launcher::types::{
-    ProviderId, ProviderWorkspaceConfig, ProviderWorkspaceOverride,
+    LocalBackendId, ProviderId, ProviderWorkspaceConfig, ProviderWorkspaceOverride,
 };
 use crate::providers::codex_subprocess::CodexSubprocessProvider;
 use crate::providers::types::{
@@ -997,11 +997,8 @@ impl ProviderRegistry {
                 model_id: configured.model_id.clone(),
                 backend_kind: configured.backend_kind,
                 reasoning: configured.reasoning.clone().filter(|text| !text.is_empty()),
-                local_backend: (configured.provider_id == ProviderId::Local).then(|| {
-                    configured
-                        .local_backend
-                        .unwrap_or(crate::provider_launcher::types::LocalBackendId::LmStudio)
-                }),
+                local_backend: (configured.provider_id == ProviderId::Local)
+                    .then(|| configured.local_backend.unwrap_or(LocalBackendId::LmStudio)),
             };
             if route.provider_id == ProviderId::Google {
                 let discovery = self.discover_provider_models(ProviderId::Google, None);
@@ -1027,6 +1024,32 @@ impl ProviderRegistry {
             backend_kind: ProviderBackendKind::CodexCliAuth,
             reasoning: Some(options.current_reasoning.clone()),
             local_backend: None,
+        }
+    }
+
+    /// What the prompts of `route` go to, with the settings saved for its provider. For Claude
+    /// it is what [`AnthropicRuntime::resolve_anthropic_execution_backend`] says `run` will do.
+    pub fn reasoning_tool(
+        &self,
+        route: &ProviderRoute,
+        provider_config: Option<&ProviderWorkspaceOverride>,
+    ) -> ReasoningTool {
+        match route.provider_id {
+            ProviderId::Openai => ReasoningTool::Codex,
+            ProviderId::Anthropic => match self
+                .anthropic()
+                .resolve_anthropic_execution_backend(route.backend_kind, provider_config)
+            {
+                ProviderBackendKind::AnthropicApiKey => ReasoningTool::AnthropicApi,
+                _ => ReasoningTool::ClaudeCode,
+            },
+            ProviderId::Google => ReasoningTool::Antigravity,
+            ProviderId::Mistral => ReasoningTool::MistralVibe,
+            ProviderId::Local if route.local_backend == Some(LocalBackendId::Unsloth) => {
+                ReasoningTool::Unsloth
+            }
+            ProviderId::Local => ReasoningTool::LmStudio,
+            ProviderId::CodexaNative | ProviderId::CodexaCupy => ReasoningTool::CodexaNative,
         }
     }
 
@@ -1411,14 +1434,24 @@ impl RoutedProvider {
             return finished();
         }
         let known = KnownReasoning::from(descriptor);
+        let tool = registry.reasoning_tool(route, provider_config);
         let level = if requested.is_empty() {
             String::new()
         } else {
-            known.settle(route.provider_id, &requested)
+            known.settle(tool, &requested)
         };
         // The app shows this itself, as soon as it has the new list.
+        let notice = known
+            .moved_notice(&route.model_id, &requested, &level)
+            .or_else(|| {
+                // `ubume exec` has just asked for the list, so nothing more is on its way.
+                let unsent = known.is_unknown() && !requested.is_empty() && level.is_empty();
+                unsent
+                    .then(|| known.no_choice(tool, &route.model_id, ""))
+                    .flatten()
+            });
         if options.approval_surface.is_none()
-            && let Some(notice) = known.moved_notice(&route.model_id, &requested, &level)
+            && let Some(notice) = notice
         {
             handlers.event(ProviderEvent::Progress(BackendProgressUpdate {
                 id: "reasoning-level".to_string(),

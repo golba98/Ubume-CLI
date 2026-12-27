@@ -8,7 +8,7 @@
 //! model's context length and publishes it to the session state and the provider's diagnostics.
 
 use indexmap::IndexMap;
-use ubume_core::models::reasoning_control::{KnownReasoning, reasoning_tool};
+use ubume_core::models::reasoning_control::{KnownReasoning, ReasoningTool};
 use ubume_core::provider_launcher::local_connection::local_backend_settings;
 use ubume_core::provider_launcher::types::{LocalBackendId, ProviderId, ProviderWorkspaceOverride};
 use ubume_core::provider_runtime::context_metadata::{
@@ -47,18 +47,15 @@ impl ActiveModelMetadataHook {
 /// Where the reasoning levels of the active route's model came from, for the reasoning
 /// picker.
 pub fn current_reasoning_source_label(app: &App) -> String {
-    let route = &app.derived.active_route;
-    if route.provider_id == ProviderId::Anthropic {
+    let tool = app.derived.reasoning_tool;
+    if tool == ReasoningTool::ClaudeCode {
         let raw = app
             .derived
             .model_capability()
             .map(|capability| &capability.raw);
         claude_reasoning_source_label(raw).to_string()
     } else {
-        format!(
-            "From {}",
-            reasoning_tool(route.provider_id, route.local_backend)
-        )
+        format!("From {}", tool.name())
     }
 }
 

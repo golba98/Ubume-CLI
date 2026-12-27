@@ -7,7 +7,7 @@
 //! in [`AppState::model_picker_open`](crate::app::state::app_state::AppState), so late work
 //! never infers it.
 
-use ubume_core::models::reasoning_control::{KnownReasoning, reasoning_tool};
+use ubume_core::models::reasoning_control::KnownReasoning;
 use ubume_core::provider_launcher::types::ProviderId;
 use ubume_core::session::types::Screen;
 use ubume_json::Value;
@@ -95,7 +95,7 @@ pub fn open_reasoning_picker(app: &mut App, cx: &mut Cx<App>) {
     let route = &app.derived.active_route;
     let provider = route.provider_id;
     let known = KnownReasoning::from(app.derived.model_capability());
-    let tool = reasoning_tool(provider, route.local_backend);
+    let tool = app.derived.reasoning_tool;
     let sent = route.reasoning.as_deref().unwrap_or_default();
     let Some(mut why) = known.no_choice(tool, &route.model_id, sent) else {
         app.state.screen.set(Screen::ReasoningPicker);

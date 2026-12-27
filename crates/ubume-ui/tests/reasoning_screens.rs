@@ -4,8 +4,7 @@
 use ubume_core::models::codex_model_capabilities::{
     CodexModelCapability, ModelCapabilitySource, ReasoningEffortCapability,
 };
-use ubume_core::models::reasoning_control::KnownReasoning;
-use ubume_core::provider_launcher::types::ProviderId;
+use ubume_core::models::reasoning_control::{KnownReasoning, ReasoningTool};
 use ubume_core::provider_runtime::types::{ReasoningControl, ReasoningTransport};
 use ubume_layout::{Element, render_to_string};
 use ubume_term::input::Key;
@@ -58,7 +57,7 @@ fn levels(ids: &[&str], default: &str, transport: ReasoningTransport) -> Option<
 /// One situation: the models of a provider, the one in use and what was picked for it.
 struct Scene {
     name: &'static str,
-    provider: ProviderId,
+    tool: ReasoningTool,
     label: &'static str,
     models: Vec<CodexModelCapability>,
     picked: &'static str,
@@ -72,9 +71,9 @@ const ONE: &[(u16, u16)] = &[(100, 24)];
 fn scenes() -> Vec<Scene> {
     use ReasoningTransport::{Parameter, Variant};
     let three = ["low", "medium", "high"];
-    let scene = |name, provider, label, models, picked, sizes| Scene {
+    let scene = |name, tool, label, models, picked, sizes| Scene {
         name,
-        provider,
+        tool,
         label,
         models,
         picked,
@@ -83,7 +82,7 @@ fn scenes() -> Vec<Scene> {
     vec![
         scene(
             "levels",
-            ProviderId::Openai,
+            ReasoningTool::Codex,
             "OpenAI",
             vec![
                 model("gpt-a", "GPT A", levels(&three, "medium", Parameter)),
@@ -94,7 +93,7 @@ fn scenes() -> Vec<Scene> {
         ),
         scene(
             "default_unknown",
-            ProviderId::Local,
+            ReasoningTool::LmStudio,
             "LM Studio",
             vec![model(
                 "local",
@@ -106,7 +105,7 @@ fn scenes() -> Vec<Scene> {
         ),
         scene(
             "variants",
-            ProviderId::Google,
+            ReasoningTool::Antigravity,
             "Google",
             // One id for each level, shown as one row.
             ["high", "low", "medium"]
@@ -123,7 +122,7 @@ fn scenes() -> Vec<Scene> {
         ),
         scene(
             "fixed",
-            ProviderId::Local,
+            ReasoningTool::LmStudio,
             "LM Studio",
             vec![model(
                 "thinker",
@@ -137,7 +136,7 @@ fn scenes() -> Vec<Scene> {
         ),
         scene(
             "nothing_known",
-            ProviderId::Mistral,
+            ReasoningTool::MistralVibe,
             "Mistral Vibe",
             vec![model("devstral", "Devstral", None)],
             "",
@@ -145,7 +144,7 @@ fn scenes() -> Vec<Scene> {
         ),
         scene(
             "budget",
-            ProviderId::Local,
+            ReasoningTool::LmStudio,
             "LM Studio",
             vec![model(
                 "budgeted",
@@ -189,7 +188,7 @@ fn the_pickers_look_as_recorded() {
                 models: &scene.models,
                 current_model: current,
                 current_reasoning: scene.picked,
-                provider_id: scene.provider,
+                tool: scene.tool,
                 active_provider_label: scene.label,
                 is_loading: false,
                 empty_message: None,
@@ -211,13 +210,13 @@ fn the_pickers_look_as_recorded() {
             let known = KnownReasoning::from(scene.models.first());
             let reasoning = format!("reasoning_{}_{cols}x{rows}", scene.name);
             // A model without a choice opens no panel.
-            if known.no_choice(scene.label, current, "").is_some() {
+            if known.no_choice(scene.tool, current, "").is_some() {
                 continue;
             }
             let geometry = layout.geometry(38, 20);
             match reasoning_picker(&ReasoningPickerInputs {
                 known,
-                provider_id: scene.provider,
+                tool: scene.tool,
                 picked: scene.picked,
                 current_model: current,
                 source_label: "From the provider",
@@ -302,7 +301,7 @@ fn the_model_pickers_other_states_look_as_recorded() {
                 models,
                 current_model: current,
                 current_reasoning: "",
-                provider_id: ProviderId::Openai,
+                tool: ReasoningTool::Codex,
                 active_provider_label: "OpenAI",
                 is_loading,
                 empty_message: None,

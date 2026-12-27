@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use ubume_core::models::reasoning_control::KnownReasoning;
+use ubume_core::models::reasoning_control::{KnownReasoning, ReasoningTool};
 use ubume_core::provider_runtime::claude_code_discovery::find_claude_model;
 use ubume_core::usage::normalize::build_usage_scope_key;
 
@@ -352,7 +352,7 @@ fn settled_level(request: &ProviderChatRequest, listed: &[ProviderModel]) -> Str
     };
     let picked = request.route.reasoning.as_deref().unwrap_or_default();
     KnownReasoning::from(find_claude_model(&request.route.model_id, models))
-        .settle(ProviderId::Anthropic, picked)
+        .settle(ReasoningTool::ClaudeCode, picked)
 }
 
 /// The API cases whose model does not offer the level they name (`xhigh`, or `high` with spaces

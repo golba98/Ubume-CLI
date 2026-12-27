@@ -13,7 +13,7 @@ use ubume_core::models::codex_model_capabilities::{
     CodexModelCapability, ModelCapabilitySource, ReasoningEffortCapability,
 };
 use ubume_core::models::reasoning_control::KnownReasoning;
-use ubume_core::provider_launcher::types::ProviderId;
+use ubume_core::models::reasoning_control::ReasoningTool;
 use ubume_core::provider_runtime::types::ReasoningControl;
 use ubume_layout::Element;
 use ubume_term::input::Key;
@@ -136,7 +136,7 @@ impl Panel {
             "theme" => theme_picker(props.current_theme.as_deref().unwrap_or_default()),
             _ => match reasoning_picker(&ReasoningPickerInputs {
                 known: KnownReasoning::from(Some(&props.model())),
-                provider_id: ProviderId::Openai,
+                tool: ReasoningTool::Codex,
                 picked: props.current_reasoning.as_deref().unwrap_or_default(),
                 current_model: props.current_model.as_deref().unwrap_or_default(),
                 source_label: props.source_label.as_deref().unwrap_or("From Codex"),

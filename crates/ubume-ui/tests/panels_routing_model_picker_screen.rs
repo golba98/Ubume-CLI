@@ -12,7 +12,7 @@ mod panel_support;
 use panel_support::Driven;
 use serde_json::{Value, json};
 use ubume_core::models::codex_model_capabilities::CodexModelCapability;
-use ubume_core::provider_launcher::types::ProviderId;
+use ubume_core::models::reasoning_control::ReasoningTool;
 use ubume_term::input::Key;
 use ubume_testkit::{KeyCase, rerun_keys};
 use ubume_ui::layout::{AppLayoutBudget, BottomChromeBudget, LayoutMode, PanelLayout};
@@ -40,11 +40,11 @@ impl PropsJson {
             models: &self.models,
             current_model: &self.current_model,
             current_reasoning: &self.current_reasoning,
-            provider_id: match label {
-                "Claude" | "Anthropic" => ProviderId::Anthropic,
-                "Google" => ProviderId::Google,
-                "OpenAI" => ProviderId::Openai,
-                _ => ProviderId::Local,
+            tool: match label {
+                "Claude" | "Anthropic" => ReasoningTool::ClaudeCode,
+                "Google" => ReasoningTool::Antigravity,
+                "OpenAI" => ReasoningTool::Codex,
+                _ => ReasoningTool::LmStudio,
             },
             active_provider_label: label,
             is_loading: false,

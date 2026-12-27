@@ -20,7 +20,7 @@ use crate::models::model_cache::{
     CachedProviderModels, SeedOptions, load_seeded_codex_capabilities, save_cached_provider_models,
 };
 use crate::models::model_catalog::{CatalogContext, catalog_context_key};
-use crate::models::reasoning_control::KnownReasoning;
+use crate::models::reasoning_control::{KnownReasoning, ReasoningTool};
 use crate::process::process_validation::RealFiles;
 use crate::provider_runtime::types::{
     ProviderId, ProviderModel, ProviderModelSource, ReasoningControl,
@@ -96,7 +96,8 @@ impl CodexModelCapabilities {
     /// their default: without a pick they run with it, or with the nearest one they offer.
     pub fn with_configured_default(mut self, configured: &str) -> CodexModelCapabilities {
         for model in &mut self.models {
-            let level = KnownReasoning::from(Some(&*model)).settle(ProviderId::Openai, configured);
+            let level =
+                KnownReasoning::from(Some(&*model)).settle(ReasoningTool::Codex, configured);
             if level.is_empty() {
                 continue;
             }

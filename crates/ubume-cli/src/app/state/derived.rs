@@ -12,7 +12,7 @@ use ubume_core::models::codex_model_capabilities::{
     CodexModelCapabilities, CodexModelCapability, find_model_capability,
 };
 use ubume_core::models::model_catalog::{CatalogContext, provider_connection_key};
-use ubume_core::models::reasoning_control::KnownReasoning;
+use ubume_core::models::reasoning_control::{KnownReasoning, ReasoningTool};
 use ubume_core::provider_launcher::registry::{
     BuildProviderRegistryOptions, build_provider_registry, find_provider,
 };
@@ -71,6 +71,8 @@ pub struct Derived {
     /// The reasoning picked for the active route's model, which may be more than the model
     /// offers. Empty is Default.
     pub picked_reasoning: String,
+    /// What the active route's prompts go to, which decides about reasoning levels.
+    pub reasoning_tool: ReasoningTool,
     /// Every provider as the picker and the status report show it.
     pub providers: Vec<ProviderConfig>,
     pub route_models: RouteModels,
@@ -136,6 +138,7 @@ impl Derived {
             runtime_summary,
             active_route,
             picked_reasoning: String::new(),
+            reasoning_tool: ReasoningTool::Codex,
             configured_reasoning,
             memos: Memos::default(),
         };
@@ -200,8 +203,12 @@ impl Derived {
                 };
             },
         );
+        // Signing in and out changes it too.
+        self.reasoning_tool = services
+            .registry
+            .reasoning_tool(&route, saved_provider_settings(state, route.provider_id));
         (self.active_route, self.picked_reasoning) =
-            settled_route(route, &self.route_models, configured);
+            settled_route(route, self.reasoning_tool, &self.route_models, configured);
         // The configuration that prompts run with says the same.
         let level = self.active_route.reasoning.as_deref().unwrap_or_default();
         if self.resolved_config.reasoning_level != level {
@@ -306,6 +313,7 @@ fn picked_route(
 /// Codex what its own configuration says, `configured`, and for every other provider no level.
 fn settled_route(
     mut route: ActiveProviderRoute,
+    tool: ReasoningTool,
     models: &RouteModels,
     configured: &str,
 ) -> (ActiveProviderRoute, String) {
@@ -317,7 +325,7 @@ fn settled_route(
     };
     if !wanted.is_empty() {
         let capability = find_model_capability(models.capabilities.as_ref(), &route.model_id);
-        let level = KnownReasoning::from(capability).settle(route.provider_id, wanted);
+        let level = KnownReasoning::from(capability).settle(tool, wanted);
         route.reasoning = Some(level).filter(|level| !level.is_empty());
     }
     (route, picked)

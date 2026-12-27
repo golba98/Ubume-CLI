@@ -17,9 +17,8 @@
 //! cancel. Enter on an empty list cancels with [`ModelPickerCloseReason::EmptySelection`].
 
 use ubume_core::models::codex_model_capabilities::{CodexModelCapability, ModelCapabilitySource};
-use ubume_core::models::reasoning_control::{KnownReasoning, reasoning_tool};
+use ubume_core::models::reasoning_control::{KnownReasoning, ReasoningTool};
 use ubume_core::perf::{Channel, trace};
-use ubume_core::provider_launcher::types::ProviderId;
 use ubume_core::provider_runtime::types::ReasoningControl;
 use ubume_json::{Object, Value};
 use ubume_layout::{
@@ -110,8 +109,8 @@ pub struct ModelPickerProps<'a> {
     pub current_model: &'a str,
     /// The reasoning picked for the active model; empty for Default.
     pub current_reasoning: &'a str,
-    /// The provider whose models are listed.
-    pub provider_id: ProviderId,
+    /// What the listed models' prompts go to.
+    pub tool: ReasoningTool,
     /// The provider's name ([`DEFAULT_MODEL_PICKER_PROVIDER_LABEL`] when the caller has none).
     pub active_provider_label: &'a str,
     /// Discovery is still running (shown while the list is empty).
@@ -405,7 +404,7 @@ impl ModelPickerState {
             // A level in the model's name has to be one of the names.
             let known = KnownReasoning::from(Some(model));
             let reasoning = if known.in_the_name() {
-                known.settle(props.provider_id, &self.selection.reasoning)
+                known.settle(props.tool, &self.selection.reasoning)
             } else {
                 self.selection.reasoning.clone()
             };
@@ -617,7 +616,7 @@ pub fn view(
     let selected_model = models.get(cursor);
     let known = KnownReasoning::from(selected_model);
     // What the highlighted model would get for the drafted pick.
-    let reasoning = known.settle(props.provider_id, &state.selection.reasoning);
+    let reasoning = known.settle(props.tool, &state.selection.reasoning);
     let control = known.control();
     let budget = matches!(control, Some(ReasoningControl::Budget { .. }));
     let nothing_to_step = !budget && known.choices().len() <= 1;
@@ -797,10 +796,9 @@ pub fn view(
             _ if models.is_empty() => String::new(),
             _ => {
                 // The local servers are named by the picker; the others by their tool.
-                let tool = if props.provider_id == ProviderId::Local {
-                    label
-                } else {
-                    reasoning_tool(props.provider_id, None)
+                let tool = match props.tool {
+                    ReasoningTool::LmStudio | ReasoningTool::Unsloth => label,
+                    other => other.name(),
                 };
                 format!("{tool} has not listed reasoning levels")
             }
@@ -869,7 +867,7 @@ mod tests {
             models,
             current_model: current,
             current_reasoning: "medium",
-            provider_id: ProviderId::Openai,
+            tool: ReasoningTool::Codex,
             active_provider_label: DEFAULT_MODEL_PICKER_PROVIDER_LABEL,
             is_loading: false,
             empty_message: None,

@@ -1190,3 +1190,57 @@ fn an_ambiguous_historical_vibe_alias_requires_explicit_reselection() {
     assert!(fake.sent().is_empty());
     assert!(errors(&handlers)[0].contains("ambiguous"));
 }
+
+/// The notices about reasoning among the events of a run.
+fn reasoning_notices(handlers: &RecordingHandlers) -> Vec<String> {
+    handlers
+        .events()
+        .into_iter()
+        .filter_map(|event| match event {
+            ProviderEvent::Progress(update) if update.id == "reasoning-level" => Some(update.text),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn exec_says_that_the_claude_api_gets_no_level_for_a_model_nobody_described() {
+    let (_sandbox, _host, registry) = setup();
+    let fake = Fake::new(
+        ProviderId::Anthropic,
+        ProviderBackendKind::ClaudeCodeAuth,
+        vec![plain("claude-custom")],
+    );
+    registry.catalog().invalidate(ProviderId::Anthropic);
+    registry.replace_runtime(fake.clone());
+    let key = ProviderWorkspaceOverride {
+        api_key: Some("test-key".into()),
+        ..ProviderWorkspaceOverride::default()
+    };
+    let provider = registry.create_routed_provider(
+        ProviderRoute {
+            reasoning: Some("high".into()),
+            ..route(
+                ProviderId::Anthropic,
+                "claude-custom",
+                ProviderBackendKind::ClaudeCodeAuth,
+            )
+        },
+        Arc::new(Fixture),
+        ProviderWorkspaceConfig {
+            providers: Some([(ProviderId::Anthropic, key)].into_iter().collect()),
+            ..ProviderWorkspaceConfig::default()
+        },
+        None,
+        None,
+    );
+    let handlers = RecordingHandlers::new();
+    provider.run("task", run_options(), handlers.clone());
+    assert_eq!(
+        reasoning_notices(&handlers),
+        [
+            "Anthropic's API has not said which reasoning levels claude-custom offers, so its default is used."
+        ]
+    );
+    assert_eq!(fake.sent()[0].0.reasoning, None);
+}

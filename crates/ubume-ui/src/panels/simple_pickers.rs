@@ -6,8 +6,9 @@
 //! focus target so focus routing can find it.
 
 use ubume_core::config::settings::{AVAILABLE_THEMES, Mode, format_theme_label};
-use ubume_core::models::reasoning_control::{KnownReasoning, is_supported_reasoning};
-use ubume_core::provider_launcher::types::ProviderId;
+use ubume_core::models::reasoning_control::{
+    KnownReasoning, ReasoningTool, is_supported_reasoning,
+};
 use ubume_core::provider_runtime::types::ReasoningControl;
 
 use super::selection_panel::{SelectionItem, SelectionPanelProps, SelectionPanelState};
@@ -120,8 +121,8 @@ pub enum ReasoningPicker {
 pub struct ReasoningPickerInputs<'a> {
     /// What is known about the model's reasoning; a budget control opens the budget editor.
     pub known: KnownReasoning<'a>,
-    /// The provider the model belongs to.
-    pub provider_id: ProviderId,
+    /// What the model's prompts go to.
+    pub tool: ReasoningTool,
     /// What was picked for the model; empty for Default.
     pub picked: &'a str,
     /// The model the levels are for, named in the subtitle.
@@ -134,7 +135,7 @@ pub struct ReasoningPickerInputs<'a> {
 pub fn reasoning_picker(inputs: &ReasoningPickerInputs<'_>) -> ReasoningPicker {
     let ReasoningPickerInputs { known, picked, .. } = *inputs;
     // What the model gets, which may be less than was picked.
-    let used = known.settle(inputs.provider_id, picked);
+    let used = known.settle(inputs.tool, picked);
     if let Some(control @ ReasoningControl::Budget { .. }) = known.control() {
         let offered = picked.is_empty() || is_supported_reasoning(Some(control), picked);
         return ReasoningPicker::Budget {
@@ -236,7 +237,7 @@ mod tests {
     fn opened(model: &CodexModelCapability, picked: &str) -> ReasoningPicker {
         reasoning_picker(&ReasoningPickerInputs {
             known: KnownReasoning::from(Some(model)),
-            provider_id: ProviderId::Openai,
+            tool: ReasoningTool::Codex,
             picked,
             current_model: "gpt-5",
             source_label: "From Codex",

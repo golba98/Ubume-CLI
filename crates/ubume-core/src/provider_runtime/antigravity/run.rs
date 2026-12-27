@@ -15,11 +15,10 @@ use crate::external_sessions::types::ExternalSessionSource;
 use crate::host::Host;
 use crate::latch::Latch;
 use crate::models::model_selection::resolve_catalog_model;
-use crate::models::reasoning_control::KnownReasoning;
+use crate::models::reasoning_control::{KnownReasoning, ReasoningTool};
 use crate::process::command_runner::{
     CommandResult, CommandSpec, CommandStatus, CommandStreamHandlers, RunningCommand, run_command,
 };
-use crate::provider_launcher::types::ProviderId;
 use crate::provider_runtime::antigravity_stream::AntigravityStreamParser;
 use crate::provider_runtime::execution::{ExecutionClock, ExecutionRunner, ProviderExecution};
 use crate::provider_runtime::failures::pattern::JsRegex;
@@ -622,7 +621,7 @@ pub fn run_antigravity_with_runner(
         Some(selector) => (reasoning, Some(selector)),
         None => {
             nearest = KnownReasoning::from(selected)
-                .settle(ProviderId::Google, reasoning.unwrap_or_default());
+                .settle(ReasoningTool::Antigravity, reasoning.unwrap_or_default());
             match select(Some(&nearest)) {
                 Some(selector) if !nearest.is_empty() => (Some(nearest.as_str()), Some(selector)),
                 _ => (None, select(None)),

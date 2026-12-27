@@ -55,7 +55,7 @@ use crate::host::Host;
 use crate::http::{HttpClient, Request, SystemHttp};
 use crate::latch::Latch;
 use crate::models::model_catalog::{ModelCatalog, ModelStamp};
-use crate::models::reasoning_control::{KnownReasoning, reconcile_reasoning};
+use crate::models::reasoning_control::{KnownReasoning, ReasoningTool, reconcile_reasoning};
 use crate::process::command_runner::{
     CommandResult, CommandSpec, CommandStatus, CommandStreamHandlers, RunningCommand, StdinHandle,
     run_command,
@@ -622,7 +622,7 @@ impl AnthropicRuntime {
         };
         let picked = map_reasoning_to_effort(request.route.reasoning.as_deref())?;
         let model = find_claude_model(&request.route.model_id, &models);
-        Some(KnownReasoning::from(model).settle(ProviderId::Anthropic, &picked))
+        Some(KnownReasoning::from(model).settle(ReasoningTool::ClaudeCode, &picked))
             .filter(|level| !level.is_empty())
     }
 

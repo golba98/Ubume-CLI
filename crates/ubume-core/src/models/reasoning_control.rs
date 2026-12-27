@@ -9,7 +9,6 @@ use ubume_text::js;
 
 use crate::config::settings::format_reasoning_label;
 use crate::models::codex_model_capabilities::{CodexModelCapability, ReasoningEffortCapability};
-use crate::provider_launcher::types::{LocalBackendId, ProviderId};
 use crate::provider_runtime::types::{ProviderModel, ReasoningControl, ReasoningTransport};
 
 /// The budget written in `value` when it is exactly `budget:` followed by ASCII digits, read
@@ -269,10 +268,9 @@ impl<'a> KnownReasoning<'a> {
         }
     }
 
-    /// Why there is nothing to choose for `model`, or `None` when there is. `tool` is the
-    /// name of what was asked about its models (see [`reasoning_tool`]), and `sent` the level
-    /// a prompt goes with now; empty for none.
-    pub fn no_choice(&self, tool: &str, model: &str, sent: &str) -> Option<String> {
+    /// Why there is nothing to choose for `model`, or `None` when there is. `tool` is what was
+    /// asked about its models, and `sent` the level a prompt goes with now; empty for none.
+    pub fn no_choice(&self, tool: ReasoningTool, model: &str, sent: &str) -> Option<String> {
         let takes_none = || format!("{model} takes no reasoning level.");
         match self.control {
             Some(ReasoningControl::Budget { .. }) => None,
@@ -290,7 +288,8 @@ impl<'a> KnownReasoning<'a> {
                     format!("{} is sent as it is", self.label(sent))
                 };
                 Some(format!(
-                    "{tool} has not said which reasoning levels {model} offers, so {goes}."
+                    "{} has not said which reasoning levels {model} offers, so {goes}.",
+                    tool.name()
                 ))
             }
             _ if self.levels.is_empty() => Some(takes_none()),
@@ -382,10 +381,10 @@ impl<'a> KnownReasoning<'a> {
     /// thing the model offers.
     ///
     /// About a model the provider has not described, the tools of Codex, Claude and Google judge
-    /// a level themselves, so they get the pick as it is. The others get none: a level that a
-    /// server does not know can fail the whole request.
-    pub fn settle(&self, provider: ProviderId, picked: &str) -> String {
-        if self.is_unknown() && !provider_judges_levels(provider) {
+    /// a level themselves, so they get the pick as it is. The others, Anthropic's API among them,
+    /// get none: a level that a server does not know can fail the whole request.
+    pub fn settle(&self, tool: ReasoningTool, picked: &str) -> String {
+        if self.is_unknown() && !tool.judges_levels() {
             String::new()
         } else {
             self.offered(picked)
@@ -395,7 +394,7 @@ impl<'a> KnownReasoning<'a> {
     /// Why `level` cannot be picked for `model`, or `None` when it can. Default always can,
     /// unless the level is part of the model's name. About a model the provider has not
     /// described, a tool that judges levels itself is asked with any common one.
-    pub fn refusal(&self, provider: ProviderId, model: &str, level: &str) -> Option<String> {
+    pub fn refusal(&self, tool: ReasoningTool, model: &str, level: &str) -> Option<String> {
         if (level.is_empty() && !self.in_the_name())
             || is_supported_reasoning(self.control, level)
             || self.levels.iter().any(|offered| offered.id == level)
@@ -412,7 +411,7 @@ impl<'a> KnownReasoning<'a> {
                 js::to_locale_string_en_us(*max as f64)
             )),
             _ if self.levels.is_empty() => {
-                let asked = provider_judges_levels(provider) && is_common_reasoning_level(level);
+                let asked = tool.judges_levels() && is_common_reasoning_level(level);
                 (!asked).then(|| format!("{model} does not say which reasoning levels it offers."))
             }
             _ => {
@@ -501,25 +500,44 @@ fn typed_tokens(typed: &str) -> Option<f64> {
     all.parse::<f64>().ok().map(|tokens| tokens * thousands)
 }
 
-/// The name of what is asked which reasoning a provider's models take, as a message says it.
-pub fn reasoning_tool(provider: ProviderId, server: Option<LocalBackendId>) -> &'static str {
-    match provider {
-        ProviderId::Openai => "Codex",
-        ProviderId::Anthropic => "Claude Code",
-        ProviderId::Google => "Antigravity",
-        ProviderId::Mistral => "Mistral Vibe",
-        ProviderId::Local if server == Some(LocalBackendId::Unsloth) => "Unsloth",
-        ProviderId::Local => "LM Studio",
-        ProviderId::CodexaNative | ProviderId::CodexaCupy => "Codexa Native",
-    }
+/// What a route's prompts go to, as far as reasoning levels go. Claude has two: Claude Code and,
+/// with a key, Anthropic's API (see [`ProviderRegistry::reasoning_tool`]).
+///
+/// [`ProviderRegistry::reasoning_tool`]: crate::provider_runtime::registry::ProviderRegistry::reasoning_tool
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReasoningTool {
+    Codex,
+    ClaudeCode,
+    AnthropicApi,
+    Antigravity,
+    MistralVibe,
+    LmStudio,
+    Unsloth,
+    CodexaNative,
 }
 
-/// Whether the provider's own tool deals with a level its model may not offer.
-fn provider_judges_levels(provider: ProviderId) -> bool {
-    matches!(
-        provider,
-        ProviderId::Openai | ProviderId::Anthropic | ProviderId::Google
-    )
+impl ReasoningTool {
+    /// The name a message says.
+    pub fn name(self) -> &'static str {
+        match self {
+            ReasoningTool::Codex => "Codex",
+            ReasoningTool::ClaudeCode => "Claude Code",
+            ReasoningTool::AnthropicApi => "Anthropic's API",
+            ReasoningTool::Antigravity => "Antigravity",
+            ReasoningTool::MistralVibe => "Mistral Vibe",
+            ReasoningTool::LmStudio => "LM Studio",
+            ReasoningTool::Unsloth => "Unsloth",
+            ReasoningTool::CodexaNative => "Codexa Native",
+        }
+    }
+
+    /// Whether the tool deals itself with a level its model may not offer.
+    pub fn judges_levels(self) -> bool {
+        matches!(
+            self,
+            ReasoningTool::Codex | ReasoningTool::ClaudeCode | ReasoningTool::Antigravity
+        )
+    }
 }
 
 /// Which way a budget moves.
@@ -763,15 +781,16 @@ mod tests {
     fn a_pick_for_a_model_nobody_described_goes_only_to_tools_that_judge_it() {
         let unknown = ReasoningControl::Unknown;
         let only_low = [level("low")];
-        for (provider, sent) in [
-            (ProviderId::Openai, "high"),
-            (ProviderId::Anthropic, "high"),
-            (ProviderId::Google, "high"),
-            (ProviderId::Mistral, ""),
-            (ProviderId::Local, ""),
+        for (tool, sent) in [
+            (ReasoningTool::Codex, "high"),
+            (ReasoningTool::ClaudeCode, "high"),
+            (ReasoningTool::AnthropicApi, ""),
+            (ReasoningTool::Antigravity, "high"),
+            (ReasoningTool::MistralVibe, ""),
+            (ReasoningTool::LmStudio, ""),
         ] {
             let settle = |control, listed, picked: &str| {
-                KnownReasoning::new(control, listed, None).settle(provider, picked)
+                KnownReasoning::new(control, listed, None).settle(tool, picked)
             };
             for control in [None, Some(&unknown)] {
                 for listed in [None, Some(&[][..])] {
@@ -834,7 +853,7 @@ mod tests {
             r#default: "low".to_string(),
             transport: ReasoningTransport::Variant,
         };
-        use ProviderId::{Anthropic, Google, Local, Mistral, Openai};
+        use ReasoningTool::{Antigravity, ClaudeCode, Codex, LmStudio, MistralVibe as Mistral};
         let nothing = KnownReasoning::new(None, None, None);
         let unknown = known(&ReasoningControl::Unknown);
         let unsupported = known(&ReasoningControl::Unsupported);
@@ -844,40 +863,40 @@ mod tests {
         let no_choice = Some("The reasoning of m cannot be changed.");
         let says_nothing = Some("m does not say which reasoning levels it offers.");
         let two_levels = Some("m does not offer XHigh reasoning. It offers Low, High.");
-        for (provider, known, level, refusal) in [
+        for (tool, known, level, refusal) in [
             (Mistral, listed, "high", None),
             (Mistral, listed, "", None),
             (Mistral, listed, "xhigh", two_levels),
-            (Openai, codex, "low", None),
-            (Openai, codex, "xhigh", two_levels),
-            (Local, fixed, "high", no_choice),
-            (Local, fixed, "", None),
-            (Local, unsupported, "high", no_choice),
-            (Local, budget, "budget:2048", None),
+            (Codex, codex, "low", None),
+            (Codex, codex, "xhigh", two_levels),
+            (LmStudio, fixed, "high", no_choice),
+            (LmStudio, fixed, "", None),
+            (LmStudio, unsupported, "high", no_choice),
+            (LmStudio, budget, "budget:2048", None),
             (
-                Local,
+                LmStudio,
                 budget,
                 "high",
                 Some("m takes a budget from 1,024 to 32,768 tokens."),
             ),
             (
-                Google,
+                Antigravity,
                 in_the_name,
                 "",
                 Some("m does not offer Default reasoning. It offers Low."),
             ),
             // Nothing is known: Codex and Claude Code can be asked, a server cannot.
-            (Openai, nothing, "xhigh", None),
-            (Anthropic, unknown, "xhigh", None),
-            (Openai, nothing, "hihg", says_nothing),
-            (Local, nothing, "high", says_nothing),
-            (Local, unknown, "high", says_nothing),
-            (Local, unknown, "", None),
+            (Codex, nothing, "xhigh", None),
+            (ClaudeCode, unknown, "xhigh", None),
+            (Codex, nothing, "hihg", says_nothing),
+            (LmStudio, nothing, "high", says_nothing),
+            (LmStudio, unknown, "high", says_nothing),
+            (LmStudio, unknown, "", None),
         ] {
             assert_eq!(
-                known.refusal(provider, "m", level).as_deref(),
+                known.refusal(tool, "m", level).as_deref(),
                 refusal,
-                "{provider:?} {level:?}"
+                "{tool:?} {level:?}"
             );
         }
     }
@@ -988,7 +1007,9 @@ mod tests {
             r#default: String::new(),
             transport: ReasoningTransport::Parameter,
         };
-        let why = |control: &ReasoningControl| known(control).no_choice("Mistral Vibe", "m", "");
+        let why = |control: &ReasoningControl| {
+            known(control).no_choice(ReasoningTool::MistralVibe, "m", "")
+        };
         for (control, reason) in [
             (fixed, Some("The reasoning of m is fixed: Always on.")),
             (
