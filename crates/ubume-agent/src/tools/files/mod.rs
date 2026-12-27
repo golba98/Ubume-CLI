@@ -4,9 +4,7 @@
 mod editor;
 mod glob;
 mod grep;
-pub mod matching;
 mod mutate;
-pub mod patch;
 mod read;
 mod search;
 
