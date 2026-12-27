@@ -755,3 +755,38 @@ fn a_resumed_chat_without_a_level_does_not_take_the_one_saved_for_its_model() {
         Some("low")
     );
 }
+
+#[test]
+fn a_later_report_of_a_tool_keeps_what_the_earlier_one_said() {
+    let world = World::new();
+    let context = world.context(|_, _, handlers| {
+        for report in [
+            r#"{"id":"t","command":"read a.rs","status":"running","startedAt":0.0,
+                "details":{"kind":"read","target":"a.rs"}}"#,
+            r#"{"id":"t","command":"read a.rs","status":"completed","startedAt":0.0,
+                "details":{"exitCode":0}}"#,
+        ] {
+            handlers.event(ProviderEvent::ToolActivity(
+                ubume_json::from_str(report).expect("a tool activity"),
+            ));
+        }
+        handlers.event(ProviderEvent::Response("done".into()));
+        idle()
+    });
+    let (result, _, _) = world.run(world.options(context));
+    result.expect("the run is saved");
+    let record = world.only_record();
+    let session = record.session.expect("a workbench");
+    let details = session
+        .events
+        .iter()
+        .find_map(|event| match event {
+            TimelineEvent::Run(run) => run.tool_activities.first(),
+            _ => None,
+        })
+        .map(|activity| activity.details.clone())
+        .expect("the tool");
+    assert_eq!(details.target.as_deref(), Some("a.rs"));
+    assert!(details.kind.is_some());
+    assert_eq!(details.exit_code, Some(0));
+}

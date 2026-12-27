@@ -597,7 +597,9 @@ impl RunObserver for Recorder {
                 .iter_mut()
                 .find(|item| item.id == activity.id)
             {
-                *slot = bounded;
+                // A later report need not repeat what an earlier one said about the call.
+                let details = slot.details.updated(&bounded.details).into();
+                *slot = RunToolActivity { details, ..bounded };
             } else {
                 let row = is_file_change_row(activity);
                 let limit = if row {
