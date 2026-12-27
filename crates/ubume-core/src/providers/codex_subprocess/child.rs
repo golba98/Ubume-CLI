@@ -180,6 +180,7 @@ impl ChildProcess {
 #[cfg(all(test, unix))]
 mod tests {
     use std::sync::mpsc;
+    use std::time::Instant;
 
     use super::*;
 
@@ -198,6 +199,16 @@ mod tests {
             let _ = lock(&sender).send(event);
         });
         (ChildProcess::watch(child, sink), receiver)
+    }
+
+    /// Whether nothing is left of the group. The system may know it for a moment longer than
+    /// its last process.
+    fn leaves(process: &ChildProcess) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while process.group_alive(true) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        !process.group_alive(true)
     }
 
     #[test]
@@ -220,7 +231,7 @@ mod tests {
         }
         assert_eq!(stdout, b"got hello");
         assert_eq!(stderr, b"err");
-        assert!(!process.group_alive(true));
+        assert!(leaves(&process));
     }
 
     #[test]
@@ -238,11 +249,7 @@ mod tests {
             events.recv_timeout(Duration::from_secs(10)).unwrap(),
             ChildEvent::Close(None)
         );
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while process.group_alive(true) && std::time::Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(10));
-        }
-        assert!(!process.group_alive(true));
+        assert!(leaves(&process));
         assert!(
             !process.killed(),
             "the group signal does not count as a direct kill"
