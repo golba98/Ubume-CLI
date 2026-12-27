@@ -1244,3 +1244,90 @@ fn exec_says_that_the_claude_api_gets_no_level_for_a_model_nobody_described() {
     );
     assert_eq!(fake.sent()[0].0.reasoning, None);
 }
+
+/// Codex, keeping the level of each run it is given.
+#[derive(Default)]
+struct Levels(Mutex<Vec<String>>);
+
+impl BackendProvider for Levels {
+    fn id(&self) -> &'static str {
+        "codex-subprocess"
+    }
+    fn label(&self) -> String {
+        "Levels".into()
+    }
+    fn description(&self) -> String {
+        "Levels".into()
+    }
+    fn auth_state(&self) -> BackendAuthState {
+        BackendAuthState::Delegated
+    }
+    fn auth_label(&self) -> String {
+        "Levels".into()
+    }
+    fn status_message(&self) -> String {
+        "Levels".into()
+    }
+    fn supports_models(&self, _model: &str) -> bool {
+        true
+    }
+    fn run(
+        &self,
+        _prompt: &str,
+        options: BackendRunOptions,
+        _handlers: SharedRunHandlers,
+    ) -> Option<CancelToken> {
+        self.0
+            .lock()
+            .expect("lock")
+            .push(options.runtime.reasoning_level);
+        None
+    }
+}
+
+#[test]
+fn a_codex_run_gets_a_level_the_model_offers_and_exec_says_so() {
+    let (_sandbox, _host, registry) = setup();
+    let levels = json!([{ "id": "low", "label": "Low" }, { "id": "high", "label": "High" }]);
+    let offered = model(json!({
+        "id": "gpt-test", "modelId": "gpt-test", "label": "gpt-test",
+        "reasoningControl": { "kind": "levels", "levels": levels, "default": "low", "transport": "parameter" }
+    }));
+    let fake = Fake::new(
+        ProviderId::Openai,
+        ProviderBackendKind::CodexCliAuth,
+        vec![offered],
+    );
+    registry.catalog().invalidate(ProviderId::Openai);
+    registry.replace_runtime(fake);
+    let codex = Arc::new(Levels::default());
+    let provider = registry.create_routed_provider(
+        ProviderRoute {
+            reasoning: Some("xhigh".into()),
+            ..route(
+                ProviderId::Openai,
+                "gpt-test",
+                ProviderBackendKind::CodexCliAuth,
+            )
+        },
+        codex.clone(),
+        ProviderWorkspaceConfig::default(),
+        None,
+        None,
+    );
+    let notices = |approval_surface| {
+        let mut options = run_options();
+        options.approval_surface = approval_surface;
+        options.runtime.reasoning_level = "xhigh".into();
+        let handlers = RecordingHandlers::new();
+        provider.run("task", options, handlers.clone());
+        reasoning_notices(&handlers)
+    };
+    assert_eq!(
+        notices(None),
+        ["gpt-test does not offer XHigh reasoning, so High is used."]
+    );
+    // The app says it itself.
+    assert!(notices(Some(ApprovalSurface::Interactive)).is_empty());
+    assert_eq!(*codex.0.lock().expect("lock"), ["high", "high"]);
+}

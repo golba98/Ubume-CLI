@@ -448,6 +448,15 @@ struct Parts {
     background: Mutex<Vec<std::thread::JoinHandle<()>>>,
 }
 
+/// What a run says on standard error about the reasoning it is sent with.
+fn reasoning_notice(text: String) -> ProviderEvent {
+    ProviderEvent::Progress(BackendProgressUpdate {
+        id: "reasoning-level".to_string(),
+        source: RunProgressSource::Stderr,
+        text,
+    })
+}
+
 /// Every provider runtime of the app, with the model catalog and caches they share. Clones
 /// share everything.
 #[derive(Clone)]
@@ -1323,6 +1332,20 @@ impl RoutedProvider {
         {
             runtime.codex_command_path = Some(path);
         }
+        // As for the other providers: what is sent is a level the model offers.
+        if !runtime.reasoning_level.is_empty() {
+            let known =
+                KnownReasoning::from(resolve_catalog_model(&catalog.models, &route.model_id));
+            let requested = std::mem::take(&mut runtime.reasoning_level);
+            runtime.reasoning_level = known.settle(ReasoningTool::Codex, &requested);
+            // The app shows this itself.
+            if options.approval_surface.is_none()
+                && let Some(notice) =
+                    known.moved_notice(&route.model_id, &requested, &runtime.reasoning_level)
+            {
+                handlers.event(reasoning_notice(notice));
+            }
+        }
         let wrapped = FailureHandlers::new(
             handlers,
             &self.registry,
@@ -1453,11 +1476,7 @@ impl RoutedProvider {
         if options.approval_surface.is_none()
             && let Some(notice) = notice
         {
-            handlers.event(ProviderEvent::Progress(BackendProgressUpdate {
-                id: "reasoning-level".to_string(),
-                source: RunProgressSource::Stderr,
-                text: notice,
-            }));
+            handlers.event(reasoning_notice(notice));
         }
         let settled = ProviderRoute {
             reasoning: Some(level).filter(|level| !level.is_empty()),
