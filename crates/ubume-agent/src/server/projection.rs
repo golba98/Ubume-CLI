@@ -202,6 +202,13 @@ fn with_details(mut shown: Object, data: &Value) -> Object {
     shown
 }
 
+/// Whether the result in `data` is that of a call that failed. A failure without a code says so
+/// only inside the message, of which [`project`] keeps the text alone.
+pub(super) fn call_failed(data: &Value) -> bool {
+    let content = data["message"]["content"].as_array();
+    content.is_some_and(|blocks| blocks.iter().any(|block| block["isError"] == true))
+}
+
 /// An event as Ubume gets it, or `None` for one it has no use for. `seq` is the event's place
 /// in the log.
 pub fn project(kind: &str, seq: u64, data: &Value) -> Option<Value> {

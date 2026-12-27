@@ -567,6 +567,46 @@ fn an_ubume_that_does_not_ask_for_details_gets_and_keeps_none() {
     }
 }
 
+/// Whether each result among `events` is told as a failure.
+fn told_as_failed(events: &[Value]) -> Vec<bool> {
+    let results = events.iter().filter(|event| event["type"] == "tool/result");
+    results
+        .map(|event| !event["data"]["error"].is_null())
+        .collect()
+}
+
+#[test]
+fn every_failure_is_told_to_an_ubume_that_draws_the_rows() {
+    let calls = || {
+        let edit = json!({ "file_path": "made.txt", "old_string": "a", "new_string": "a" });
+        vec![
+            // This error has a code, the next two have none.
+            ("read", json!({ "file_path": "missing.txt" })),
+            ("edit", edit),
+            ("job_output", json!({ "job_id": "none" })),
+            ("glob", json!({ "pattern": "*.none" })),
+        ]
+    };
+    let (_served, events) = events_of(IsolatedEnv::new(), &["tool-details"], calls());
+    assert_eq!(told_as_failed(&events), [true, true, true, false]);
+    // As the reference tells it.
+    let (_served, events) = events_of(IsolatedEnv::new(), &[], calls());
+    assert_eq!(told_as_failed(&events), [true, false, false, false]);
+}
+
+#[test]
+fn a_refused_call_is_told_as_one_that_did_not_work() {
+    let deny: Answers = |_| json!({ "kind": "deny", "reason": "Not now." });
+    let write = json!({ "file_path": "made.txt", "content": "x" });
+    let script = in_turn(vec![("write", write)]);
+    let env = IsolatedEnv::new();
+    let mut served = Served::start_with(env, "0", script, &["tool-details"], deny);
+    let result = served.until(|message| message["params"]["event"]["type"] == "tool/result");
+    let event = result["params"]["event"].clone();
+    assert_eq!(told_as_failed(std::slice::from_ref(&event)), [true]);
+    assert!(event["data"]["message"].to_string().contains("Not now."));
+}
+
 #[test]
 fn the_calls_of_a_subagent_have_details_too() {
     for background in [true, false] {

@@ -12,7 +12,7 @@ use ubume_core::provider_runtime::local_harness::runtime::transport::{
 };
 use ubume_json::{Object, Value, json};
 
-use super::projection::{policy_arguments, project};
+use super::projection::{call_failed, policy_arguments, project};
 use crate::agent::{Decision, Front};
 use crate::event::{Event, SurfaceOp};
 use crate::runtime::child::StopReason;
@@ -93,17 +93,21 @@ impl Link {
 
 impl Front for Link {
     fn event(&self, session: &str, event: &Event) {
+        // What only an Ubume that asks for details gets differs from the reference's stream.
+        let result = event.kind == "tool/result" && self.tool_details.load(Ordering::Relaxed);
         // A result shortened for the model is not a new one, and its row has the whole. The
-        // reference sends it all the same, so only an Ubume that asks for details is spared.
-        if event.kind == "tool/result"
-            && matches!(event.surface_op, Some(SurfaceOp::Replace { .. }))
-            && self.tool_details.load(Ordering::Relaxed)
-        {
+        // reference sends it all the same.
+        if result && matches!(event.surface_op, Some(SurfaceOp::Replace { .. })) {
             return;
         }
-        let Some(projected) = project(&event.kind, event.seq, &event.data) else {
+        let Some(mut projected) = project(&event.kind, event.seq, &event.data) else {
             return;
         };
+        // The reference tells of a failure only where it has a code. A refused call and most
+        // wrong arguments have none, and their rows looked as if the call had worked.
+        if result && call_failed(&event.data) {
+            projected["data"]["error"] = json!({ "message": "Tool failed" });
+        }
         if let Some(owner) = self.owner(session) {
             let mut params = json!({ "sessionId": owner, "event": projected });
             if let Some(child) = self.subagent(session, &owner) {
