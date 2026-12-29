@@ -20,9 +20,9 @@ Use Codex, Claude Code, Antigravity, Mistral Vibe and local models side by side,
 - **You decide what runs.** Move between Plan, Read-only, Auto and Full Access with <kbd>Shift</kbd>+<kbd>Tab</kbd>.
 - **See and undo changes.** `/diff` shows what an agent changed, and `/rewind` takes you back.
 - **Keep typing while it works.** Press <kbd>Enter</kbd> to queue your next instruction.
-- **Pick up where you left off.** `/resume` opens saved chats from Ubume, Claude Code, Codex and Mistral Vibe.
+- **Pick up where you left off.** `/resume` opens saved chats from Ubume, Claude Code, Codex, Antigravity and Mistral Vibe.
 - **Bring your own model.** Models in LM Studio or Unsloth get file, shell and browser tools.
-- **One program.** It's written in Rust and needs neither Node nor Bun.
+- **One native program.** Since 0.2.0 Ubume is written in Rust and needs neither Node nor Bun.
 
 <table>
   <tr>
@@ -56,14 +56,30 @@ ubume
 If your shell can't find `ubume`, add `~/.local/bin` to your `PATH`.
 
 <details>
-<summary>Other ways to install, and what isn't supported yet</summary>
+<summary>Other ways to install, updating, and what isn't supported yet</summary>
 
 - **Download it yourself:** every build and its checksum is on the [releases page](https://github.com/golba98/Ubume-CLI/releases/latest). The macOS builds are not notarized, so macOS may block a copy downloaded with a browser. A copy fetched with `curl` is not affected.
 - **Build it from source:** see [Development](#development).
-- **npm:** the `ubume` package is still the older TypeScript version, 0.1.18.
+- **npm:** the `ubume` package is still the older TypeScript version, 0.1.18. If you installed it,
+  run `npm uninstall -g ubume` so that your shell doesn't start the old one.
+- **Updating:** Ubume's own update check only looks at npm, so it doesn't see new GitHub releases
+  yet. Get a newer version from the [releases page](https://github.com/golba98/Ubume-CLI/releases/latest).
 - **Windows and ARM Linux** are not supported yet.
 
 </details>
+
+## Now written in Rust
+
+Ubume began as a TypeScript app. Version 0.2.0 replaced it with a native Rust program:
+
+- **One file to install.** The interface, the agent for local models and the browser tools are all
+  in the `ubume` program.
+- **Your setup carries over.** It reads the settings and chats of earlier versions as they are, and
+  the screens and commands work the same way.
+- **Checked against the original.** The tests replay answers recorded from the TypeScript app, and
+  every intended difference is listed in [DIVERGENCES.md](DIVERGENCES.md).
+
+The TypeScript sources are still in the Git history, before 0.2.0.
 
 ## Providers
 
@@ -104,6 +120,7 @@ ubume sessions list                          # find a chat's id
 | Command | What it does |
 | --- | --- |
 | `/model` · `/providers` | Choose a model or provider |
+| `/reasoning` | Choose how much the model thinks |
 | `/plan` | Plan before changing anything |
 | `/permissions` | Control what agents may do |
 | `/diff` · `/rewind` | Review changes, or go back |
@@ -120,6 +137,20 @@ ubume sessions list                          # find a chat's id
 | <kbd>Ctrl</kbd>+<kbd>O</kbd> | Open the model picker |
 | <kbd>Ctrl</kbd>+<kbd>T</kbd> | Open the transcript |
 | <kbd>Ctrl</kbd>+<kbd>C</kbd> | Interrupt, or clear the draft; twice on an empty prompt to exit |
+
+## Reasoning levels
+
+> [!NOTE]
+> This describes the `main` branch. It is not in the 0.2.0 download yet; to try it,
+> [build from source](#development).
+
+`/reasoning` and the model picker show the levels each provider reports for a model, so new models
+don't need a new version of Ubume.
+
+- **Default** sends no level. The provider's own default applies, or your setting in that tool.
+- **Each model keeps its own level.** If a model lacks the one you picked, Ubume uses the nearest
+  lower one, or else its lowest, and tells you.
+- **Models with a thinking budget** also take a number of tokens, such as `/reasoning 8k`.
 
 ## Local models
 
@@ -173,9 +204,15 @@ cargo test --locked --workspace
 
 | Folder | What's inside |
 | --- | --- |
-| `crates/` | The program |
+| `crates/ubume-cli` | The `ubume` program: startup, the app and its slash commands |
+| `crates/ubume-core` | Settings, saved chats, providers and `ubume exec` |
+| `crates/ubume-agent` | The agent for local models, with its tools, sandbox and browser |
+| `crates/ubume-ui` | The screens |
+| `crates/ubume-term`, `-layout`, `-text`, `-json` | Terminal, layout, text and JSON building blocks |
+| `crates/ubume-testkit` | Test support |
 | `golden/` | Recorded answers from the TypeScript version, which the tests replay |
 | `parity/` | The scripts that made those recordings |
+| `snapshots/` | Recorded screens that the tests compare with |
 | `npm/` | Packaging |
 
 ## More
